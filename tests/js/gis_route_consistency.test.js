@@ -113,3 +113,39 @@ test('RenopsImport.routeLengthNm reads full decoded route_geometry length when g
   const directNm = RenopsImport.routeLengthNm(routeObj.points);
   assert.ok(fullNm > directNm * 1.1, `expected fullNm (${fullNm}) > directNm (${directNm})`);
 });
+
+test('GeoJSON Export uses full decoded route_geometry and populates SSOT distanceNm, distanceKm, and routeMode', () => {
+  const { Geodesy, Export } = loadGisModules();
+  const curvePts = [];
+  for (let i = 0; i < 25; i++) {
+    const t = i / 24;
+    curvePts.push({
+      lat: -4.037857 + (-3.977483 - -4.037857) * t + 0.01 * Math.sin(t * Math.PI),
+      lng: 122.486653 + (122.596069 - 122.486653) * t
+    });
+  }
+  const encoded = Geodesy.encodePolyline(curvePts, 5);
+  const expectedMetrics = Geodesy.calculateRouteMetrics(Geodesy.decodePolyline(encoded, 5));
+
+  const geojson = Export.generateGeoJson({
+    points: [],
+    polygons: [],
+    patterns: [],
+    routes: [{
+      id: 'route-op-100',
+      name: 'Rute Hybrid GeoJSON',
+      points: [curvePts[0], curvePts[24]],
+      route_geometry: encoded,
+      route_meta: { mode: 'auto_hybrid', landKm: 8.1, seaKm: 7.4 },
+      vesselSpeedKnots: 25
+    }]
+  });
+
+  assert.equal(geojson.features.length, 1);
+  const feat = geojson.features[0];
+  assert.equal(feat.geometry.type, 'LineString');
+  assert.equal(feat.geometry.coordinates.length, 25, 'GeoJSON LineString must export all 25 decoded vertices, not 2 anchors');
+  assert.equal(feat.properties.distanceNm, expectedMetrics.totalNm);
+  assert.equal(feat.properties.distanceKm, expectedMetrics.totalKm);
+  assert.equal(feat.properties.routeMode, 'auto_hybrid');
+});

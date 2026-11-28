@@ -103,6 +103,15 @@ $rKolaka = SeaRouterService::route(-4.065494, 121.608327, -4.350000, 121.300000)
 assertSea($rKolaka['success'] === true && $rKolaka['degraded'] === false, 'Pos SAR Kolaka -> Teluk Bone succeeds', 'warning=' . ($rKolaka['warning'] ?? 'none'));
 $assertNoLandCrossing($rKolaka['points'], 'Pos SAR Kolaka -> Teluk Bone');
 
+// 5b. Long cross-peninsula Sultra maritime route: Dermaga Kendari -> Pos SAR Kolaka (must NOT hit MAX_NODES and cut across mainland!)
+$rKendariKolaka = SeaRouterService::route(-3.977483, 122.596069, -4.065494, 121.608327);
+assertSea(
+    $rKendariKolaka['success'] === true && $rKendariKolaka['degraded'] === false,
+    'Cross-peninsula Dermaga Kendari -> Pos SAR Kolaka routes by sea without MAX_NODES degradation',
+    'warning=' . ($rKendariKolaka['warning'] ?? 'none') . ' nodes=' . ($rKendariKolaka['nodesExpanded'] ?? '?')
+);
+$assertNoLandCrossing($rKendariKolaka['points'], 'Dermaga Kendari -> Pos SAR Kolaka');
+
 // 6. Review Focus #4: Out-of-bounds graceful fallback (no exception)
 $rOob = SeaRouterService::route(-6.0, 107.0, -5.5, 108.0);
 assertSea($rOob['success'] === true && $rOob['degraded'] === true && !empty($rOob['warning']), 'out-of-bounds sea route degrades gracefully to straight line with warning');

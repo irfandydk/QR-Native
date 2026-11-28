@@ -8494,8 +8494,13 @@
         }
       });
       (savedRoutes || []).forEach(rt => {
-        if (!isIdHidden(hiddenRouteIds, rt.id) && Array.isArray(rt.points)) {
-          rt.points.forEach(pt => coords.push([parseFloat(pt.lat), parseFloat(pt.lng)]));
+        if (!isIdHidden(hiddenRouteIds, rt.id)) {
+          const pathPts = getRoutePathPointsSSOT(rt);
+          pathPts.forEach(pt => {
+            const lat = parseFloat(pt.lat);
+            const lng = parseFloat(pt.lng);
+            if (!isNaN(lat) && !isNaN(lng)) coords.push([lat, lng]);
+          });
         }
       });
 

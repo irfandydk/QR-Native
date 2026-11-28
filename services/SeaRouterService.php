@@ -9,7 +9,7 @@
 declare(strict_types=1);
 
 class SeaRouterService {
-    private const MAX_NODES = 80000;
+    private const MAX_NODES = 250000;
     private const HEURISTIC_WEIGHT = 1.20;
     private const SQRT2 = 1.4142135623730951;
     private const COAST_PENALTY = 0.18;

@@ -473,6 +473,39 @@ let autoRouteRequestSeq = 0;
 let autoRouteDebounceTimer = null;
 let autoRouteInFlightPromise = null;
 let isAwaitingAutoRouteBeforeSubmit = false;
+let bypassAutoRouteSubmitWait = false;
+let isFinalizingFormSubmit = false;
+
+function isAutoRouteStaleForCurrentEndpoints() {
+  const ar = tacticalState.autoRoute;
+  if (!ar) return false;
+  const eps = 0.00015;
+  if (ar.requestedEndpoints) {
+    const req = ar.requestedEndpoints;
+    if (
+      Math.abs(Number(req.originLat) - Number(tacticalState.originLat)) > eps ||
+      Math.abs(Number(req.originLng) - Number(tacticalState.originLng)) > eps ||
+      Math.abs(Number(req.lkpLat) - Number(tacticalState.lkpLat)) > eps ||
+      Math.abs(Number(req.lkpLng) - Number(tacticalState.lkpLng)) > eps
+    ) {
+      return true;
+    }
+    return false;
+  }
+  if (Array.isArray(ar.anchors) && ar.anchors.length >= 2) {
+    const first = ar.anchors[0];
+    const last = ar.anchors[ar.anchors.length - 1];
+    if (
+      Math.abs(Number(first.lat) - Number(tacticalState.originLat)) > eps ||
+      Math.abs(Number(first.lng) - Number(tacticalState.originLng)) > eps ||
+      Math.abs(Number(last.lat) - Number(tacticalState.lkpLat)) > eps ||
+      Math.abs(Number(last.lng) - Number(tacticalState.lkpLng)) > eps
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function getLkpDecimalCoordinates() {
   const latDeg = parseInt(document.getElementById('dms_lat_deg')?.value || '0', 10);
@@ -1053,7 +1086,7 @@ function onLkpMarkerDragged(lat, lng, isFinal = false) {
 
   if (isFinal) {
     if (tacticalState.routingMode === 'auto') {
-      scheduleAutoRoute({ autoApply: !tacticalState.jarakManuallyEdited, immediate: false });
+      scheduleAutoRoute({ forceApply: false, immediate: false });
     }
     if (typeof updateLiveWa === 'function') {
       updateLiveWa();
@@ -1088,8 +1121,8 @@ function syncDmsToTacticalMap() {
   redrawTacticalRoute();
   recalculateTacticalMetrics(false);
 
-  if (tacticalState.routingMode === 'auto') {
-    scheduleAutoRoute({ autoApply: !tacticalState.jarakManuallyEdited, immediate: false });
+  if (tacticalState.routingMode === 'auto' && !isFinalizingFormSubmit) {
+    scheduleAutoRoute({ forceApply: false, immediate: false });
   }
 }
 
@@ -1287,6 +1320,12 @@ function requestAutoRoute(opts = {}) {
           { lat: tacticalState.originLat, lng: tacticalState.originLng, label: tacticalState.originName },
           { lat: tacticalState.lkpLat, lng: tacticalState.lkpLng, label: 'LKP' }
         ],
+        requestedEndpoints: {
+          originLat: payload.origin.lat,
+          originLng: payload.origin.lng,
+          lkpLat: payload.destination.lat,
+          lkpLng: payload.destination.lng
+        },
         segments: meta.segments,
         splitIndex: meta.splitIndex,
         transitionPoint: data.transition_point || null,
@@ -1298,7 +1337,8 @@ function requestAutoRoute(opts = {}) {
       };
 
       redrawTacticalRoute();
-      const shouldApply = opts.autoApply === true || (opts.autoApply !== false && !tacticalState.jarakManuallyEdited);
+      // Always evaluate tacticalState.jarakManuallyEdited at response time (never freeze before debounce/fetch)
+      const shouldApply = opts.forceApply === true || (opts.autoApply !== false && !tacticalState.jarakManuallyEdited);
       recalculateTacticalMetrics(shouldApply);
       updateAutoRouteControlsUi();
       if (tacticalState.inlineMap) fitMapToBounds(tacticalState.inlineMap);
@@ -1348,7 +1388,7 @@ function requestAutoRoute(opts = {}) {
 function handleAutoProfileChange(val) {
   tacticalState.autoProfile = val || 'auto';
   if (tacticalState.routingMode === 'auto') {
-    requestAutoRoute({ autoApply: !tacticalState.jarakManuallyEdited, immediate: true });
+    requestAutoRoute({ forceApply: false, immediate: true });
   }
 }
 window.handleAutoProfileChange = handleAutoProfileChange;
@@ -1356,7 +1396,7 @@ window.handleAutoProfileChange = handleAutoProfileChange;
 function handleAutoTransitionChange(val) {
   tacticalState.autoTransitionId = val || '';
   if (tacticalState.routingMode === 'auto') {
-    requestAutoRoute({ autoApply: !tacticalState.jarakManuallyEdited, immediate: true });
+    requestAutoRoute({ forceApply: false, immediate: true });
   }
 }
 window.handleAutoTransitionChange = handleAutoTransitionChange;
@@ -1366,7 +1406,8 @@ function recalculateAutoRouteNow() {
     setRoutingMode('auto', true);
     return;
   }
-  requestAutoRoute({ autoApply: true, immediate: true });
+  tacticalState.jarakManuallyEdited = false;
+  requestAutoRoute({ forceApply: false, autoApply: true, immediate: true });
 }
 window.recalculateAutoRouteNow = recalculateAutoRouteNow;
 
@@ -1474,6 +1515,10 @@ function setRoutingMode(mode, updateState = true) {
   }
 
   if (tacticalState.routingMode !== 'auto') {
+    if (autoRouteDebounceTimer) {
+      clearTimeout(autoRouteDebounceTimer);
+      autoRouteDebounceTimer = null;
+    }
     if (autoRouteAbortController) {
       try { autoRouteAbortController.abort(); } catch (e) {}
     }
@@ -1488,7 +1533,7 @@ function setRoutingMode(mode, updateState = true) {
 
   if (updateState) {
     if (tacticalState.routingMode === 'auto') {
-      requestAutoRoute({ autoApply: !tacticalState.jarakManuallyEdited, immediate: true });
+      requestAutoRoute({ forceApply: false, immediate: true });
     } else {
       redrawTacticalRoute();
       recalculateTacticalMetrics(false);
@@ -2064,7 +2109,7 @@ function calculateDistanceAndRadial(autoApply = true, skipAutoFetch = false) {
     tacticalState.modalLayers.originMarker.setIcon(icon);
   }
   if (tacticalState.routingMode === 'auto' && !skipAutoFetch) {
-    requestAutoRoute({ autoApply: autoApply, immediate: true });
+    requestAutoRoute({ forceApply: false, autoApply: autoApply, immediate: true });
     return;
   }
   redrawTacticalRoute();
@@ -2732,27 +2777,69 @@ document.addEventListener('DOMContentLoaded', function() {
     formEl.addEventListener('input', saveLocalStorageDraft);
     formEl.addEventListener('change', saveLocalStorageDraft);
     formEl.addEventListener('submit', function(e) {
-      // 0. If an auto-route request is in-flight, wait up to 3s before final sync & submit
-      if (autoRouteInFlightPromise && !isAwaitingAutoRouteBeforeSubmit) {
+      // 0a. Prevent double-submit while already awaiting pending auto-route resolution
+      if (isAwaitingAutoRouteBeforeSubmit) {
         e.preventDefault();
-        isAwaitingAutoRouteBeforeSubmit = true;
-        const timeoutP = new Promise((resolve) => setTimeout(resolve, 3000));
-        Promise.race([autoRouteInFlightPromise.catch(() => null), timeoutP]).finally(() => {
-          isAwaitingAutoRouteBeforeSubmit = false;
-          if (typeof formEl.requestSubmit === 'function') {
-            formEl.requestSubmit();
-          } else {
-            formEl.submit();
-          }
-        });
         return;
       }
 
-      // 1. Force final synchronization of dynamic tables into hidden JSON inputs
-      if (typeof syncUnsurFields === 'function') syncUnsurFields();
-      if (typeof syncAlutFields === 'function') syncAlutFields();
-      if (typeof updateDmsCoordinate === 'function') updateDmsCoordinate();
-      if (typeof syncManualRouteToJson === 'function') syncManualRouteToJson();
+      // 0b. Flush pending 500ms debounce and wait up to 3s once (never loop on slow upstream)
+      if (!bypassAutoRouteSubmitWait) {
+        if (tacticalState.routingMode === 'auto' && autoRouteDebounceTimer) {
+          clearTimeout(autoRouteDebounceTimer);
+          autoRouteDebounceTimer = null;
+          requestAutoRoute({ forceApply: false, immediate: true });
+        }
+        if (autoRouteInFlightPromise) {
+          e.preventDefault();
+          isAwaitingAutoRouteBeforeSubmit = true;
+          let timedOut = false;
+          const timeoutP = new Promise((resolve) => setTimeout(() => {
+            timedOut = true;
+            resolve(null);
+          }, 3000));
+          Promise.race([autoRouteInFlightPromise.catch(() => null), timeoutP]).finally(() => {
+            isAwaitingAutoRouteBeforeSubmit = false;
+            if (timedOut) {
+              if (autoRouteAbortController) {
+                try { autoRouteAbortController.abort(); } catch (err) {}
+              }
+              autoRouteRequestSeq++;
+              autoRouteInFlightPromise = null;
+              setAutoRouteLoading(false);
+              if (isAutoRouteStaleForCurrentEndpoints()) {
+                tacticalState.autoRoute = null;
+              }
+            }
+            bypassAutoRouteSubmitWait = true;
+            try {
+              if (typeof formEl.requestSubmit === 'function') {
+                formEl.requestSubmit();
+              } else {
+                formEl.submit();
+              }
+            } finally {
+              bypassAutoRouteSubmitWait = false;
+            }
+          });
+          return;
+        }
+      }
+      bypassAutoRouteSubmitWait = false;
+
+      // 1. Force final synchronization of dynamic tables into hidden JSON inputs (without re-arming auto-route debounce)
+      isFinalizingFormSubmit = true;
+      try {
+        if (typeof syncUnsurFields === 'function') syncUnsurFields();
+        if (typeof syncAlutFields === 'function') syncAlutFields();
+        if (typeof updateDmsCoordinate === 'function') updateDmsCoordinate();
+        if (tacticalState.routingMode === 'auto' && isAutoRouteStaleForCurrentEndpoints()) {
+          tacticalState.autoRoute = null;
+        }
+        if (typeof syncManualRouteToJson === 'function') syncManualRouteToJson();
+      } finally {
+        isFinalizingFormSubmit = false;
+      }
 
       // 2. Validate hidden JSON fields aren't accidentally empty if lists have data
       const unsurJson = document.getElementById('detail_unsur_json');

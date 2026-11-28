@@ -575,8 +575,28 @@
     });
 
     routes.forEach((rt) => {
-      const validPts = (rt.points || []).filter(p => isValidCoord(parseFloat(p.lat), parseFloat(p.lng)));
+      const geo = (window.QrSarGis && window.QrSarGis.Geodesy) ? window.QrSarGis.Geodesy : null;
+      const rawPts = (geo && typeof geo.getRoutePathPoints === 'function')
+        ? geo.getRoutePathPoints(rt)
+        : (rt.points || []);
+      const validPts = rawPts.filter(p => isValidCoord(parseFloat(p.lat), parseFloat(p.lng)));
       if (validPts.length < 2) return;
+
+      const metrics = (geo && typeof geo.calculateRouteMetrics === 'function')
+        ? geo.calculateRouteMetrics(validPts)
+        : null;
+      const explicitNm = (rt.distanceNm !== undefined && rt.distanceNm !== null && !isNaN(parseFloat(rt.distanceNm)))
+        ? parseFloat(rt.distanceNm)
+        : (rt.totalDistanceNm !== undefined && rt.totalDistanceNm !== null && !isNaN(parseFloat(rt.totalDistanceNm))
+          ? parseFloat(rt.totalDistanceNm)
+          : null);
+      const distanceNm = explicitNm !== null ? explicitNm : (metrics ? metrics.totalNm : undefined);
+      const distanceKm = (rt.totalDistanceKm !== undefined && rt.totalDistanceKm !== null && !isNaN(parseFloat(rt.totalDistanceKm)))
+        ? parseFloat(rt.totalDistanceKm)
+        : (metrics ? metrics.totalKm : (distanceNm !== undefined ? Math.round(distanceNm * 1.852 * 100) / 100 : undefined));
+      const routeMode = (rt.route_meta && typeof rt.route_meta === 'object' && rt.route_meta.mode)
+        ? String(rt.route_meta.mode)
+        : 'manual';
 
       features.push({
         type: 'Feature',
@@ -584,7 +604,9 @@
           sourceId: rt.sourceId || rt.id || null,
           name: rt.name || 'Rute Jarak & Navigasi',
           vesselSpeedKnots: rt.vesselSpeedKnots,
-          distanceNm: rt.distanceNm,
+          distanceNm: distanceNm,
+          distanceKm: distanceKm,
+          routeMode: routeMode,
           etaText: rt.etaText,
           polygonRef: rt.polygonRef || rt.polygonId || null,
           id_operasi: rt.id_operasi || null

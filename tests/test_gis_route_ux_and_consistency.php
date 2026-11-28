@@ -89,5 +89,15 @@ assertGisFix(
     'assets/js/gis/export.js decodes route_geometry and writes qrsar:routeMode ExtendedData'
 );
 
+// 9. gis_master.js: Studio Capture fitComponentsIntoCaptureBox uses full decoded route geometry (not only 2-3 anchor points)
+$fitBoxPos = strpos($gisMaster, 'function fitComponentsIntoCaptureBox()');
+$fitBoxSlice = $fitBoxPos !== false ? substr($gisMaster, $fitBoxPos, 1800) : '';
+assertGisFix(
+    $fitBoxSlice !== '' &&
+    str_contains($fitBoxSlice, 'getRoutePathPointsSSOT(rt)') &&
+    !str_contains($fitBoxSlice, 'rt.points.forEach(pt => coords.push'),
+    'gis_master.js fitComponentsIntoCaptureBox fits full decoded auto-route geometry via getRoutePathPointsSSOT(rt)'
+);
+
 echo "Passed: {$passed}, Failed: {$failed}\n";
 exit($failed === 0 ? 0 : 1);
