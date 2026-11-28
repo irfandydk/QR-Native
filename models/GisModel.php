@@ -63,6 +63,8 @@ class GisModel {
                 ['GisPolygon', 'import_group', 'VARCHAR(100) NULL DEFAULT NULL'],
                 ['GisSearchPattern', 'import_group', 'VARCHAR(100) NULL DEFAULT NULL'],
                 ['GisRoute', 'import_group', 'VARCHAR(100) NULL DEFAULT NULL'],
+                ['GisRoute', 'route_geometry', 'MEDIUMTEXT NULL DEFAULT NULL'],
+                ['GisRoute', 'route_meta', 'TEXT NULL DEFAULT NULL'],
             ] as [$tbl, $colName, $def]) {
                 if (empty($db->query("SHOW COLUMNS FROM {$tbl} LIKE '{$colName}'")->fetchAll())) {
                     $db->exec("ALTER TABLE {$tbl} ADD COLUMN {$colName} {$def}");
@@ -628,12 +630,36 @@ class GisModel {
             }
         }
 
+        require_once dirname(__DIR__) . '/helpers/GeoHelper.php';
+
         foreach ($routes as &$r) {
             $r['vesselSpeedKnots'] = (float)($r['vesselSpeedKnots'] ?? 25);
             $r['strokeWeight'] = (float)($r['strokeWeight'] ?? 3.5);
             $r['strokeOpacity'] = (float)($r['strokeOpacity'] ?? 0.9);
             $r['polygonId'] = ($r['polygonId'] ?? '') !== '' ? (string)$r['polygonId'] : null;
             $r['points'] = $pointsByRoute[$r['id']] ?? [];
+
+            $rawGeom = isset($r['route_geometry']) && is_string($r['route_geometry']) ? trim($r['route_geometry']) : '';
+            $decodedGeom = $rawGeom !== '' ? GeoHelper::decodePolyline($rawGeom, 5) : [];
+            $r['route_geometry'] = count($decodedGeom) >= 2 ? $rawGeom : null;
+
+            $parsedMeta = null;
+            if (isset($r['route_meta']) && is_string($r['route_meta']) && trim($r['route_meta']) !== '') {
+                $tmpMeta = json_decode($r['route_meta'], true);
+                if (is_array($tmpMeta)) {
+                    $parsedMeta = $tmpMeta;
+                }
+            } elseif (isset($r['route_meta']) && is_array($r['route_meta'])) {
+                $parsedMeta = $r['route_meta'];
+            }
+            $r['route_meta'] = $parsedMeta;
+
+            $pathPoints = count($decodedGeom) >= 2 ? $decodedGeom : $r['points'];
+            $metrics = GeoHelper::calculateRouteMetrics($pathPoints);
+            $r['totalDistanceKm'] = $metrics['totalKm'];
+            $r['totalDistanceNm'] = $metrics['totalNm'];
+            $r['bearing'] = $metrics['bearing'];
+            $r['headingName'] = $metrics['headingName'];
         }
         return $routes;
     }
@@ -655,10 +681,47 @@ class GisModel {
             $rawImpGroup = $data['import_group'] ?? ($data['importGroup'] ?? null);
             $importGroup = ($rawImpGroup !== null && trim((string)$rawImpGroup) !== '') ? mb_substr(trim((string)$rawImpGroup), 0, 100) : null;
 
+            require_once dirname(__DIR__) . '/helpers/GeoHelper.php';
+
+            $hasGeomKey = array_key_exists('route_geometry', $data) || array_key_exists('routeGeometry', $data);
+            $routeGeometry = null;
+            if ($hasGeomKey) {
+                $rawGeom = $data['route_geometry'] ?? ($data['routeGeometry'] ?? null);
+                if (is_string($rawGeom)) {
+                    $trimmedGeom = trim($rawGeom);
+                    if ($trimmedGeom !== '' && strlen($trimmedGeom) <= 250000) {
+                        $decodedCheck = GeoHelper::decodePolyline($trimmedGeom, 5);
+                        if (count($decodedCheck) >= 2) {
+                            $routeGeometry = $trimmedGeom;
+                        }
+                    }
+                }
+            }
+
+            $hasMetaKey = array_key_exists('route_meta', $data) || array_key_exists('routeMeta', $data) || array_key_exists('route_meta_json', $data);
+            $routeMetaJson = null;
+            if ($hasMetaKey) {
+                $rawMeta = $data['route_meta'] ?? ($data['routeMeta'] ?? ($data['route_meta_json'] ?? null));
+                if (is_array($rawMeta) && !empty($rawMeta)) {
+                    $encodedMeta = json_encode($rawMeta, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                    if (is_string($encodedMeta) && strlen($encodedMeta) <= 60000) {
+                        $routeMetaJson = $encodedMeta;
+                    }
+                } elseif (is_string($rawMeta) && trim($rawMeta) !== '') {
+                    $decodedMeta = json_decode($rawMeta, true);
+                    if (is_array($decodedMeta) && !empty($decodedMeta)) {
+                        $encodedMeta = json_encode($decodedMeta, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                        if (is_string($encodedMeta) && strlen($encodedMeta) <= 60000) {
+                            $routeMetaJson = $encodedMeta;
+                        }
+                    }
+                }
+            }
+
             $stmt = $db->prepare("INSERT INTO GisRoute (
-                id, id_operasi, name, polygonId, vesselSpeedKnots, strokeColor, strokeWeight, strokeOpacity, createdAt, import_group
+                id, id_operasi, name, polygonId, vesselSpeedKnots, strokeColor, strokeWeight, strokeOpacity, createdAt, import_group, route_geometry, route_meta
             ) VALUES (
-                :id, :id_ops, :name, :polyId, :speed, :color, :weight, :opacity, :created, :import_group
+                :id, :id_ops, :name, :polyId, :speed, :color, :weight, :opacity, :created, :import_group, :route_geometry, :route_meta
             ) ON DUPLICATE KEY UPDATE 
                 id_operasi = VALUES(id_operasi),
                 name = VALUES(name),
@@ -667,7 +730,9 @@ class GisModel {
                 strokeColor = VALUES(strokeColor),
                 strokeWeight = VALUES(strokeWeight),
                 strokeOpacity = VALUES(strokeOpacity),
-                import_group = COALESCE(VALUES(import_group), import_group)");
+                import_group = COALESCE(VALUES(import_group), import_group),
+                route_geometry = IF(:has_geom = 1, VALUES(route_geometry), route_geometry),
+                route_meta = IF(:has_meta = 1, VALUES(route_meta), route_meta)");
 
             $stmt->execute([
                 ':id' => $id,
@@ -679,7 +744,11 @@ class GisModel {
                 ':weight' => (float)($data['strokeWeight'] ?? 3.5),
                 ':opacity' => (float)($data['strokeOpacity'] ?? 0.9),
                 ':created' => $data['createdAt'] ?? (date('Y-m-d H:i') . ' WITA'),
-                ':import_group' => $importGroup
+                ':import_group' => $importGroup,
+                ':route_geometry' => $routeGeometry,
+                ':route_meta' => $routeMetaJson,
+                ':has_geom' => $hasGeomKey ? 1 : 0,
+                ':has_meta' => $hasMetaKey ? 1 : 0
             ]);
 
             $stmtExisting = $db->prepare("SELECT id FROM GisRoutePoint WHERE routeId = :id ORDER BY id ASC");
@@ -1060,6 +1129,12 @@ class GisModel {
 
         $routeId = "route-op-{$idOperasi}";
 
+        $routeGeom = isset($data['route_geometry']) && is_string($data['route_geometry']) && trim($data['route_geometry']) !== ''
+            ? trim($data['route_geometry'])
+            : null;
+        $routeMetaRaw = $data['route_meta_json'] ?? ($data['route_meta'] ?? null);
+        $routeMeta = ($routeMetaRaw !== null && $routeMetaRaw !== '') ? $routeMetaRaw : null;
+
         return self::saveRoute([
             'id' => $routeId,
             'id_operasi' => $idOperasi,
@@ -1069,7 +1144,9 @@ class GisModel {
             'strokeWeight' => 3.5,
             'strokeOpacity' => 0.9,
             'createdAt' => date('Y-m-d H:i') . ' WITA',
-            'points' => $points
+            'points' => $points,
+            'route_geometry' => $routeGeom,
+            'route_meta' => $routeMeta,
         ]);
     }
 
