@@ -426,7 +426,7 @@ const escapeHtml = (window.QrSarUtils && window.QrSarUtils.escapeHtml) || functi
 const tacticalState = {
   inlineMap: null,
   modalMap: null,
-  routingMode: 'direct', // 'direct' | 'manual'
+  routingMode: 'direct', // 'direct' | 'auto' | 'manual'
   originLat: -4.037857,
   originLng: 122.486653,
   originName: 'Kantor SAR Kendari',
@@ -437,7 +437,12 @@ const tacticalState = {
   lkpLng: 122.588475,
   manualWaypoints: [], // Array of { lat, lng, label }
   vesselSpeedKnots: 25.0,
+  landSpeedKmh: 50.0,
   speedUnit: 'knots', // 'knots' | 'kmh'
+  autoProfile: 'auto', // 'auto' | 'land' | 'sea' | 'hybrid'
+  autoTransitionId: '',
+  autoRoute: null, // { encodedPolyline, decodedPoints, meta, anchors, segments, splitIndex, transitionPoint, availableTransitions, mode, modeLabel, warning, degraded }
+  jarakManuallyEdited: false,
   tacticalDistanceNm: 0.0,
   tacticalDistanceKm: 0.0,
   tacticalRadial: 0,
@@ -449,15 +454,25 @@ const tacticalState = {
     originMarker: null,
     lkpMarker: null,
     routeLine: null,
+    routeSeaLine: null,
+    transitionMarker: null,
     waypointMarkers: []
   },
   modalLayers: {
     originMarker: null,
     lkpMarker: null,
     routeLine: null,
+    routeSeaLine: null,
+    transitionMarker: null,
     waypointMarkers: []
   }
 };
+
+let autoRouteAbortController = null;
+let autoRouteRequestSeq = 0;
+let autoRouteDebounceTimer = null;
+let autoRouteInFlightPromise = null;
+let isAwaitingAutoRouteBeforeSubmit = false;
 
 function getLkpDecimalCoordinates() {
   const latDeg = parseInt(document.getElementById('dms_lat_deg')?.value || '0', 10);
@@ -522,26 +537,40 @@ function decimalToDmsParts(lat, lng) {
   };
 }
 
+function getGeodesySSOT() {
+  return (window.QrSarGis && window.QrSarGis.Geodesy) ? window.QrSarGis.Geodesy : null;
+}
+
 function calculateDistanceAndBearing(lat1, lon1, lat2, lon2) {
-  const R = 6371; // Earth radius in km
+  const geo = getGeodesySSOT();
+  if (geo && typeof geo.calculateDistanceHaversine === 'function') {
+    const res = geo.calculateDistanceHaversine(lat1, lon1, lat2, lon2);
+    return {
+      km: res.kmRaw,
+      nm: res.nmRaw,
+      bearing: res.bearing,
+      headingName: res.headingName
+    };
+  }
+  const R = 6371.0088; // WGS84/IUGG mean Earth radius in km
   const dLat = (lat2 - lat1) * Math.PI / 180;
   const dLon = (lon2 - lon1) * Math.PI / 180;
-  const a = 
+  const aRaw =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * 
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
     Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const a = Math.max(0, Math.min(1, aRaw));
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   const km = R * c;
-  const nm = km * 0.539957; // Nautical miles
+  const nm = km / 1.852;
 
-  // Initial Compass Bearing / Radial
   const y = Math.sin(dLon) * Math.cos(lat2 * Math.PI / 180);
   const x = Math.cos(lat1 * Math.PI / 180) * Math.sin(lat2 * Math.PI / 180) -
             Math.sin(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.cos(dLon);
   let brng = Math.atan2(y, x) * 180 / Math.PI;
   brng = (brng + 360) % 360;
 
-  return { km, nm, bearing: brng };
+  return { km, nm, bearing: Math.round(brng) % 360 };
 }
 
 // ── SVG Icons for Leaflet ──
@@ -781,7 +810,42 @@ function initLkpTacticalMap() {
         }
       }
     }
-    if (pts.length >= 3) {
+    if (opsFormCfg.existingRoute.route_geometry && typeof opsFormCfg.existingRoute.route_geometry === 'string') {
+      const geo = getGeodesySSOT();
+      const decoded = geo && typeof geo.decodePolyline === 'function'
+        ? geo.decodePolyline(opsFormCfg.existingRoute.route_geometry, 5)
+        : [];
+      if (decoded.length >= 2) {
+        const meta = (opsFormCfg.existingRoute.route_meta && typeof opsFormCfg.existingRoute.route_meta === 'object')
+          ? opsFormCfg.existingRoute.route_meta
+          : {};
+        tacticalState.routingMode = 'auto';
+        tacticalState.autoProfile = meta.preference || 'auto';
+        tacticalState.landSpeedKmh = parseFloat(meta.landSpeedKmh) || 50.0;
+        const landSpeedIn = document.getElementById('input_land_speed_kmh');
+        if (landSpeedIn) landSpeedIn.value = tacticalState.landSpeedKmh.toString();
+        const profSel = document.getElementById('auto-route-profile');
+        if (profSel) profSel.value = tacticalState.autoProfile;
+        tacticalState.autoRoute = {
+          encodedPolyline: opsFormCfg.existingRoute.route_geometry,
+          decodedPoints: decoded,
+          meta: meta,
+          anchors: pts.map((p, idx) => ({
+            lat: Number(p.lat),
+            lng: Number(p.lng),
+            label: p.label || (idx === 0 ? tacticalState.originName : (idx === pts.length - 1 ? 'LKP' : 'Titik Alih Moda'))
+          })),
+          segments: Array.isArray(meta.segments) ? meta.segments : [],
+          splitIndex: typeof meta.splitIndex === 'number' ? meta.splitIndex : null,
+          transitionPoint: meta.transition || null,
+          availableTransitions: [],
+          mode: meta.mode || 'auto_land',
+          modeLabel: meta.modeLabel || (meta.mode === 'auto_hybrid' ? 'Hybrid (Darat → Laut)' : (meta.mode === 'auto_sea' ? 'Laut (Pelayaran)' : 'Darat (Jalan Raya)')),
+          warning: meta.warning || null,
+          degraded: !!meta.degraded
+        };
+      }
+    } else if (pts.length >= 3) {
       tacticalState.manualWaypoints = pts.slice(1, pts.length - 1).map((p, i) => ({
         lat: Number(p.lat),
         lng: Number(p.lng),
@@ -824,6 +888,14 @@ function initLkpTacticalMap() {
     weight: 3.5,
     opacity: 0.9,
     dashArray: '8, 8',
+    lineJoin: 'round'
+  }).addTo(tacticalState.inlineMap);
+
+  tacticalState.inlineLayers.routeSeaLine = L.polyline([], {
+    color: '#0284c7',
+    weight: 3.5,
+    opacity: 0.95,
+    dashArray: '8, 6',
     lineJoin: 'round'
   }).addTo(tacticalState.inlineMap);
 
@@ -915,11 +987,14 @@ function readOriginBaseFromSelect() {
 
 function fitMapToBounds(mapInstance) {
   if (!mapInstance) return;
-  const pts = [
+  let pts = [
     [tacticalState.originLat, tacticalState.originLng],
     ...tacticalState.manualWaypoints.map(w => [w.lat, w.lng]),
     [tacticalState.lkpLat, tacticalState.lkpLng]
   ];
+  if (tacticalState.routingMode === 'auto' && tacticalState.autoRoute && Array.isArray(tacticalState.autoRoute.decodedPoints) && tacticalState.autoRoute.decodedPoints.length >= 2) {
+    pts = tacticalState.autoRoute.decodedPoints.map(p => [p.lat, p.lng]);
+  }
   try {
     const bounds = L.latLngBounds(pts);
     mapInstance.fitBounds(bounds, { padding: [50, 50], maxZoom: 13 });
@@ -976,8 +1051,13 @@ function onLkpMarkerDragged(lat, lng, isFinal = false) {
   redrawTacticalRoute();
   recalculateTacticalMetrics(false);
 
-  if (isFinal && typeof updateLiveWa === 'function') {
-    updateLiveWa();
+  if (isFinal) {
+    if (tacticalState.routingMode === 'auto') {
+      scheduleAutoRoute({ autoApply: !tacticalState.jarakManuallyEdited, immediate: false });
+    }
+    if (typeof updateLiveWa === 'function') {
+      updateLiveWa();
+    }
   }
 
   tacticalState.isUpdatingFromMap = false;
@@ -1007,42 +1087,352 @@ function syncDmsToTacticalMap() {
 
   redrawTacticalRoute();
   recalculateTacticalMetrics(false);
+
+  if (tacticalState.routingMode === 'auto') {
+    scheduleAutoRoute({ autoApply: !tacticalState.jarakManuallyEdited, immediate: false });
+  }
 }
+
+function getCsrfTokenForApi() {
+  if (typeof window.CSRF_TOKEN === 'string' && window.CSRF_TOKEN) return window.CSRF_TOKEN;
+  const meta = document.querySelector('meta[name="csrf-token"]');
+  if (meta && meta.getAttribute('content')) return meta.getAttribute('content');
+  const inp = document.querySelector('input[name="csrf_token"]');
+  return inp ? inp.value : '';
+}
+
+function createTransitionDivIcon(label) {
+  const safeLabel = escapeHtml(label || 'Titik Alih Moda');
+  return L.divIcon({
+    className: 'sar-marker-transition',
+    html: `
+      <div style="position:relative;width:28px;height:28px;">
+        <div style="position:absolute;bottom:100%;left:50%;transform:translateX(-50%);margin-bottom:3px;background:rgba(2,132,199,0.95);color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:6px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.45);border:1px solid rgba(255,255,255,0.85);">Alih Moda: ${safeLabel}</div>
+        <div style="width:24px;height:24px;margin:2px;border-radius:50%;background:#0284c7;border:2.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:800;">⇄</div>
+      </div>
+    `,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14]
+  });
+}
+
+function updateAutoRouteControlsUi() {
+  const controls = document.getElementById('auto-route-controls');
+  const modalActions = document.getElementById('map-modal-auto-actions');
+  const transWrap = document.getElementById('auto-route-transition-wrap');
+  const transSel = document.getElementById('auto-route-transition');
+  const statusEl = document.getElementById('auto-route-status-line');
+  const modalStatusEl = document.getElementById('map-modal-auto-status');
+  const warnEl = document.getElementById('auto-route-warning-banner');
+  const landSpeedWrap = document.getElementById('hybrid-land-speed-wrap');
+
+  const isAuto = tacticalState.routingMode === 'auto';
+  if (controls) controls.classList.toggle('hidden', !isAuto);
+  if (modalActions) modalActions.classList.toggle('hidden', !isAuto);
+
+  const ar = tacticalState.autoRoute;
+  const isHybrid = isAuto && ar && ar.mode === 'auto_hybrid';
+  if (landSpeedWrap) landSpeedWrap.classList.toggle('hidden', !isHybrid);
+
+  if (transWrap && transSel) {
+    const avail = (ar && Array.isArray(ar.availableTransitions)) ? ar.availableTransitions : [];
+    const showTrans = isAuto && (isHybrid || tacticalState.autoProfile === 'hybrid') && avail.length > 0;
+    transWrap.classList.toggle('hidden', !showTrans);
+    if (showTrans) {
+      const currentVal = tacticalState.autoTransitionId || '';
+      const optsHtml = ['<option value="">Otomatis (Dermaga Terdekat)</option>'];
+      avail.forEach((tr) => {
+        const id = escapeHtml(String(tr.id || ''));
+        const lbl = escapeHtml(String(tr.label || 'Titik Alih Moda'));
+        const selAttr = id === currentVal ? ' selected' : '';
+        optsHtml.push(`<option value="${id}"${selAttr}>${lbl}</option>`);
+      });
+      transSel.innerHTML = optsHtml.join('');
+    }
+  }
+
+  if (statusEl || modalStatusEl) {
+    let txt = '';
+    if (isAuto && ar) {
+      const label = ar.modeLabel || 'Jalur Otomatis';
+      if (ar.mode === 'auto_hybrid' && ar.meta) {
+        const lKm = Number(ar.meta.landKm || 0).toFixed(2);
+        const sKm = Number(ar.meta.seaKm || 0).toFixed(2);
+        const tLbl = ar.transitionPoint && ar.transitionPoint.label ? ` via ${ar.transitionPoint.label}` : '';
+        txt = `${label}${tLbl} • Darat ${lKm} km | Laut ${sKm} km`;
+      } else {
+        txt = `${label} • ${Number(tacticalState.tacticalDistanceKm || 0).toFixed(2)} km`;
+      }
+    }
+    if (statusEl) statusEl.textContent = txt;
+    if (modalStatusEl) modalStatusEl.textContent = txt || 'Siap hitung jalur otomatis';
+  }
+
+  if (warnEl) {
+    const warnMsg = isAuto && ar && ar.warning ? String(ar.warning) : '';
+    if (warnMsg) {
+      warnEl.textContent = warnMsg;
+      warnEl.classList.remove('hidden');
+    } else {
+      warnEl.textContent = '';
+      warnEl.classList.add('hidden');
+    }
+  }
+}
+
+function setAutoRouteLoading(isLoading) {
+  const pill = document.getElementById('auto-route-loading-pill');
+  const btn = document.getElementById('btn-recalc-auto-route');
+  if (pill) pill.classList.toggle('hidden', !isLoading);
+  if (btn) btn.disabled = !!isLoading;
+}
+
+function scheduleAutoRoute(opts = {}) {
+  if (tacticalState.routingMode !== 'auto') return;
+  if (autoRouteDebounceTimer) {
+    clearTimeout(autoRouteDebounceTimer);
+    autoRouteDebounceTimer = null;
+  }
+  if (opts.immediate) {
+    requestAutoRoute(opts);
+    return;
+  }
+  autoRouteDebounceTimer = setTimeout(() => {
+    autoRouteDebounceTimer = null;
+    requestAutoRoute(opts);
+  }, 500);
+}
+
+function requestAutoRoute(opts = {}) {
+  if (tacticalState.routingMode !== 'auto') return Promise.resolve(null);
+
+  if (autoRouteAbortController) {
+    try { autoRouteAbortController.abort(); } catch (e) {}
+  }
+  autoRouteAbortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const reqSeq = ++autoRouteRequestSeq;
+  setAutoRouteLoading(true);
+
+  const payload = {
+    origin: {
+      lat: tacticalState.originLat,
+      lng: tacticalState.originLng,
+      name: tacticalState.originName,
+      category: tacticalState.originCategory
+    },
+    destination: {
+      lat: tacticalState.lkpLat,
+      lng: tacticalState.lkpLng,
+      name: 'LKP'
+    },
+    preference: tacticalState.autoProfile || 'auto',
+    transition_point_id: tacticalState.autoTransitionId || null
+  };
+
+  const baseUrl = (typeof window.BASE_URL === 'string' ? window.BASE_URL : '').replace(/\/+$/, '');
+  const fetchPromise = fetch(`${baseUrl}/api/gis/auto-route`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+      'X-CSRF-Token': getCsrfTokenForApi()
+    },
+    body: JSON.stringify(payload),
+    signal: autoRouteAbortController ? autoRouteAbortController.signal : undefined
+  })
+    .then(async (resp) => {
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok || !json || json.success === false) {
+        throw new Error((json && (json.error || json.message)) || `HTTP ${resp.status}`);
+      }
+      return json;
+    })
+    .then((data) => {
+      // Drop stale out-of-order response (Review Focus #5)
+      if (reqSeq !== autoRouteRequestSeq || tacticalState.routingMode !== 'auto') {
+        return null;
+      }
+      const geo = getGeodesySSOT();
+      const decoded = (geo && typeof geo.decodePolyline === 'function' && data.encoded_polyline)
+        ? geo.decodePolyline(data.encoded_polyline, 5)
+        : [];
+      let landKm = 0;
+      let seaKm = 0;
+      (data.segments || []).forEach((s) => {
+        if (s.type === 'sea') seaKm += Number(s.distance_km || 0);
+        else landKm += Number(s.distance_km || 0);
+      });
+
+      const meta = {
+        mode: data.mode || 'auto_land',
+        modeLabel: data.mode_label || 'Jalur Otomatis',
+        preference: tacticalState.autoProfile || 'auto',
+        landKm: Math.round(landKm * 100) / 100,
+        seaKm: Math.round(seaKm * 100) / 100,
+        landSpeedKmh: tacticalState.landSpeedKmh || 50.0,
+        seaSpeedKnots: tacticalState.vesselSpeedKnots || 25.0,
+        splitIndex: typeof data.split_index === 'number' ? data.split_index : null,
+        segments: Array.isArray(data.segments) ? data.segments : [],
+        transition: data.transition_point || null,
+        provider: data.provider || 'osrm',
+        degraded: !!data.degraded,
+        warning: data.warning || null
+      };
+
+      tacticalState.autoRoute = {
+        encodedPolyline: data.encoded_polyline || '',
+        decodedPoints: decoded.length >= 2 ? decoded : (data.anchors || []),
+        meta: meta,
+        anchors: Array.isArray(data.anchors) && data.anchors.length >= 2 ? data.anchors : [
+          { lat: tacticalState.originLat, lng: tacticalState.originLng, label: tacticalState.originName },
+          { lat: tacticalState.lkpLat, lng: tacticalState.lkpLng, label: 'LKP' }
+        ],
+        segments: meta.segments,
+        splitIndex: meta.splitIndex,
+        transitionPoint: data.transition_point || null,
+        availableTransitions: Array.isArray(data.available_transitions) ? data.available_transitions : [],
+        mode: meta.mode,
+        modeLabel: meta.modeLabel,
+        warning: data.warning || null,
+        degraded: !!data.degraded
+      };
+
+      redrawTacticalRoute();
+      const shouldApply = opts.autoApply === true || (opts.autoApply !== false && !tacticalState.jarakManuallyEdited);
+      recalculateTacticalMetrics(shouldApply);
+      updateAutoRouteControlsUi();
+      if (tacticalState.inlineMap) fitMapToBounds(tacticalState.inlineMap);
+      if (tacticalState.modalMap) fitMapToBounds(tacticalState.modalMap);
+      return data;
+    })
+    .catch((err) => {
+      if (err && err.name === 'AbortError') return null;
+      if (reqSeq !== autoRouteRequestSeq) return null;
+      console.error('Auto-route fetch error:', err);
+      tacticalState.autoRoute = {
+        encodedPolyline: '',
+        decodedPoints: [
+          { lat: tacticalState.originLat, lng: tacticalState.originLng },
+          { lat: tacticalState.lkpLat, lng: tacticalState.lkpLng }
+        ],
+        meta: null,
+        anchors: [
+          { lat: tacticalState.originLat, lng: tacticalState.originLng, label: tacticalState.originName },
+          { lat: tacticalState.lkpLat, lng: tacticalState.lkpLng, label: 'LKP' }
+        ],
+        segments: [],
+        splitIndex: null,
+        transitionPoint: null,
+        availableTransitions: [],
+        mode: 'auto_land',
+        modeLabel: 'Fallback Garis Lurus',
+        warning: 'Gagal menghubungi layanan rute otomatis — sementara menggunakan garis lurus.',
+        degraded: true
+      };
+      redrawTacticalRoute();
+      recalculateTacticalMetrics(false);
+      updateAutoRouteControlsUi();
+      return null;
+    })
+    .finally(() => {
+      if (reqSeq === autoRouteRequestSeq) {
+        setAutoRouteLoading(false);
+        autoRouteInFlightPromise = null;
+      }
+    });
+
+  autoRouteInFlightPromise = fetchPromise;
+  return fetchPromise;
+}
+
+function handleAutoProfileChange(val) {
+  tacticalState.autoProfile = val || 'auto';
+  if (tacticalState.routingMode === 'auto') {
+    requestAutoRoute({ autoApply: !tacticalState.jarakManuallyEdited, immediate: true });
+  }
+}
+window.handleAutoProfileChange = handleAutoProfileChange;
+
+function handleAutoTransitionChange(val) {
+  tacticalState.autoTransitionId = val || '';
+  if (tacticalState.routingMode === 'auto') {
+    requestAutoRoute({ autoApply: !tacticalState.jarakManuallyEdited, immediate: true });
+  }
+}
+window.handleAutoTransitionChange = handleAutoTransitionChange;
+
+function recalculateAutoRouteNow() {
+  if (tacticalState.routingMode !== 'auto') {
+    setRoutingMode('auto', true);
+    return;
+  }
+  requestAutoRoute({ autoApply: true, immediate: true });
+}
+window.recalculateAutoRouteNow = recalculateAutoRouteNow;
+
+function handleLandSpeedInput(val) {
+  const num = parseFloat(val);
+  if (isNaN(num) || num <= 0) return;
+  tacticalState.landSpeedKmh = num;
+  if (tacticalState.autoRoute && tacticalState.autoRoute.meta) {
+    tacticalState.autoRoute.meta.landSpeedKmh = num;
+  }
+  recalculateTacticalMetrics(false);
+}
+window.handleLandSpeedInput = handleLandSpeedInput;
 
 // ── Routing Mode Controls ──
 function setRoutingMode(mode, updateState = true) {
-  tacticalState.routingMode = mode;
+  tacticalState.routingMode = (mode === 'manual' || mode === 'auto') ? mode : 'direct';
 
-  // Buttons state in inline card
   const btnDirect = document.getElementById('btn-mode-direct');
+  const btnAuto = document.getElementById('btn-mode-auto');
   const btnManual = document.getElementById('btn-mode-manual');
   const manualActions = document.getElementById('manual-route-actions');
   const modeBadge = document.getElementById('route-mode-badge');
   const instructionText = document.getElementById('map-instruction-text');
 
-  // Buttons state in modal (supports both new map-modal-* and legacy modal-*)
   const modalBtnDirect = document.getElementById('map-modal-btn-mode-direct') || document.getElementById('modal-btn-mode-direct');
+  const modalBtnAuto = document.getElementById('map-modal-btn-mode-auto');
   const modalBtnManual = document.getElementById('map-modal-btn-mode-manual') || document.getElementById('modal-btn-mode-manual');
   const modalManualActions = document.getElementById('map-modal-manual-actions') || document.getElementById('modal-manual-actions');
   const modalModeBadge = document.getElementById('map-modal-route-mode-badge') || document.getElementById('modal-route-mode-badge');
 
-  if (mode === 'manual') {
-    if (btnDirect) {
-      btnDirect.className = 'flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-all flex items-center justify-center gap-1.5 cursor-pointer';
-    }
-    if (btnManual) {
-      btnManual.className = 'flex-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-all bg-white dark:bg-slate-700 text-orange-600 dark:text-orange-400 shadow-xs flex items-center justify-center gap-1.5 cursor-pointer';
-    }
-    if (manualActions) manualActions.classList.remove('hidden');
+  const activeInlineCls = 'btn-tactile flex-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all bg-white dark:bg-slate-700 text-orange-600 dark:text-orange-400 shadow-xs cursor-pointer';
+  const inactiveInlineCls = 'btn-tactile flex-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-all cursor-pointer';
+  const activeModalCls = 'btn-tactile px-2.5 py-1 rounded-md text-[11px] font-bold bg-orange-600 text-white cursor-pointer';
+  const inactiveModalCls = 'btn-tactile px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer';
 
-    if (modalBtnDirect) {
-      modalBtnDirect.className = 'px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer';
-    }
-    if (modalBtnManual) {
-      modalBtnManual.className = 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-orange-600 text-white cursor-pointer';
-    }
-    if (modalManualActions) modalManualActions.classList.remove('hidden');
+  if (btnDirect) {
+    btnDirect.className = tacticalState.routingMode === 'direct' ? activeInlineCls : inactiveInlineCls;
+    btnDirect.setAttribute('aria-pressed', tacticalState.routingMode === 'direct' ? 'true' : 'false');
+  }
+  if (btnAuto) {
+    btnAuto.className = tacticalState.routingMode === 'auto' ? activeInlineCls : inactiveInlineCls;
+    btnAuto.setAttribute('aria-pressed', tacticalState.routingMode === 'auto' ? 'true' : 'false');
+  }
+  if (btnManual) {
+    btnManual.className = tacticalState.routingMode === 'manual' ? activeInlineCls : inactiveInlineCls;
+    btnManual.setAttribute('aria-pressed', tacticalState.routingMode === 'manual' ? 'true' : 'false');
+  }
 
+  if (modalBtnDirect) {
+    modalBtnDirect.className = tacticalState.routingMode === 'direct' ? activeModalCls : inactiveModalCls;
+    modalBtnDirect.setAttribute('aria-pressed', tacticalState.routingMode === 'direct' ? 'true' : 'false');
+  }
+  if (modalBtnAuto) {
+    modalBtnAuto.className = tacticalState.routingMode === 'auto' ? activeModalCls : inactiveModalCls;
+    modalBtnAuto.setAttribute('aria-pressed', tacticalState.routingMode === 'auto' ? 'true' : 'false');
+  }
+  if (modalBtnManual) {
+    modalBtnManual.className = tacticalState.routingMode === 'manual' ? activeModalCls : inactiveModalCls;
+    modalBtnManual.setAttribute('aria-pressed', tacticalState.routingMode === 'manual' ? 'true' : 'false');
+  }
+
+  if (manualActions) manualActions.classList.toggle('hidden', tacticalState.routingMode !== 'manual');
+  if (modalManualActions) modalManualActions.classList.toggle('hidden', tacticalState.routingMode !== 'manual');
+
+  if (tacticalState.routingMode === 'manual') {
     if (modeBadge) {
       modeBadge.textContent = 'JALUR MANUAL (WAYPOINT)';
       modeBadge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30';
@@ -1051,27 +1441,25 @@ function setRoutingMode(mode, updateState = true) {
       modalModeBadge.textContent = 'JALUR MANUAL (WAYPOINT)';
       modalModeBadge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30';
     }
-
     if (instructionText) {
       instructionText.textContent = 'Mode Jalur Manual: Klik pada peta laut untuk menambah titik waypoint belokan.';
     }
+  } else if (tacticalState.routingMode === 'auto') {
+    const autoBadgeText = (tacticalState.autoRoute && tacticalState.autoRoute.modeLabel)
+      ? tacticalState.autoRoute.modeLabel.toUpperCase()
+      : 'JALUR OTOMATIS (HYBRID)';
+    if (modeBadge) {
+      modeBadge.textContent = autoBadgeText;
+      modeBadge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30';
+    }
+    if (modalModeBadge) {
+      modalModeBadge.textContent = autoBadgeText;
+      modalModeBadge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30';
+    }
+    if (instructionText) {
+      instructionText.textContent = 'Mode Jalur Otomatis: Geser pin LKP atau klik peta — rute darat/laut dihitung otomatis.';
+    }
   } else {
-    if (btnDirect) {
-      btnDirect.className = 'flex-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-all bg-white dark:bg-slate-700 text-orange-600 dark:text-orange-400 shadow-xs flex items-center justify-center gap-1.5 cursor-pointer';
-    }
-    if (btnManual) {
-      btnManual.className = 'flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-all flex items-center justify-center gap-1.5 cursor-pointer';
-    }
-    if (manualActions) manualActions.classList.add('hidden');
-
-    if (modalBtnDirect) {
-      modalBtnDirect.className = 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-orange-600 text-white cursor-pointer';
-    }
-    if (modalBtnManual) {
-      modalBtnManual.className = 'px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer';
-    }
-    if (modalManualActions) modalManualActions.classList.add('hidden');
-
     if (modeBadge) {
       modeBadge.textContent = 'GARIS LURUS';
       modeBadge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30';
@@ -1080,15 +1468,31 @@ function setRoutingMode(mode, updateState = true) {
       modalModeBadge.textContent = 'GARIS LURUS';
       modalModeBadge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30';
     }
-
     if (instructionText) {
       instructionText.textContent = 'Geser pin LKP atau klik peta untuk pindah posisi.';
     }
   }
 
+  if (tacticalState.routingMode !== 'auto') {
+    if (autoRouteAbortController) {
+      try { autoRouteAbortController.abort(); } catch (e) {}
+    }
+    tacticalState.autoRoute = null;
+    const geomHidden = document.getElementById('route_geometry');
+    const metaHidden = document.getElementById('route_meta_json');
+    if (geomHidden) geomHidden.value = '';
+    if (metaHidden) metaHidden.value = '';
+  }
+
+  updateAutoRouteControlsUi();
+
   if (updateState) {
-    redrawTacticalRoute();
-    recalculateTacticalMetrics(false);
+    if (tacticalState.routingMode === 'auto') {
+      requestAutoRoute({ autoApply: !tacticalState.jarakManuallyEdited, immediate: true });
+    } else {
+      redrawTacticalRoute();
+      recalculateTacticalMetrics(false);
+    }
   }
 }
 
@@ -1135,22 +1539,90 @@ function redrawTacticalRoute() {
   if (wpCountPill) wpCountPill.textContent = countText;
   if (modalWpCountPill) modalWpCountPill.textContent = countText;
 
-  // Build full coordinate sequence for polyline
-  let latlngs = [];
-  latlngs.push([tacticalState.originLat, tacticalState.originLng]);
-  if (tacticalState.routingMode === 'manual' && tacticalState.manualWaypoints.length > 0) {
-    tacticalState.manualWaypoints.forEach(wp => latlngs.push([wp.lat, wp.lng]));
-  }
-  latlngs.push([tacticalState.lkpLat, tacticalState.lkpLng]);
+  // Build land vs sea polyline coordinate sequences
+  let landLatLngs = [];
+  let seaLatLngs = [];
+  let transitionPt = null;
+  let routeIsSolidLand = false;
 
-  // Update inline map polyline
-  if (tacticalState.inlineLayers.routeLine) {
-    tacticalState.inlineLayers.routeLine.setLatLngs(latlngs);
+  if (tacticalState.routingMode === 'auto' && tacticalState.autoRoute && Array.isArray(tacticalState.autoRoute.decodedPoints) && tacticalState.autoRoute.decodedPoints.length >= 2) {
+    const ar = tacticalState.autoRoute;
+    const allPts = ar.decodedPoints.map(p => [p.lat, p.lng]);
+    if (ar.mode === 'auto_sea') {
+      seaLatLngs = allPts;
+    } else if (ar.mode === 'auto_hybrid' && Array.isArray(ar.segments) && ar.segments.length >= 2) {
+      const landChains = [];
+      const seaChains = [];
+      ar.segments.forEach((seg) => {
+        const slice = allPts.slice(seg.start_index, seg.end_index + 1);
+        if (slice.length >= 2) {
+          if (seg.type === 'sea') seaChains.push(slice);
+          else landChains.push(slice);
+        }
+      });
+      landLatLngs = landChains.length === 1 ? landChains[0] : landChains;
+      seaLatLngs = seaChains.length === 1 ? seaChains[0] : seaChains;
+      routeIsSolidLand = true;
+      transitionPt = ar.transitionPoint || null;
+    } else if (ar.mode === 'auto_hybrid' && typeof ar.splitIndex === 'number' && ar.splitIndex > 0 && ar.splitIndex < allPts.length - 1) {
+      landLatLngs = allPts.slice(0, ar.splitIndex + 1);
+      seaLatLngs = allPts.slice(ar.splitIndex);
+      routeIsSolidLand = true;
+      transitionPt = ar.transitionPoint || null;
+    } else {
+      landLatLngs = allPts;
+      routeIsSolidLand = true;
+    }
+  } else {
+    landLatLngs.push([tacticalState.originLat, tacticalState.originLng]);
+    if (tacticalState.routingMode === 'manual' && tacticalState.manualWaypoints.length > 0) {
+      tacticalState.manualWaypoints.forEach(wp => landLatLngs.push([wp.lat, wp.lng]));
+    }
+    landLatLngs.push([tacticalState.lkpLat, tacticalState.lkpLng]);
   }
 
-  // Update modal map polyline
-  if (tacticalState.modalLayers.routeLine) {
-    tacticalState.modalLayers.routeLine.setLatLngs(latlngs);
+  const applyLayers = (mapInst, layers, weightVal) => {
+    if (!mapInst) return;
+    if (layers.routeLine) {
+      layers.routeLine.setLatLngs(landLatLngs);
+      layers.routeLine.setStyle({
+        color: '#ea580c',
+        weight: routeIsSolidLand ? Math.max(weightVal, 4) : weightVal,
+        opacity: 0.92,
+        dashArray: routeIsSolidLand ? null : '8, 8'
+      });
+    }
+    if (layers.routeSeaLine) {
+      layers.routeSeaLine.setLatLngs(seaLatLngs);
+      layers.routeSeaLine.setStyle({
+        color: '#0284c7',
+        weight: 3.5,
+        opacity: 0.95,
+        dashArray: '8, 6'
+      });
+    }
+    if (layers.transitionMarker) {
+      layers.transitionMarker.remove();
+      layers.transitionMarker = null;
+    }
+    if (transitionPt && Number.isFinite(Number(transitionPt.lat)) && Number.isFinite(Number(transitionPt.lng))) {
+      layers.transitionMarker = L.marker([Number(transitionPt.lat), Number(transitionPt.lng)], {
+        icon: createTransitionDivIcon(transitionPt.label || 'Dermaga / Pesisir'),
+        zIndexOffset: 800
+      }).addTo(mapInst);
+    }
+  };
+
+  applyLayers(tacticalState.inlineMap, tacticalState.inlineLayers, 3.5);
+  applyLayers(tacticalState.modalMap, tacticalState.modalLayers, 4);
+
+  // Update mode badge if autoRoute resolved its mode label
+  if (tacticalState.routingMode === 'auto' && tacticalState.autoRoute && tacticalState.autoRoute.modeLabel) {
+    const badgeText = tacticalState.autoRoute.modeLabel.toUpperCase();
+    const modeBadge = document.getElementById('route-mode-badge');
+    const modalModeBadge = document.getElementById('map-modal-route-mode-badge') || document.getElementById('modal-route-mode-badge');
+    if (modeBadge) modeBadge.textContent = badgeText;
+    if (modalModeBadge) modalModeBadge.textContent = badgeText;
   }
 
   // Rebuild waypoint markers on inline map
@@ -1241,38 +1713,70 @@ function handleSpeedUnitChange(unit) {
 
 // ── Tactical Metrics Calculation (Distance, Radial, ETA) ──
 function recalculateTacticalMetrics(autoApply = false) {
-  // Build sequence: Origin -> Waypoints -> LKP
-  const pts = [
+  const geo = getGeodesySSOT();
+
+  // Build anchor sequence saved to GisRoutePoint: strictly 2-3 anchors for direct/auto, waypoints for manual
+  let pts = [
     { lat: tacticalState.originLat, lng: tacticalState.originLng, label: tacticalState.originName }
   ];
 
   if (tacticalState.routingMode === 'manual') {
     tacticalState.manualWaypoints.forEach(w => pts.push(w));
+    pts.push({ lat: tacticalState.lkpLat, lng: tacticalState.lkpLng, label: 'LKP' });
+  } else if (tacticalState.routingMode === 'auto' && tacticalState.autoRoute && Array.isArray(tacticalState.autoRoute.anchors) && tacticalState.autoRoute.anchors.length >= 2) {
+    pts = tacticalState.autoRoute.anchors.map(a => ({ lat: Number(a.lat), lng: Number(a.lng), label: a.label || '' }));
+  } else {
+    pts.push({ lat: tacticalState.lkpLat, lng: tacticalState.lkpLng, label: 'LKP' });
   }
 
-  pts.push({ lat: tacticalState.lkpLat, lng: tacticalState.lkpLng, label: 'LKP' });
+  // Compute exact distance along full decoded polyline (auto) or pts (direct/manual) using SSOT Geodesy
+  const pathPts = (tacticalState.routingMode === 'auto' && tacticalState.autoRoute && Array.isArray(tacticalState.autoRoute.decodedPoints) && tacticalState.autoRoute.decodedPoints.length >= 2)
+    ? tacticalState.autoRoute.decodedPoints
+    : pts;
 
-  // Calculate cumulative distance
   let totalKm = 0;
   let totalNm = 0;
-
-  for (let i = 0; i < pts.length - 1; i++) {
-    const leg = calculateDistanceAndBearing(pts[i].lat, pts[i].lng, pts[i+1].lat, pts[i+1].lng);
-    totalKm += leg.km;
-    totalNm += leg.nm;
+  if (geo && typeof geo.calculateRouteMetrics === 'function') {
+    const m = geo.calculateRouteMetrics(pathPts);
+    totalKm = m.totalKmRaw;
+    totalNm = m.totalNmRaw;
+  } else {
+    for (let i = 0; i < pathPts.length - 1; i++) {
+      const leg = calculateDistanceAndBearing(pathPts[i].lat, pathPts[i].lng, pathPts[i + 1].lat, pathPts[i + 1].lng);
+      totalKm += leg.km;
+    }
+    totalNm = totalKm / 1.852;
   }
 
   // Radial LKP selalu dihitung langsung dari Titik Awal (Origin Base) ke LKP (Standar Operasi SAR)
   const directLkp = calculateDistanceAndBearing(tacticalState.originLat, tacticalState.originLng, tacticalState.lkpLat, tacticalState.lkpLng);
   const departureRadial = Math.round(directLkp.bearing);
 
-  // ETA Calculation based on tacticalState.vesselSpeedKnots
+  // ETA Calculation (single speed or Hybrid dual-speed via SSOT)
   const speedKnots = tacticalState.vesselSpeedKnots > 0 ? tacticalState.vesselSpeedKnots : 25.0;
-  const hours = totalNm / speedKnots;
-  const totalMins = Math.max(1, Math.round(hours * 60));
+  let etaMinutesFloat = (totalNm / speedKnots) * 60;
+  if (tacticalState.routingMode === 'auto' && tacticalState.autoRoute && tacticalState.autoRoute.meta) {
+    tacticalState.autoRoute.meta.seaSpeedKnots = speedKnots;
+    tacticalState.autoRoute.meta.landSpeedKmh = tacticalState.landSpeedKmh > 0 ? tacticalState.landSpeedKmh : 50.0;
+    if (geo && typeof geo.calculateRouteEtaMinutes === 'function') {
+      etaMinutesFloat = geo.calculateRouteEtaMinutes(
+        {
+          route_meta: tacticalState.autoRoute.meta,
+          totalKmRaw: totalKm,
+          totalNmRaw: totalNm,
+          vesselSpeedKnots: speedKnots
+        },
+        speedKnots,
+        'knot'
+      );
+    }
+  }
+  const totalMins = totalKm > 0 ? Math.max(1, Math.round(etaMinutesFloat)) : 0;
 
   let etaStr = '';
-  if (totalMins < 60) {
+  if (totalMins <= 0) {
+    etaStr = '0 Menit';
+  } else if (totalMins < 60) {
     etaStr = `${totalMins} Menit`;
   } else {
     const h = Math.floor(totalMins / 60);
@@ -1286,14 +1790,14 @@ function recalculateTacticalMetrics(autoApply = false) {
   tacticalState.tacticalEtaMinutes = totalMins;
   tacticalState.etaStr = etaStr;
 
-  // Update Inline Summary Elements
+  // Update Inline Summary Elements (Seragam 2 Desimal SSOT)
   const distEl = document.getElementById('tactical-summary-dist');
   const kmEl = document.getElementById('tactical-summary-km');
   const radEl = document.getElementById('tactical-summary-radial');
   const etaEl = document.getElementById('tactical-summary-eta');
 
-  if (distEl) distEl.textContent = `${totalNm.toFixed(1)} NM`;
-  if (kmEl) kmEl.textContent = `(${totalKm.toFixed(1)} KM)`;
+  if (distEl) distEl.textContent = `${totalNm.toFixed(2)} NM`;
+  if (kmEl) kmEl.textContent = `(${totalKm.toFixed(2)} KM)`;
   if (radEl) radEl.textContent = `${departureRadial.toString().padStart(3, '0')}°`;
   if (etaEl) etaEl.textContent = etaStr;
 
@@ -1302,7 +1806,7 @@ function recalculateTacticalMetrics(autoApply = false) {
   const stripEtaEl = document.getElementById('strip-summary-eta');
   const stripLkpEl = document.getElementById('strip-summary-lkp');
 
-  if (stripDistEl) stripDistEl.textContent = `${totalNm.toFixed(1)} NM (${totalKm.toFixed(1)} KM)`;
+  if (stripDistEl) stripDistEl.textContent = `${totalNm.toFixed(2)} NM (${totalKm.toFixed(2)} KM)`;
   if (stripEtaEl) stripEtaEl.textContent = etaStr;
   if (stripLkpEl) {
     const formattedCoord = document.getElementById('koordinat')?.value || document.getElementById('dms_preview_text')?.textContent;
@@ -1319,22 +1823,35 @@ function recalculateTacticalMetrics(autoApply = false) {
   const mRadEl = document.getElementById('map-modal-tactical-radial') || document.getElementById('modal-tactical-radial');
   const mEtaEl = document.getElementById('map-modal-tactical-eta') || document.getElementById('modal-tactical-eta');
 
-  if (mDistEl) mDistEl.textContent = `${totalNm.toFixed(1)} NM`;
-  if (mKmEl) mKmEl.textContent = `(${totalKm.toFixed(1)} KM)`;
+  if (mDistEl) mDistEl.textContent = `${totalNm.toFixed(2)} NM`;
+  if (mKmEl) mKmEl.textContent = `(${totalKm.toFixed(2)} KM)`;
   if (mRadEl) mRadEl.textContent = `${departureRadial.toString().padStart(3, '0')}°`;
   if (mEtaEl) mEtaEl.textContent = etaStr;
 
   // Update Origin Feedback text
   const fbEl = document.getElementById('origin_calc_feedback');
   if (fbEl) {
-    const routeTypeStr = tacticalState.routingMode === 'manual' ? `Jalur Navigasi (${tacticalState.manualWaypoints.length} WP)` : 'Garis Lurus';
-    fbEl.innerHTML = `Dari <strong>${escapeHtml(tacticalState.originName)}</strong> ke LKP [${routeTypeStr}]: <strong>${totalNm.toFixed(1)} NM</strong> (${totalKm.toFixed(1)} KM), Radial <strong>${departureRadial.toString().padStart(3, '0')}°</strong>`;
+    const routeTypeStr = tacticalState.routingMode === 'manual'
+      ? `Jalur Navigasi (${tacticalState.manualWaypoints.length} WP)`
+      : (tacticalState.routingMode === 'auto'
+        ? (tacticalState.autoRoute?.modeLabel || 'Jalur Otomatis')
+        : 'Garis Lurus');
+    fbEl.innerHTML = `Dari <strong>${escapeHtml(tacticalState.originName)}</strong> ke LKP [${escapeHtml(routeTypeStr)}]: <strong>${totalNm.toFixed(2)} NM</strong> (${totalKm.toFixed(2)} KM), Radial <strong>${departureRadial.toString().padStart(3, '0')}°</strong>`;
   }
 
-  // Update Hidden Inputs for GIS & Backend Sync
+  // Update Hidden Inputs for GIS & Backend Sync (Compact: 2-3 anchors + encoded polyline)
   const manualRouteHidden = document.getElementById('manual_route_json');
   if (manualRouteHidden) {
     manualRouteHidden.value = JSON.stringify(pts);
+  }
+  const routeGeomHidden = document.getElementById('route_geometry');
+  const routeMetaHidden = document.getElementById('route_meta_json');
+  if (tacticalState.routingMode === 'auto' && tacticalState.autoRoute && tacticalState.autoRoute.encodedPolyline) {
+    if (routeGeomHidden) routeGeomHidden.value = tacticalState.autoRoute.encodedPolyline;
+    if (routeMetaHidden) routeMetaHidden.value = tacticalState.autoRoute.meta ? JSON.stringify(tacticalState.autoRoute.meta) : '';
+  } else {
+    if (routeGeomHidden) routeGeomHidden.value = '';
+    if (routeMetaHidden) routeMetaHidden.value = '';
   }
 
   const speedHidden = document.getElementById('vessel_speed_knots');
@@ -1350,12 +1867,26 @@ function recalculateTacticalMetrics(autoApply = false) {
   if (oNameIn) oNameIn.value = tacticalState.originName;
 
   if (autoApply) {
-    applyTacticalRouteToForm();
+    applyTacticalRouteToFormSilent();
   }
+}
+
+function syncManualRouteToJson() {
+  recalculateTacticalMetrics(false);
+}
+window.syncManualRouteToJson = syncManualRouteToJson;
+
+function applyTacticalRouteToFormSilent() {
+  applyTacticalRouteCore(true);
 }
 
 // ── Apply Calculated Tactical Values into Form Fields ──
 function applyTacticalRouteToForm() {
+  applyTacticalRouteCore(false);
+}
+
+function applyTacticalRouteCore(silentToast) {
+  tacticalState.jarakManuallyEdited = false;
   const jarakUnit = (document.getElementById('jarak_unit')?.value || 'NM').toUpperCase();
   currentJarakUnit = jarakUnit;
   const jarakAngkaEl = document.getElementById('jarak_angka');
@@ -1363,7 +1894,7 @@ function applyTacticalRouteToForm() {
   const etaLokasiEl = document.getElementById('eta_lokasi');
 
   if (jarakAngkaEl) {
-    jarakAngkaEl.value = (jarakUnit === 'KM' ? tacticalState.tacticalDistanceKm : tacticalState.tacticalDistanceNm).toFixed(1);
+    jarakAngkaEl.value = (jarakUnit === 'KM' ? tacticalState.tacticalDistanceKm : tacticalState.tacticalDistanceNm).toFixed(2);
   }
   if (radialAngkaEl) {
     radialAngkaEl.value = tacticalState.tacticalRadial.toString().padStart(3, '0');
@@ -1380,7 +1911,6 @@ function applyTacticalRouteToForm() {
       const bDate = new Date(waktuBerangkatEl.value);
       if (!isNaN(bDate.getTime())) {
         const arrivalDate = new Date(bDate.getTime() + tacticalState.tacticalEtaMinutes * 60000);
-        // Format to YYYY-MM-DDTHH:mm for datetime-local input
         const y = arrivalDate.getFullYear();
         const m = padZero(arrivalDate.getMonth() + 1, 2);
         const d = padZero(arrivalDate.getDate(), 2);
@@ -1397,8 +1927,8 @@ function applyTacticalRouteToForm() {
     updateLiveWa();
   }
 
-  if (typeof showToast === 'function') {
-    showToast(`Hasil plotting rute (${tacticalState.tacticalDistanceNm.toFixed(1)} NM, ETA ${tacticalState.etaStr}) diterapkan ke formulir!`, 'success');
+  if (!silentToast && typeof showToast === 'function') {
+    showToast(`Hasil plotting rute (${tacticalState.tacticalDistanceNm.toFixed(2)} NM / ${tacticalState.tacticalDistanceKm.toFixed(2)} KM, ETA ${tacticalState.etaStr}) diterapkan ke formulir!`, 'success');
   }
 }
 
@@ -1451,6 +1981,14 @@ function openFullscreenMapModal() {
         weight: 4,
         opacity: 0.95,
         dashArray: '8, 8',
+        lineJoin: 'round'
+      }).addTo(tacticalState.modalMap);
+
+      tacticalState.modalLayers.routeSeaLine = L.polyline([], {
+        color: '#0284c7',
+        weight: 3.5,
+        opacity: 0.95,
+        dashArray: '8, 6',
         lineJoin: 'round'
       }).addTo(tacticalState.modalMap);
 
@@ -1511,8 +2049,11 @@ function applyAndCloseFullscreenMapModal() {
 }
 
 // ── Backward Compatibility Wrapper ──
-function calculateDistanceAndRadial(autoApply = true) {
+function calculateDistanceAndRadial(autoApply = true, skipAutoFetch = false) {
   readOriginBaseFromSelect();
+  if (autoApply) {
+    tacticalState.jarakManuallyEdited = false;
+  }
   const icon = createOriginDivIcon(tacticalState.originName, tacticalState.originIconUrl, tacticalState.originPointType, tacticalState.originCategory);
   if (tacticalState.inlineLayers.originMarker) {
     tacticalState.inlineLayers.originMarker.setLatLng([tacticalState.originLat, tacticalState.originLng]);
@@ -1521,6 +2062,10 @@ function calculateDistanceAndRadial(autoApply = true) {
   if (tacticalState.modalLayers.originMarker) {
     tacticalState.modalLayers.originMarker.setLatLng([tacticalState.originLat, tacticalState.originLng]);
     tacticalState.modalLayers.originMarker.setIcon(icon);
+  }
+  if (tacticalState.routingMode === 'auto' && !skipAutoFetch) {
+    requestAutoRoute({ autoApply: autoApply, immediate: true });
+    return;
   }
   redrawTacticalRoute();
   recalculateTacticalMetrics(autoApply);
@@ -1589,14 +2134,17 @@ function handleJarakUnitChange(newUnit) {
   if (inputEl && inputEl.value !== '') {
     const val = parseFloat(inputEl.value);
     if (!isNaN(val) && val > 0) {
-      if (unitNormalized === 'KM' && currentJarakUnit === 'NM') {
-        // NM ke KM: dikalikan 1.852
-        const converted = Math.round(val * 1.852 * 10) / 10;
-        inputEl.value = converted.toString();
+      if (!tacticalState.jarakManuallyEdited && tacticalState.tacticalDistanceKm > 0) {
+        // Use exact unrounded SSOT distance to prevent NM <-> KM toggle rounding drift
+        inputEl.value = (unitNormalized === 'KM' ? tacticalState.tacticalDistanceKm : tacticalState.tacticalDistanceNm).toFixed(2);
+      } else if (unitNormalized === 'KM' && currentJarakUnit === 'NM') {
+        // NM ke KM: dikalikan 1.852 (2 desimal konsisten)
+        const converted = Math.round(val * 1.852 * 100) / 100;
+        inputEl.value = converted.toFixed(2);
       } else if (unitNormalized === 'NM' && currentJarakUnit === 'KM') {
-        // KM ke NM: dibagi 1.852
-        const converted = Math.round((val / 1.852) * 10) / 10;
-        inputEl.value = converted.toString();
+        // KM ke NM: dibagi 1.852 (2 desimal konsisten)
+        const converted = Math.round((val / 1.852) * 100) / 100;
+        inputEl.value = converted.toFixed(2);
       }
     }
   }
@@ -2122,8 +2670,19 @@ document.addEventListener('DOMContentLoaded', function() {
   updateDmsCoordinate();
   syncJarakDanRadial();
   initLkpTacticalMap();
-  calculateDistanceAndRadial(false);
+  calculateDistanceAndRadial(false, true);
   checkLocalStorageDraft();
+
+  // Track manual operator edits on jarak_angka so async auto-route never clobbers intentional manual input
+  const jarakInputEl = document.getElementById('jarak_angka');
+  if (jarakInputEl) {
+    if (isOpsEditMode && jarakInputEl.value.trim() !== '') {
+      tacticalState.jarakManuallyEdited = true;
+    }
+    jarakInputEl.addEventListener('input', function() {
+      tacticalState.jarakManuallyEdited = true;
+    });
+  }
 
   // Watch for manual POB edits
   const pobInput = document.getElementById('jumlah_pob');
@@ -2172,7 +2731,23 @@ document.addEventListener('DOMContentLoaded', function() {
   if (formEl) {
     formEl.addEventListener('input', saveLocalStorageDraft);
     formEl.addEventListener('change', saveLocalStorageDraft);
-    formEl.addEventListener('submit', function() {
+    formEl.addEventListener('submit', function(e) {
+      // 0. If an auto-route request is in-flight, wait up to 3s before final sync & submit
+      if (autoRouteInFlightPromise && !isAwaitingAutoRouteBeforeSubmit) {
+        e.preventDefault();
+        isAwaitingAutoRouteBeforeSubmit = true;
+        const timeoutP = new Promise((resolve) => setTimeout(resolve, 3000));
+        Promise.race([autoRouteInFlightPromise.catch(() => null), timeoutP]).finally(() => {
+          isAwaitingAutoRouteBeforeSubmit = false;
+          if (typeof formEl.requestSubmit === 'function') {
+            formEl.requestSubmit();
+          } else {
+            formEl.submit();
+          }
+        });
+        return;
+      }
+
       // 1. Force final synchronization of dynamic tables into hidden JSON inputs
       if (typeof syncUnsurFields === 'function') syncUnsurFields();
       if (typeof syncAlutFields === 'function') syncAlutFields();
