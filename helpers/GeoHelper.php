@@ -14,6 +14,10 @@ class GeoHelper {
     public const KANSAR_KENDARI_LAT = -4.0378573160673;
     public const KANSAR_KENDARI_LNG = 122.4866527319;
 
+    /** Standar Geodesi IUGG/WGS84 & IHO (1929) */
+    public const EARTH_RADIUS_KM = 6371.0088;
+    public const KM_PER_NM = 1.852;
+
     /**
      * Format a single decimal degree coordinate into DMS (Degrees, Minutes, Seconds).
      */
@@ -56,35 +60,255 @@ class GeoHelper {
     }
 
     /**
-     * Calculate Haversine distance and bearing between two coordinates on Earth sphere.
-     * Returns ['km' => float, 'nm' => float, 'bearing' => int, 'headingName' => string]
+     * Calculate Haversine distance and bearing between two coordinates on WGS84 mean Earth sphere.
+     * Returns ['km', 'nm', 'kmRaw', 'nmRaw', 'bearing', 'headingName'].
      */
     public static function calculateDistanceHaversine(float $lat1, float $lon1, float $lat2, float $lon2): array {
-        $earthRadiusKm = 6371.0;
         $dLat = deg2rad($lat2 - $lat1);
         $dLon = deg2rad($lon2 - $lon1);
 
         $a = sin($dLat / 2) * sin($dLat / 2) +
              cos(deg2rad($lat1)) * cos(deg2rad($lat2)) *
              sin($dLon / 2) * sin($dLon / 2);
+        $a = max(0.0, min(1.0, $a));
         $c = 2 * atan2(sqrt($a), sqrt(1 - $a));
-        $km = $earthRadiusKm * $c;
-        $nm = $km * 0.539957;
+        $km = self::EARTH_RADIUS_KM * $c;
+        $nm = $km / self::KM_PER_NM;
 
         $y = sin($dLon) * cos(deg2rad($lat2));
         $x = cos(deg2rad($lat1)) * sin(deg2rad($lat2)) -
              sin(deg2rad($lat1)) * cos(deg2rad($lat2)) * cos($dLon);
-        $brng = fmod(rad2deg(atan2($y, $x)) + 360, 360);
+        $brng = fmod(rad2deg(atan2($y, $x)) + 360.0, 360.0);
 
         $headings = ['Utara', 'Timur Laut', 'Timur', 'Tenggara', 'Selatan', 'Barat Daya', 'Barat', 'Barat Laut'];
-        $headingIdx = (int)round($brng / 45) % 8;
+        $bearing = ((int)round($brng)) % 360;
+        $headingIdx = (int)round($brng / 45.0) % 8;
 
         return [
             'km' => round($km, 2),
             'nm' => round($nm, 2),
-            'bearing' => (int)round($brng),
+            'kmRaw' => $km,
+            'nmRaw' => $nm,
+            'bearing' => $bearing,
             'headingName' => $headings[$headingIdx]
         ];
+    }
+
+    /**
+     * Single Source of Truth route distance (unrounded leg summation -> round once at display)
+     * and direct Start -> End bearing/radial.
+     */
+    public static function calculateRouteMetrics(array $points): array {
+        $valid = [];
+        foreach ($points as $p) {
+            if (is_array($p) && isset($p['lat'], $p['lng']) && is_numeric($p['lat']) && is_numeric($p['lng'])) {
+                $lat = (float)$p['lat'];
+                $lng = (float)$p['lng'];
+                if (is_finite($lat) && is_finite($lng)) {
+                    $valid[] = ['lat' => $lat, 'lng' => $lng];
+                }
+            }
+        }
+
+        if (count($valid) < 2) {
+            return [
+                'totalKmRaw' => 0.0,
+                'totalNmRaw' => 0.0,
+                'totalKm' => 0.0,
+                'totalNm' => 0.0,
+                'bearing' => 0,
+                'headingName' => 'Utara',
+            ];
+        }
+
+        $totalKmRaw = 0.0;
+        $n = count($valid);
+        for ($i = 0; $i < $n - 1; $i++) {
+            $seg = self::calculateDistanceHaversine(
+                $valid[$i]['lat'],
+                $valid[$i]['lng'],
+                $valid[$i + 1]['lat'],
+                $valid[$i + 1]['lng']
+            );
+            $totalKmRaw += $seg['kmRaw'];
+        }
+
+        $totalNmRaw = $totalKmRaw / self::KM_PER_NM;
+        $direct = self::calculateDistanceHaversine(
+            $valid[0]['lat'],
+            $valid[0]['lng'],
+            $valid[$n - 1]['lat'],
+            $valid[$n - 1]['lng']
+        );
+
+        return [
+            'totalKmRaw' => $totalKmRaw,
+            'totalNmRaw' => $totalNmRaw,
+            'totalKm' => round($totalKmRaw, 2),
+            'totalNm' => round($totalNmRaw, 2),
+            'bearing' => $direct['bearing'],
+            'headingName' => $direct['headingName'],
+        ];
+    }
+
+    /**
+     * Encode coordinate sequence into Google Encoded Polyline format (default precision 5).
+     */
+    public static function encodePolyline(array $points, int $precision = 5): string {
+        $factor = 10 ** $precision;
+        $prevLat = 0;
+        $prevLng = 0;
+        $out = '';
+
+        $encodeSigned = static function (int $val): string {
+            $v = $val < 0 ? ~($val << 1) : ($val << 1);
+            $chunk = '';
+            while ($v >= 0x20) {
+                $chunk .= chr((0x20 | ($v & 0x1f)) + 63);
+                $v >>= 5;
+            }
+            $chunk .= chr($v + 63);
+            return $chunk;
+        };
+
+        foreach ($points as $p) {
+            if (!is_array($p) || !isset($p['lat'], $p['lng']) || !is_numeric($p['lat']) || !is_numeric($p['lng'])) {
+                continue;
+            }
+            $lat = (int)round((float)$p['lat'] * $factor);
+            $lng = (int)round((float)$p['lng'] * $factor);
+            $out .= $encodeSigned($lat - $prevLat) . $encodeSigned($lng - $prevLng);
+            $prevLat = $lat;
+            $prevLng = $lng;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Decode Google Encoded Polyline string safely into [['lat' => float, 'lng' => float], ...].
+     * Returns [] on empty, truncated, or corrupted input without throwing.
+     */
+    public static function decodePolyline(string $encoded, int $precision = 5): array {
+        $len = strlen($encoded);
+        if ($len === 0) {
+            return [];
+        }
+
+        $factor = (float)(10 ** $precision);
+        $index = 0;
+        $lat = 0;
+        $lng = 0;
+        $points = [];
+
+        while ($index < $len) {
+            // Decode delta latitude
+            $shift = 0;
+            $result = 0;
+            do {
+                if ($index >= $len) {
+                    return [];
+                }
+                $b = ord($encoded[$index++]) - 63;
+                if ($b < 0 || $b > 63 || $shift > 30) {
+                    return [];
+                }
+                $result |= ($b & 0x1f) << $shift;
+                $shift += 5;
+            } while ($b >= 0x20);
+            $dLat = ($result & 1) !== 0 ? ~($result >> 1) : ($result >> 1);
+            $lat += $dLat;
+
+            // Decode delta longitude
+            $shift = 0;
+            $result = 0;
+            do {
+                if ($index >= $len) {
+                    return [];
+                }
+                $b = ord($encoded[$index++]) - 63;
+                if ($b < 0 || $b > 63 || $shift > 30) {
+                    return [];
+                }
+                $result |= ($b & 0x1f) << $shift;
+                $shift += 5;
+            } while ($b >= 0x20);
+            $dLng = ($result & 1) !== 0 ? ~($result >> 1) : ($result >> 1);
+            $lng += $dLng;
+
+            $latF = $lat / $factor;
+            $lngF = $lng / $factor;
+            if ($latF < -90.0 || $latF > 90.0 || $lngF < -180.0 || $lngF > 180.0) {
+                return [];
+            }
+
+            $points[] = ['lat' => $latF, 'lng' => $lngF];
+        }
+
+        return $points;
+    }
+
+    /**
+     * Ramer-Douglas-Peucker polyline simplification preserving exact endpoints.
+     */
+    public static function simplifyPolyline(array $points, float $toleranceDeg = 0.0001): array {
+        $n = count($points);
+        if ($n <= 2 || $toleranceDeg <= 0.0) {
+            return array_values($points);
+        }
+
+        $tolSq = $toleranceDeg * $toleranceDeg;
+        $keep = array_fill(0, $n, false);
+        $keep[0] = true;
+        $keep[$n - 1] = true;
+
+        $stack = [[0, $n - 1]];
+        while (!empty($stack)) {
+            [$first, $last] = array_pop($stack);
+            $maxDistSq = 0.0;
+            $maxIdx = $first;
+
+            $x1 = (float)$points[$first]['lng'];
+            $y1 = (float)$points[$first]['lat'];
+            $x2 = (float)$points[$last]['lng'];
+            $y2 = (float)$points[$last]['lat'];
+            $dx = $x2 - $x1;
+            $dy = $y2 - $y1;
+            $segLenSq = $dx * $dx + $dy * $dy;
+
+            for ($i = $first + 1; $i < $last; $i++) {
+                $px = (float)$points[$i]['lng'];
+                $py = (float)$points[$i]['lat'];
+                if ($segLenSq > 0.0) {
+                    $t = (($px - $x1) * $dx + ($py - $y1) * $dy) / $segLenSq;
+                    $t = max(0.0, min(1.0, $t));
+                    $projX = $x1 + $t * $dx;
+                    $projY = $y1 + $t * $dy;
+                } else {
+                    $projX = $x1;
+                    $projY = $y1;
+                }
+                $distSq = ($px - $projX) ** 2 + ($py - $projY) ** 2;
+                if ($distSq > $maxDistSq) {
+                    $maxDistSq = $distSq;
+                    $maxIdx = $i;
+                }
+            }
+
+            if ($maxDistSq > $tolSq && $maxIdx !== $first) {
+                $keep[$maxIdx] = true;
+                $stack[] = [$first, $maxIdx];
+                $stack[] = [$maxIdx, $last];
+            }
+        }
+
+        $out = [];
+        for ($i = 0; $i < $n; $i++) {
+            if ($keep[$i]) {
+                $out[] = $points[$i];
+            }
+        }
+        return $out;
     }
 
     /**

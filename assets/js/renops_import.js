@@ -51,20 +51,28 @@
     return out;
   }
 
-  /** Panjang rute (NM) dari titik-titiknya; GisRoute tidak menyimpan panjang. */
-  function routeLengthNm(points) {
-    const R_NM = 3440.065;
+  /** Panjang rute (NM) dari geometri penuh (route_geometry) atau titik-titiknya; SSOT WGS84 / 1.852. */
+  function routeLengthNm(pointsOrRoute) {
+    let points = pointsOrRoute;
+    if (pointsOrRoute && !Array.isArray(pointsOrRoute) && typeof pointsOrRoute === 'object') {
+      if (global.QrSarGis && global.QrSarGis.Geodesy && typeof global.QrSarGis.Geodesy.getRoutePathPoints === 'function') {
+        points = global.QrSarGis.Geodesy.getRoutePathPoints(pointsOrRoute);
+      } else {
+        points = pointsOrRoute.points || [];
+      }
+    }
+    const R_KM = 6371.0088;
     const rad = (d) => (Number(d) * Math.PI) / 180;
-    let total = 0;
+    let totalKm = 0;
     for (let i = 1; i < (points || []).length; i++) {
       const a = points[i - 1];
       const b = points[i];
       const dLat = rad(b.lat - a.lat);
       const dLng = rad(b.lng - a.lng);
       const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
-      total += 2 * R_NM * Math.asin(Math.min(1, Math.sqrt(h)));
+      totalKm += 2 * R_KM * Math.asin(Math.min(1, Math.sqrt(Math.max(0, h))));
     }
-    return total;
+    return totalKm / 1.852;
   }
 
   const RenopsImport = { checklist, mergeAreasIntoSrus, routeLengthNm };
