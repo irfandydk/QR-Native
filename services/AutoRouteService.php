@@ -1,0 +1,787 @@
+<?php
+/**
+ * QR-SAR - Hybrid Land + Sea Automatic Routing Orchestrator (Opsi A)
+ * Kantor Pencarian dan Pertolongan (KPP) Kelas A Kendari - Basarnas
+ *
+ * Combines:
+ *  - Land routing: Server-side OSRM public proxy + Valhalla fallback + 24h disk cache
+ *  - Sea routing: Local offline SeaRouterService (Sultra bitmask + Weighted A* + Supercover LOS)
+ *  - Hybrid routing (Opsi A default): Origin -> nearest Dermaga SAR / coastal launch -> Sea -> LKP
+ *    with dropdown override to any Dermaga SAR or "coastal_near_lkp" (Rubber Boat via road).
+ */
+
+declare(strict_types=1);
+
+class AutoRouteService {
+    private const HTTP_TIMEOUT_SECONDS = 4;
+    private const CACHE_TTL_SECONDS = 86400; // 24 hours
+    private const MAX_ROAD_SNAP_KM = 3.0;
+    private const MAX_PIER_SEARCH_KM = 60.0;
+    private const MICRO_LAND_THRESHOLD_KM = 0.3;
+    private const SIMPLIFY_TOLERANCE_DEG = 0.0001; // ~11 m
+
+    /**
+     * Calculate an automatic land, sea, or hybrid route between origin and destination (LKP).
+     *
+     * @param array $request
+     * @param callable|null $httpFetcher Optional injectable HTTP client fn(string $url, string $method='GET', ?string $body=null): ?string
+     * @return array
+     */
+    public static function calculate(array $request, ?callable $httpFetcher = null): array {
+        require_once dirname(__DIR__) . '/helpers/GeoHelper.php';
+
+        $origin = self::parseEndpoint($request['origin'] ?? null, 'origin', 'Pangkalan Asal');
+        $dest = self::parseEndpoint($request['destination'] ?? null, 'destination', 'LKP');
+
+        $pref = strtolower(trim((string)($request['preference'] ?? 'auto')));
+        if (!in_array($pref, ['auto', 'land', 'sea', 'hybrid'], true)) {
+            $pref = 'auto';
+        }
+        $transitionId = isset($request['transition_point_id']) && trim((string)$request['transition_point_id']) !== ''
+            ? trim((string)$request['transition_point_id'])
+            : null;
+
+        // Identical or < 50m endpoints: immediate 0 km response without external I/O
+        $directDist = GeoHelper::calculateDistanceHaversine($origin['lat'], $origin['lng'], $dest['lat'], $dest['lng']);
+        if ($directDist['kmRaw'] < 0.05) {
+            return self::buildFinalResponse(
+                'auto_land',
+                'Rute Langsung',
+                [['type' => 'land', 'points' => [$origin, $dest]]],
+                [
+                    ['lat' => $origin['lat'], 'lng' => $origin['lng'], 'label' => $origin['name']],
+                    ['lat' => $dest['lat'], 'lng' => $dest['lng'], 'label' => $dest['name']],
+                ],
+                null,
+                [],
+                'local',
+                false,
+                null
+            );
+        }
+
+        $inBoundsOrigin = SeaRouterService::isInBounds($origin['lat'], $origin['lng']);
+        $inBoundsDest = SeaRouterService::isInBounds($dest['lat'], $dest['lng']);
+        $originIsSea = $inBoundsOrigin && SeaRouterService::isSea($origin['lat'], $origin['lng']);
+        $destIsSea = $inBoundsDest && SeaRouterService::isSea($dest['lat'], $dest['lng']);
+
+        $originCat = strtolower(trim((string)($origin['category'] ?? '')));
+        $originIsDermaga = str_contains($originCat, 'dermaga') || str_contains(strtolower($origin['name']), 'dermaga');
+        $originNearSea = $inBoundsOrigin ? SeaRouterService::findNearestSeaPoint($origin['lat'], $origin['lng'], 8) : null;
+        $originAtWaterfront = $originIsSea || $originIsDermaga || ($originNearSea !== null && $originNearSea['distanceKm'] <= self::MICRO_LAND_THRESHOLD_KM);
+
+        $availableTransitions = self::discoverTransitions($origin['lat'], $origin['lng']);
+
+        // Explicit preference: SEA
+        if ($pref === 'sea') {
+            if (!$inBoundsOrigin || !$inBoundsDest) {
+                $seaRes = SeaRouterService::route($origin['lat'], $origin['lng'], $dest['lat'], $dest['lng'], 8);
+                return self::buildSeaOnlyResponse($origin, $dest, $seaRes, $availableTransitions);
+            }
+            if (!$originAtWaterfront && $originNearSea === null) {
+                return self::buildHybridRoute(
+                    $origin,
+                    $dest,
+                    $destIsSea,
+                    $availableTransitions,
+                    $transitionId,
+                    $httpFetcher,
+                    'Pangkalan asal berada di daratan — rute otomatis dialihkan ke Hybrid (Darat → Laut).'
+                );
+            }
+            $seaRes = SeaRouterService::route($origin['lat'], $origin['lng'], $dest['lat'], $dest['lng'], 8);
+            return self::buildSeaOnlyResponse($origin, $dest, $seaRes, $availableTransitions);
+        }
+
+        // Explicit preference: HYBRID
+        if ($pref === 'hybrid') {
+            return self::buildHybridRoute(
+                $origin,
+                $dest,
+                $destIsSea,
+                $availableTransitions,
+                $transitionId,
+                $httpFetcher,
+                null
+            );
+        }
+
+        // Explicit preference: LAND
+        if ($pref === 'land') {
+            $road = self::fetchRoadRoute($origin['lat'], $origin['lng'], $dest['lat'], $dest['lng'], $httpFetcher);
+            if ($road['ok'] && !$destIsSea && ($road['endSnapKm'] <= self::MAX_ROAD_SNAP_KM)) {
+                return self::buildLandOnlyResponse($origin, $dest, $road, $availableTransitions, null);
+            }
+            $warning = $destIsSea
+                ? 'LKP berada di perairan — gunakan mode Otomatis atau Hybrid untuk jalur laut.'
+                : ($road['warning'] ?? 'Rute darat tidak tersedia untuk koordinat ini — menggunakan garis lurus.');
+            if ($road['ok'] && count($road['points']) >= 2) {
+                $pts = $road['points'];
+                $last = $pts[count($pts) - 1];
+                if (GeoHelper::calculateDistanceHaversine($last['lat'], $last['lng'], $dest['lat'], $dest['lng'])['kmRaw'] > 0.05) {
+                    $pts[] = ['lat' => $dest['lat'], 'lng' => $dest['lng']];
+                }
+                return self::buildFinalResponse(
+                    'auto_land',
+                    'Darat (Jalan Raya — Terbatas)',
+                    [['type' => 'land', 'points' => $pts]],
+                    [
+                        ['lat' => $origin['lat'], 'lng' => $origin['lng'], 'label' => $origin['name']],
+                        ['lat' => $dest['lat'], 'lng' => $dest['lng'], 'label' => $dest['name']],
+                    ],
+                    null,
+                    $availableTransitions,
+                    $road['provider'],
+                    true,
+                    $warning
+                );
+            }
+            return self::buildDegradedDirectResponse($origin, $dest, 'auto_land', $availableTransitions, $warning);
+        }
+
+        // === AUTOMATIC MODE (preference === 'auto') ===
+
+        // Case 2: Waterfront / Sea Origin & Sea Destination -> pure local Sea Route (0 HTTP calls)
+        if ($originAtWaterfront && $destIsSea) {
+            $seaRes = SeaRouterService::route($origin['lat'], $origin['lng'], $dest['lat'], $dest['lng'], 8);
+            return self::buildSeaOnlyResponse($origin, $dest, $seaRes, $availableTransitions);
+        }
+
+        // Case 3: Inland Origin & Sea Destination -> Hybrid (Land -> Sea)
+        if (!$originAtWaterfront && $destIsSea) {
+            return self::buildHybridRoute(
+                $origin,
+                $dest,
+                true,
+                $availableTransitions,
+                $transitionId,
+                $httpFetcher,
+                null
+            );
+        }
+
+        // Case 1: Both Origin & Destination on Land (or out of sea bounds)
+        $road = self::fetchRoadRoute($origin['lat'], $origin['lng'], $dest['lat'], $dest['lng'], $httpFetcher);
+        if ($road['ok'] && $road['endSnapKm'] <= self::MAX_ROAD_SNAP_KM) {
+            return self::buildLandOnlyResponse($origin, $dest, $road, $availableTransitions, null);
+        }
+
+        // If OSRM returned NoRoute (e.g. separate island like Wawonii, Muna, Buton, Wakatobi) or huge snap distance:
+        // Escalate automatically to Hybrid (Land -> Sea -> straight Land connector)!
+        if (($road['noRoute'] ?? false) || ($road['ok'] && $road['endSnapKm'] > self::MAX_ROAD_SNAP_KM)) {
+            if ($inBoundsOrigin && $inBoundsDest) {
+                return self::buildHybridRoute(
+                    $origin,
+                    $dest,
+                    false,
+                    $availableTransitions,
+                    $transitionId,
+                    $httpFetcher,
+                    null
+                );
+            }
+        }
+
+        // Offline / server timeout fallback on land-to-land route
+        $warn = $road['warning'] ?? 'Server peta jalan sedang offline/lambat — menggunakan garis lurus.';
+        return self::buildDegradedDirectResponse($origin, $dest, 'auto_land', $availableTransitions, $warn);
+    }
+
+    private static function parseEndpoint(mixed $raw, string $field, string $defaultName): array {
+        if (!is_array($raw) || !isset($raw['lat'], $raw['lng']) || !is_numeric($raw['lat']) || !is_numeric($raw['lng'])) {
+            throw new InvalidArgumentException("Koordinat {$field} tidak valid atau belum lengkap.");
+        }
+        $lat = (float)$raw['lat'];
+        $lng = (float)$raw['lng'];
+        if (!is_finite($lat) || !is_finite($lng) || $lat < -90.0 || $lat > 90.0 || $lng < -180.0 || $lng > 180.0) {
+            throw new InvalidArgumentException("Koordinat {$field} di luar rentang geografis valid.");
+        }
+        $name = trim((string)($raw['name'] ?? $raw['label'] ?? ''));
+        return [
+            'lat' => $lat,
+            'lng' => $lng,
+            'name' => $name !== '' ? $name : $defaultName,
+            'category' => trim((string)($raw['category'] ?? '')),
+        ];
+    }
+
+    /**
+     * Discover registered Dermaga SAR / Pelabuhan / coastal SAR bases within 60 km of origin,
+     * prioritizing Dermaga SAR / Pelabuhan first (Opsi A), plus always offering coastal_near_lkp.
+     */
+    private static function discoverTransitions(float $originLat, float $originLng): array {
+        $candidates = [];
+        try {
+            if (class_exists('GisModel')) {
+                $globalPoints = GisModel::getPoints(null, true);
+                foreach ($globalPoints as $pt) {
+                    if (!empty($pt['id_operasi'])) {
+                        continue;
+                    }
+                    $lat = (float)($pt['lat'] ?? 0);
+                    $lng = (float)($pt['lng'] ?? 0);
+                    if ($lat == 0.0 && $lng == 0.0) {
+                        continue;
+                    }
+                    $cat = strtolower(trim((string)($pt['category'] ?? '')));
+                    $pType = strtolower(trim((string)($pt['pointType'] ?? '')));
+                    $label = trim((string)($pt['label'] ?? 'Dermaga SAR'));
+
+                    $isOfficialPier = in_array($cat, ['dermaga sar', 'dermaga', 'pelabuhan'], true)
+                        || in_array($pType, ['dermaga', 'pelabuhan'], true);
+                    $isCoastalPos = !$isOfficialPier
+                        && in_array($cat, ['pos sar', 'unit siaga sar'], true)
+                        && SeaRouterService::findNearestSeaPoint($lat, $lng, 3) !== null;
+
+                    if (!$isOfficialPier && !$isCoastalPos) {
+                        continue;
+                    }
+
+                    $distKm = GeoHelper::calculateDistanceHaversine($originLat, $originLng, $lat, $lng)['kmRaw'];
+                    if ($distKm > self::MAX_PIER_SEARCH_KM) {
+                        continue;
+                    }
+
+                    $candidates[] = [
+                        'id' => (string)($pt['id'] ?? ('tr-' . md5($label))),
+                        'label' => $label,
+                        'lat' => $lat,
+                        'lng' => $lng,
+                        'source' => $isOfficialPier ? 'dermaga_sar' : 'coastal_base',
+                        '_tier' => $isOfficialPier ? 0 : 1,
+                        '_dist' => $distKm,
+                    ];
+                }
+            }
+        } catch (Throwable $e) {
+            // Non-fatal: fallback to coastline auto-discovery
+        }
+
+        usort($candidates, static function (array $a, array $b): int {
+            if ($a['_tier'] !== $b['_tier']) {
+                return $a['_tier'] <=> $b['_tier'];
+            }
+            return $a['_dist'] <=> $b['_dist'];
+        });
+
+        $out = [];
+        foreach ($candidates as $c) {
+            unset($c['_tier'], $c['_dist']);
+            $out[] = $c;
+        }
+
+        $out[] = [
+            'id' => 'coastal_near_lkp',
+            'label' => 'Pesisir Terdekat LKP (Via Darat / Perahu Karet)',
+            'lat' => null,
+            'lng' => null,
+            'source' => 'coastal_near_lkp',
+        ];
+
+        return $out;
+    }
+
+    /**
+     * Build Hybrid (Land -> Sea, or Land -> Sea -> straight Land connector for separate islands).
+     */
+    private static function buildHybridRoute(
+        array $origin,
+        array $dest,
+        bool $destIsSea,
+        array $availableTransitions,
+        ?string $transitionId,
+        ?callable $httpFetcher,
+        ?string $leadingWarning
+    ): array {
+        $chosen = null;
+
+        // 1. Explicit "coastal_near_lkp" option (Rubber Boat via road to coast closest to LKP)
+        if ($transitionId === 'coastal_near_lkp') {
+            $coastNearLkp = SeaRouterService::findNearestLandCoastPoint(
+                $dest['lat'],
+                $dest['lng'],
+                $origin['lat'],
+                $origin['lng'],
+                80.0
+            );
+            if ($coastNearLkp !== null) {
+                $chosen = [
+                    'id' => 'coastal_near_lkp',
+                    'lat' => $coastNearLkp['lat'],
+                    'lng' => $coastNearLkp['lng'],
+                    'label' => 'Pesisir Terdekat LKP',
+                    'source' => 'coastal_near_lkp',
+                ];
+            }
+        } elseif ($transitionId !== null) {
+            foreach ($availableTransitions as $tr) {
+                if (($tr['id'] ?? '') === $transitionId && isset($tr['lat'], $tr['lng'])) {
+                    $chosen = $tr;
+                    break;
+                }
+            }
+        }
+
+        // 2. Opsi A Default: official Dermaga SAR / coastal pier nearest Origin
+        if ($chosen === null) {
+            foreach ($availableTransitions as $tr) {
+                if (($tr['id'] ?? '') !== 'coastal_near_lkp' && isset($tr['lat'], $tr['lng'])) {
+                    $chosen = $tr;
+                    break;
+                }
+            }
+        }
+
+        // 3. Fallback when no registered pier within 60 km (e.g. Pos SAR Konawe Utara): auto coastal point near Origin
+        if ($chosen === null) {
+            $autoCoast = SeaRouterService::findNearestLandCoastPoint(
+                $origin['lat'],
+                $origin['lng'],
+                $dest['lat'],
+                $dest['lng'],
+                50.0
+            );
+            if ($autoCoast !== null) {
+                $chosen = [
+                    'id' => 'auto_coast',
+                    'lat' => $autoCoast['lat'],
+                    'lng' => $autoCoast['lng'],
+                    'label' => 'Titik Pesisir Terdekat',
+                    'source' => 'auto_coast',
+                ];
+            }
+        }
+
+        // Cannot determine any coastal transition -> fallback straight sea/degraded
+        if ($chosen === null) {
+            $seaFallback = SeaRouterService::route($origin['lat'], $origin['lng'], $dest['lat'], $dest['lng'], 12);
+            return self::buildSeaOnlyResponse($origin, $dest, $seaFallback, $availableTransitions, $leadingWarning);
+        }
+
+        $landDistDirect = GeoHelper::calculateDistanceHaversine($origin['lat'], $origin['lng'], $chosen['lat'], $chosen['lng'])['kmRaw'];
+
+        // If origin is already right on the transition pier (< 300m), skip micro land leg -> pure Sea (or Sea + island connector)
+        if ($landDistDirect < self::MICRO_LAND_THRESHOLD_KM && $destIsSea) {
+            $seaOnly = SeaRouterService::route($origin['lat'], $origin['lng'], $dest['lat'], $dest['lng'], 8);
+            return self::buildSeaOnlyResponse($origin, $dest, $seaOnly, $availableTransitions, $leadingWarning);
+        }
+
+        $warnings = [];
+        if ($leadingWarning !== null && $leadingWarning !== '') {
+            $warnings[] = $leadingWarning;
+        }
+        $degraded = false;
+        $providers = [];
+
+        // Leg 1: Land (Origin -> Transition)
+        $landPts = [
+            ['lat' => $origin['lat'], 'lng' => $origin['lng']],
+            ['lat' => $chosen['lat'], 'lng' => $chosen['lng']],
+        ];
+        if ($landDistDirect >= self::MICRO_LAND_THRESHOLD_KM) {
+            $roadLeg = self::fetchRoadRoute($origin['lat'], $origin['lng'], $chosen['lat'], $chosen['lng'], $httpFetcher);
+            if ($roadLeg['ok'] && count($roadLeg['points']) >= 2) {
+                $landPts = $roadLeg['points'];
+                $landPts[0] = ['lat' => $origin['lat'], 'lng' => $origin['lng']];
+                $landPts[count($landPts) - 1] = ['lat' => $chosen['lat'], 'lng' => $chosen['lng']];
+                $providers[] = $roadLeg['provider'];
+            } else {
+                $degraded = true;
+                $providers[] = 'direct_land';
+                $warnings[] = 'Server peta jalan sedang offline/lambat — segmen darat menggunakan garis lurus, segmen laut tetap otomatis.';
+            }
+        }
+
+        // Leg 2: Sea (Transition -> LKP or Destination-Island Coast)
+        $rawSegments = [
+            ['type' => 'land', 'points' => $landPts],
+        ];
+
+        if ($destIsSea || SeaRouterService::findNearestSeaPoint($dest['lat'], $dest['lng'], 2) !== null) {
+            $seaLeg = SeaRouterService::route($chosen['lat'], $chosen['lng'], $dest['lat'], $dest['lng'], 8);
+            if ($seaLeg['degraded']) {
+                $degraded = true;
+                if (!empty($seaLeg['warning'])) {
+                    $warnings[] = $seaLeg['warning'];
+                }
+            }
+            $providers[] = 'local_sea';
+            $rawSegments[] = ['type' => 'sea', 'points' => $seaLeg['points']];
+            $modeLabel = 'Hybrid (Darat → Laut)';
+        } else {
+            // Separate island inland LKP: Sea leg to island's nearest sea cell + direct straight Leg 3 land connector
+            $islandCoastSea = SeaRouterService::findNearestSeaPoint($dest['lat'], $dest['lng'], 45);
+            if ($islandCoastSea !== null) {
+                $seaLeg = SeaRouterService::route($chosen['lat'], $chosen['lng'], $islandCoastSea['lat'], $islandCoastSea['lng'], 8);
+                if ($seaLeg['degraded']) {
+                    $degraded = true;
+                    if (!empty($seaLeg['warning'])) {
+                        $warnings[] = $seaLeg['warning'];
+                    }
+                }
+                $providers[] = 'local_sea';
+                $rawSegments[] = ['type' => 'sea', 'points' => $seaLeg['points']];
+                $rawSegments[] = [
+                    'type' => 'land',
+                    'points' => [
+                        ['lat' => $islandCoastSea['lat'], 'lng' => $islandCoastSea['lng']],
+                        ['lat' => $dest['lat'], 'lng' => $dest['lng']],
+                    ],
+                ];
+                $modeLabel = 'Hybrid (Darat → Laut → Darat)';
+            } else {
+                $seaLeg = SeaRouterService::route($chosen['lat'], $chosen['lng'], $dest['lat'], $dest['lng'], 12);
+                $degraded = true;
+                $providers[] = 'local_sea';
+                $rawSegments[] = ['type' => 'sea', 'points' => $seaLeg['points']];
+                $modeLabel = 'Hybrid (Darat → Laut)';
+            }
+        }
+
+        // Anchors strictly 3 rows: Origin, Origin-side Transition Point, LKP (zero turn vertices!)
+        $anchors = [
+            ['lat' => $origin['lat'], 'lng' => $origin['lng'], 'label' => $origin['name']],
+            ['lat' => $chosen['lat'], 'lng' => $chosen['lng'], 'label' => $chosen['label']],
+            ['lat' => $dest['lat'], 'lng' => $dest['lng'], 'label' => $dest['name']],
+        ];
+
+        return self::buildFinalResponse(
+            'auto_hybrid',
+            $modeLabel,
+            $rawSegments,
+            $anchors,
+            $chosen,
+            $availableTransitions,
+            implode('+', array_unique($providers)),
+            $degraded,
+            !empty($warnings) ? implode(' ', array_unique($warnings)) : null
+        );
+    }
+
+    private static function buildLandOnlyResponse(
+        array $origin,
+        array $dest,
+        array $road,
+        array $availableTransitions,
+        ?string $warning
+    ): array {
+        $pts = $road['points'];
+        $pts[0] = ['lat' => $origin['lat'], 'lng' => $origin['lng']];
+        $pts[count($pts) - 1] = ['lat' => $dest['lat'], 'lng' => $dest['lng']];
+
+        return self::buildFinalResponse(
+            'auto_land',
+            'Darat (Jalan Raya)',
+            [['type' => 'land', 'points' => $pts]],
+            [
+                ['lat' => $origin['lat'], 'lng' => $origin['lng'], 'label' => $origin['name']],
+                ['lat' => $dest['lat'], 'lng' => $dest['lng'], 'label' => $dest['name']],
+            ],
+            null,
+            $availableTransitions,
+            $road['provider'],
+            false,
+            $warning
+        );
+    }
+
+    private static function buildSeaOnlyResponse(
+        array $origin,
+        array $dest,
+        array $seaRes,
+        array $availableTransitions,
+        ?string $extraWarning = null
+    ): array {
+        $warns = array_filter([$extraWarning, $seaRes['warning'] ?? null]);
+        return self::buildFinalResponse(
+            'auto_sea',
+            'Laut (Pelayaran)',
+            [['type' => 'sea', 'points' => $seaRes['points']]],
+            [
+                ['lat' => $origin['lat'], 'lng' => $origin['lng'], 'label' => $origin['name']],
+                ['lat' => $dest['lat'], 'lng' => $dest['lng'], 'label' => $dest['name']],
+            ],
+            null,
+            $availableTransitions,
+            'local_sea',
+            (bool)($seaRes['degraded'] ?? false),
+            !empty($warns) ? implode(' ', $warns) : null
+        );
+    }
+
+    private static function buildDegradedDirectResponse(
+        array $origin,
+        array $dest,
+        string $mode,
+        array $availableTransitions,
+        string $warning
+    ): array {
+        return self::buildFinalResponse(
+            $mode,
+            $mode === 'auto_sea' ? 'Laut (Garis Lurus Fallback)' : 'Darat (Garis Lurus Fallback)',
+            [['type' => $mode === 'auto_sea' ? 'sea' : 'land', 'points' => [$origin, $dest]]],
+            [
+                ['lat' => $origin['lat'], 'lng' => $origin['lng'], 'label' => $origin['name']],
+                ['lat' => $dest['lat'], 'lng' => $dest['lng'], 'label' => $dest['name']],
+            ],
+            null,
+            $availableTransitions,
+            'fallback_direct',
+            true,
+            $warning
+        );
+    }
+
+    /**
+     * Simplify each segment preserving exact seam anchors, encode -> decode once,
+     * and compute all SSOT metrics strictly from the decoded polyline coordinates.
+     */
+    private static function buildFinalResponse(
+        string $mode,
+        string $modeLabel,
+        array $rawSegments,
+        array $anchors,
+        ?array $transitionPoint,
+        array $availableTransitions,
+        string $provider,
+        bool $degraded,
+        ?string $warning
+    ): array {
+        $combined = [];
+        $segRanges = [];
+
+        foreach ($rawSegments as $seg) {
+            $segPts = GeoHelper::simplifyPolyline($seg['points'], self::SIMPLIFY_TOLERANCE_DEG);
+            if (count($segPts) < 2) {
+                $segPts = $seg['points'];
+            }
+            $startIdx = empty($combined) ? 0 : (count($combined) - 1);
+            foreach ($segPts as $idx => $pt) {
+                if ($idx === 0 && !empty($combined)) {
+                    // Replace seam vertex with exact transition coordinate (zero duplicate vertex)
+                    $combined[count($combined) - 1] = ['lat' => (float)$pt['lat'], 'lng' => (float)$pt['lng']];
+                } else {
+                    $combined[] = ['lat' => (float)$pt['lat'], 'lng' => (float)$pt['lng']];
+                }
+            }
+            $endIdx = max($startIdx, count($combined) - 1);
+            $segRanges[] = [
+                'type' => $seg['type'],
+                'start_index' => $startIdx,
+                'end_index' => $endIdx,
+            ];
+        }
+
+        $encoded = GeoHelper::encodePolyline($combined, 5);
+        $decoded = GeoHelper::decodePolyline($encoded, 5);
+        if (count($decoded) < 2) {
+            $decoded = $combined;
+        }
+
+        $totalMetrics = GeoHelper::calculateRouteMetrics($decoded);
+
+        $segmentsOut = [];
+        $splitIndex = null;
+        foreach ($segRanges as $sr) {
+            $slice = array_slice($decoded, $sr['start_index'], ($sr['end_index'] - $sr['start_index']) + 1);
+            $sm = GeoHelper::calculateRouteMetrics($slice);
+            $segmentsOut[] = [
+                'type' => $sr['type'],
+                'start_index' => $sr['start_index'],
+                'end_index' => $sr['end_index'],
+                'distance_km' => $sm['totalKm'],
+                'distance_nm' => $sm['totalNm'],
+            ];
+            if ($splitIndex === null && $sr['type'] === 'land' && count($segRanges) >= 2) {
+                $splitIndex = $sr['end_index'];
+            }
+        }
+
+        return [
+            'success' => true,
+            'mode' => $mode,
+            'mode_label' => $modeLabel,
+            'encoded_polyline' => $encoded,
+            'anchors' => $anchors,
+            'segments' => $segmentsOut,
+            'split_index' => $splitIndex,
+            'transition_point' => $transitionPoint,
+            'available_transitions' => $availableTransitions,
+            'metrics' => [
+                'total_km' => $totalMetrics['totalKm'],
+                'total_nm' => $totalMetrics['totalNm'],
+                'total_km_raw' => $totalMetrics['totalKmRaw'],
+                'total_nm_raw' => $totalMetrics['totalNmRaw'],
+                'bearing' => $totalMetrics['bearing'],
+                'heading_name' => $totalMetrics['headingName'],
+            ],
+            'provider' => $provider,
+            'degraded' => $degraded,
+            'warning' => $warning,
+        ];
+    }
+
+    /**
+     * Fetch driving route from OSRM public (with disk cache + Valhalla fallback).
+     */
+    private static function fetchRoadRoute(
+        float $lat1,
+        float $lng1,
+        float $lat2,
+        float $lng2,
+        ?callable $httpFetcher = null
+    ): array {
+        $cacheDir = (defined('STORAGE_DIR') ? STORAGE_DIR : (dirname(__DIR__) . '/storage')) . '/cache/routes';
+        $cacheKey = hash('sha256', sprintf('road:%.4f,%.4f:%.4f,%.4f', $lat1, $lng1, $lat2, $lng2));
+        $cacheFile = $cacheDir . '/' . $cacheKey . '.json';
+
+        if (is_file($cacheFile) && (time() - (int)@filemtime($cacheFile) < self::CACHE_TTL_SECONDS)) {
+            $cachedRaw = @file_get_contents($cacheFile);
+            $cached = is_string($cachedRaw) ? json_decode($cachedRaw, true) : null;
+            if (is_array($cached) && !empty($cached['ok']) && !empty($cached['points'])) {
+                return $cached;
+            }
+        }
+
+        $fetcher = $httpFetcher ?? [self::class, 'defaultHttpFetch'];
+
+        // 1. Primary: OSRM Public Driving Router
+        $osrmUrl = sprintf(
+            'https://router.project-osrm.org/route/v1/driving/%.6F,%.6F;%.6F,%.6F?overview=full&geometries=polyline&steps=false',
+            $lng1,
+            $lat1,
+            $lng2,
+            $lat2
+        );
+        $osrmRaw = $fetcher($osrmUrl, 'GET', null);
+        if (is_string($osrmRaw) && $osrmRaw !== '') {
+            $osrm = json_decode($osrmRaw, true);
+            if (is_array($osrm)) {
+                $code = (string)($osrm['code'] ?? '');
+                if ($code === 'Ok' && !empty($osrm['routes'][0]['geometry'])) {
+                    $pts = GeoHelper::decodePolyline((string)$osrm['routes'][0]['geometry'], 5);
+                    if (count($pts) >= 2) {
+                        $endSnapKm = 0.0;
+                        if (isset($osrm['waypoints'][1]['location'][0], $osrm['waypoints'][1]['location'][1])) {
+                            $endSnapKm = GeoHelper::calculateDistanceHaversine(
+                                $lat2,
+                                $lng2,
+                                (float)$osrm['waypoints'][1]['location'][1],
+                                (float)$osrm['waypoints'][1]['location'][0]
+                            )['kmRaw'];
+                        } elseif (isset($osrm['waypoints'][1]['distance'])) {
+                            $endSnapKm = ((float)$osrm['waypoints'][1]['distance']) / 1000.0;
+                        }
+                        $res = [
+                            'ok' => true,
+                            'noRoute' => false,
+                            'provider' => 'osrm',
+                            'points' => $pts,
+                            'endSnapKm' => $endSnapKm,
+                            'warning' => null,
+                        ];
+                        self::writeCache($cacheDir, $cacheFile, $res);
+                        return $res;
+                    }
+                } elseif (in_array($code, ['NoRoute', 'NoSegment'], true)) {
+                    return [
+                        'ok' => false,
+                        'noRoute' => true,
+                        'provider' => 'osrm',
+                        'points' => [],
+                        'endSnapKm' => 999.0,
+                        'warning' => 'Tidak ada jalur jalan raya langsung antara titik asal dan LKP.',
+                    ];
+                }
+            }
+        }
+
+        // 2. Fallback: Valhalla Public Auto Router (polyline precision 6)
+        $valBody = json_encode([
+            'locations' => [
+                ['lat' => $lat1, 'lon' => $lng1],
+                ['lat' => $lat2, 'lon' => $lng2],
+            ],
+            'costing' => 'auto',
+            'directions_options' => ['units' => 'kilometers'],
+        ]);
+        $valRaw = $fetcher('https://valhalla1.openstreetmap.de/route', 'POST', $valBody ?: null);
+        if (is_string($valRaw) && $valRaw !== '') {
+            $val = json_decode($valRaw, true);
+            if (is_array($val) && !empty($val['trip']['legs'][0]['shape'])) {
+                $pts = GeoHelper::decodePolyline((string)$val['trip']['legs'][0]['shape'], 6);
+                if (count($pts) >= 2) {
+                    $lastPt = $pts[count($pts) - 1];
+                    $endSnapKm = GeoHelper::calculateDistanceHaversine($lat2, $lng2, $lastPt['lat'], $lastPt['lng'])['kmRaw'];
+                    $res = [
+                        'ok' => true,
+                        'noRoute' => false,
+                        'provider' => 'valhalla',
+                        'points' => $pts,
+                        'endSnapKm' => $endSnapKm,
+                        'warning' => null,
+                    ];
+                    self::writeCache($cacheDir, $cacheFile, $res);
+                    return $res;
+                }
+            } elseif (is_array($val) && isset($val['error_code']) && in_array((int)$val['error_code'], [171, 442], true)) {
+                return [
+                    'ok' => false,
+                    'noRoute' => true,
+                    'provider' => 'valhalla',
+                    'points' => [],
+                    'endSnapKm' => 999.0,
+                    'warning' => 'Tidak ada jalur jalan raya langsung antara titik asal dan LKP.',
+                ];
+            }
+        }
+
+        return [
+            'ok' => false,
+            'noRoute' => false,
+            'provider' => 'offline',
+            'points' => [],
+            'endSnapKm' => 999.0,
+            'warning' => 'Server peta jalan (OSRM/Valhalla) sedang offline atau lambat — menggunakan garis lurus.',
+        ];
+    }
+
+    private static function writeCache(string $cacheDir, string $cacheFile, array $data): void {
+        if (!is_dir($cacheDir)) {
+            @mkdir($cacheDir, 0755, true);
+        }
+        @file_put_contents($cacheFile, json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    }
+
+    /**
+     * Strict server-side HTTP client (HTTPS only, 4s timeout, no open redirects).
+     */
+    private static function defaultHttpFetch(string $url, string $method = 'GET', ?string $body = null): ?string {
+        $headers = [
+            'User-Agent: QRSAR-Basarnas/2.5',
+            'Accept: application/json',
+        ];
+        $httpOpts = [
+            'method' => $method,
+            'timeout' => self::HTTP_TIMEOUT_SECONDS,
+            'follow_location' => 0,
+            'max_redirects' => 0,
+            'ignore_errors' => true,
+        ];
+        if ($method === 'POST' && $body !== null) {
+            $headers[] = 'Content-Type: application/json';
+            $httpOpts['content'] = $body;
+        }
+        $httpOpts['header'] = implode("\r\n", $headers) . "\r\n";
+
+        $ctx = stream_context_create([
+            'http' => $httpOpts,
+            'ssl' => [
+                'verify_peer' => true,
+                'verify_peer_name' => true,
+            ],
+        ]);
+        $raw = @file_get_contents($url, false, $ctx, 0, 2097152);
+        return is_string($raw) ? $raw : null;
+    }
+}
