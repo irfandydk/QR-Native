@@ -403,13 +403,105 @@ $benefits = [
   }
 </style>
 
-<div class="dash-root overflow-x-clip w-full max-w-full">
-  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-16 space-y-12 lg:space-y-14">
+<div class="dash-root relative overflow-x-clip w-full max-w-full">
+  <!-- Zero-CLS Post-Login Dashboard Skeleton Overlay (Only rendered while hydrating from login) -->
+  <div
+    id="dashSkeletonOverlay"
+    class="dash-skeleton-overlay absolute inset-0 z-20 bg-slate-50 dark:bg-slate-950"
+    aria-live="polite"
+    aria-label="Memuat data Dashboard QR-SAR"
+  >
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-16 space-y-12 lg:space-y-14">
+      <div class="space-y-6">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
+          <div class="lg:col-span-5 space-y-5">
+            <div class="flex items-center gap-3 min-w-0">
+              <img
+                src="<?= e($logoUrl) ?>"
+                alt=""
+                aria-hidden="true"
+                width="36"
+                height="36"
+                class="w-9 h-9 object-contain shrink-0"
+                onerror="this.src='<?= assetUrl('assets/images/logo_basarnas.svg') ?>'"
+              >
+              <div class="min-w-0 leading-tight">
+                <p class="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                  <?= e($satkerNama) ?>
+                </p>
+                <p id="dashSkeletonUserRole" class="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  <?= e($userName) ?>, <?= e($userRoleLabel) ?>
+                </p>
+              </div>
+            </div>
+
+            <div class="space-y-2">
+              <p id="dashSkeletonGreeting" class="dash-hero-title font-bold text-slate-900 dark:text-white">
+                Selamat datang, <?= e($userName) ?>
+              </p>
+              <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                Memuat ringkasan operasi SAR dan data komando...
+              </p>
+            </div>
+
+            <div class="space-y-2 max-w-[46ch]">
+              <div class="h-3.5 w-11/12 rounded-md qrsar-skeleton-shimmer"></div>
+              <div class="h-3.5 w-8/12 rounded-md qrsar-skeleton-shimmer"></div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5 pt-1">
+              <div class="h-10 w-44 rounded-xl qrsar-skeleton-shimmer"></div>
+              <div class="h-10 w-36 rounded-xl qrsar-skeleton-shimmer"></div>
+            </div>
+          </div>
+
+          <div class="lg:col-span-7">
+            <div class="dash-hero-frame rounded-[1.5rem] border border-slate-200/90 dark:border-slate-800 aspect-[16/10] w-full qrsar-skeleton-shimmer"></div>
+          </div>
+        </div>
+
+        <div class="dash-panel rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
+          <div class="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 divide-x divide-y sm:divide-y-0 divide-slate-200/80 dark:divide-slate-800">
+            <?php for ($sk = 0; $sk < 4; $sk++): ?>
+              <div class="flex items-center gap-2.5 px-4 py-4">
+                <span class="hidden sm:block w-8 h-8 rounded-lg qrsar-skeleton-shimmer shrink-0"></span>
+                <div class="space-y-2 flex-1 min-w-0">
+                  <div class="h-3 w-12 rounded qrsar-skeleton-shimmer"></div>
+                  <div class="h-5 w-16 rounded qrsar-skeleton-shimmer"></div>
+                </div>
+              </div>
+            <?php endfor; ?>
+          </div>
+          <div class="lg:col-span-5 px-4 py-4 flex items-center justify-between gap-3">
+            <div class="space-y-2 flex-1">
+              <div class="h-3.5 w-44 rounded qrsar-skeleton-shimmer"></div>
+              <div class="h-3 w-32 rounded qrsar-skeleton-shimmer"></div>
+            </div>
+            <div class="h-8 w-20 rounded-lg qrsar-skeleton-shimmer shrink-0"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="space-y-4">
+        <div class="h-5 w-48 rounded-md qrsar-skeleton-shimmer"></div>
+        <div class="dash-panel rounded-2xl grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-x divide-y lg:divide-y-0 divide-slate-200/80 dark:divide-slate-800">
+          <?php for ($sw = 0; $sw < 6; $sw++): ?>
+            <div class="p-4 space-y-3">
+              <div class="w-8 h-8 rounded-lg qrsar-skeleton-shimmer"></div>
+              <div class="h-3.5 w-20 rounded qrsar-skeleton-shimmer"></div>
+            </div>
+          <?php endfor; ?>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="dash-live-content max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-16 space-y-12 lg:space-y-14">
 
     <!-- ================================================================== -->
     <!-- 1. ASYMMETRIC SPLIT EDITORIAL HERO + INTEGRATED 4-KPI COMMAND RAIL -->
     <!-- ================================================================== -->
-    <section aria-labelledby="dashHeroTitle" class="dash-hero-band dash-stagger dash-stagger-1 space-y-6">
+    <section id="dashHeroSection" aria-labelledby="dashHeroTitle" class="dash-hero-band dash-stagger dash-stagger-1 space-y-6">
 
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
         <!-- Left (5 cols): Satker Identity, Wide 2-Line Headline, Value Copy, 2 CTAs -->
@@ -458,6 +550,7 @@ $benefits = [
         <div class="lg:col-span-7">
           <div class="dash-hero-frame rounded-[1.5rem] border border-slate-200/90 dark:border-slate-800 bg-slate-900">
             <img
+              id="dashHeroImg"
               src="<?= e($imgHero) ?>"
               alt="Kapal patroli pencarian dan pertolongan melintasi perairan teluk Sulawesi Tenggara pada pagi hari"
               width="1200"
@@ -823,3 +916,69 @@ $benefits = [
 
   </div>
 </div>
+
+<script>
+(function () {
+  var rootEl = document.documentElement;
+  if (!rootEl.classList.contains('qrsar-dash-hydrating')) {
+    return;
+  }
+
+  var overlay = document.getElementById('dashSkeletonOverlay');
+  var greetingEl = document.getElementById('dashSkeletonGreeting');
+  var roleEl = document.getElementById('dashSkeletonUserRole');
+  var heroImg = document.getElementById('dashHeroImg');
+  var handoff = window.__qrsarLoginHandoff || null;
+
+  if (handoff) {
+    if (greetingEl && handoff.nama) {
+      greetingEl.textContent = 'Selamat datang, ' + String(handoff.nama);
+    }
+    if (roleEl && handoff.nama && handoff.roleTitle) {
+      roleEl.textContent = String(handoff.nama) + ', ' + String(handoff.roleTitle);
+    }
+  }
+
+  var reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var revealed = false;
+
+  function finishHydration() {
+    if (revealed) return;
+    revealed = true;
+    try { sessionStorage.removeItem('qrsar_login_handoff'); } catch (_) {}
+    delete window.__qrsarLoginHandoff;
+
+    rootEl.classList.add('qrsar-dash-revealing');
+    if (!overlay || reduced) {
+      rootEl.classList.remove('qrsar-dash-hydrating', 'qrsar-dash-revealing');
+      return;
+    }
+
+    overlay.classList.add('is-fading-out');
+    var cleaned = false;
+    var cleanup = function () {
+      if (cleaned) return;
+      cleaned = true;
+      rootEl.classList.remove('qrsar-dash-hydrating', 'qrsar-dash-revealing');
+      overlay.classList.remove('is-fading-out');
+    };
+
+    var anims = typeof overlay.getAnimations === 'function' ? overlay.getAnimations() : [];
+    if (anims.length > 0) {
+      overlay.addEventListener('transitionend', cleanup, { once: true });
+      setTimeout(cleanup, 380);
+    } else {
+      setTimeout(cleanup, 290);
+    }
+  }
+
+  // Wait for critical hero image decode + minimal continuity beat, with hard fail-safe timeout
+  var minDelay = new Promise(function (resolve) { setTimeout(resolve, reduced ? 0 : 260); });
+  var imgReady = (heroImg && !heroImg.complete && typeof heroImg.decode === 'function')
+    ? heroImg.decode().catch(function () {})
+    : Promise.resolve();
+
+  Promise.all([minDelay, imgReady]).then(finishHydration);
+  setTimeout(finishHydration, reduced ? 80 : 850);
+})();
+</script>

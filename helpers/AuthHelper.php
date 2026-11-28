@@ -489,8 +489,8 @@ class AuthHelper {
 
         return [
             'success' => false,
-            'error' => 'Nama pengguna atau kata sandi yang Anda masukkan salah. Pastikan menggunakan kredensial yang tepat.',
-            'message' => 'Nama pengguna atau kata sandi yang Anda masukkan salah. Pastikan menggunakan kredensial yang tepat.'
+            'error' => 'Password-nya belum cocok, coba lagi atau hubungi admin.',
+            'message' => 'Password-nya belum cocok, coba lagi atau hubungi admin.'
         ];
     }
 

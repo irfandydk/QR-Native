@@ -11,6 +11,31 @@ declare(strict_types=1);
 
 class AuthController extends BaseController {
     /**
+     * Detect whether the client requested a JSON response (AJAX enhanced login flow).
+     */
+    private function wantsJson(): bool {
+        $accept = strtolower((string)($_SERVER['HTTP_ACCEPT'] ?? ''));
+        $xhr = strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? ''));
+        return str_contains($accept, 'application/json') || $xhr === 'xmlhttprequest';
+    }
+
+    /**
+     * Send JSON payload with no-store cache headers and exit immediately.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function sendJson(array $payload, int $statusCode = 200): void {
+        http_response_code($statusCode);
+        if (!headers_sent()) {
+            header('Content-Type: application/json; charset=UTF-8');
+            header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+            header('Pragma: no-cache');
+        }
+        echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    /**
      * Handle login display, authentication submission, and Admin secret-word reset flow.
      */
     public function login(): void {
@@ -26,8 +51,18 @@ class AuthController extends BaseController {
         }
 
         if ($method === 'POST') {
+            $isJson = $this->wantsJson();
             if (!$this->validateCsrf($_POST['csrf_token'] ?? null)) {
-                $this->setFlash('error', 'Token keamanan CSRF tidak valid atau sesi Anda telah kedaluwarsa. Silakan muat ulang halaman.');
+                $csrfErr = 'Token keamanan CSRF tidak valid atau sesi Anda telah kedaluwarsa. Silakan muat ulang halaman.';
+                if ($isJson) {
+                    $this->sendJson([
+                        'success' => false,
+                        'error' => $csrfErr,
+                        'csrf_expired' => true,
+                        'csrf_token' => csrfToken(),
+                    ], 403);
+                }
+                $this->setFlash('error', $csrfErr);
                 $this->redirect('/login.php');
             }
 
@@ -51,23 +86,58 @@ class AuthController extends BaseController {
 
             $res = AuthHelper::login($username, $password);
             if ($res['success']) {
-                $this->setFlash('success', 'Selamat datang kembali, ' . ($res['user']['nama'] ?? 'Petugas SAR') . '!');
+                unset($_SESSION['login_old_username'], $_SESSION['login_error_shake']);
                 $rawRedirect = $_SESSION['redirect_url'] ?? (BASE_URL . '/index.php');
                 unset($_SESSION['redirect_url']);
 
                 // Sanity check against open redirect vulnerabilities (CWE-601) via AuthHelper
                 $redirect = AuthHelper::sanitizeRedirectUrl($rawRedirect, BASE_URL . '/index.php');
+
+                if ($isJson) {
+                    $this->sendJson([
+                        'success' => true,
+                        'redirect' => $redirect,
+                        'user' => [
+                            'nama' => (string)($res['user']['nama'] ?? 'Petugas SAR'),
+                            'username' => (string)($res['user']['username'] ?? $username),
+                            'role' => (string)($res['user']['role'] ?? 'USER'),
+                            'roleTitle' => (string)($res['user']['roleTitle'] ?? 'Operator Siaga SAR'),
+                        ],
+                    ], 200);
+                }
+
+                $this->setFlash('success', 'Selamat datang kembali, ' . ($res['user']['nama'] ?? 'Petugas SAR') . '!');
                 header("Location: {$redirect}");
                 exit;
             } else {
-                $this->setFlash('error', $res['error'] ?? $res['message'] ?? 'Nama pengguna atau kata sandi tidak valid.');
+                $errMsg = (string)($res['error'] ?? $res['message'] ?? 'Password-nya belum cocok, coba lagi atau hubungi admin.');
+                if ($isJson) {
+                    $challenge = AuthHelper::getAdminResetChallenge();
+                    $this->sendJson([
+                        'success' => false,
+                        'error' => $errMsg,
+                        'admin_reset_required' => !empty($res['admin_reset_required']),
+                        'admin_reset_username' => $challenge ? (string)($challenge['username'] ?? '') : null,
+                        'csrf_token' => csrfToken(),
+                    ], 401);
+                }
+
+                $_SESSION['login_old_username'] = $username;
+                $_SESSION['login_error_shake'] = true;
+                $this->setFlash('error', $errMsg);
                 $this->redirect('/login.php');
             }
         }
 
-        // GET: render login view (termasuk state tantangan secret word Admin bila aktif)
+        // GET: render login view (termasuk state tantangan secret word Admin & username terakhir bila gagal)
+        $oldUsername = (string)($_SESSION['login_old_username'] ?? '');
+        $loginErrorShake = !empty($_SESSION['login_error_shake']);
+        unset($_SESSION['login_old_username'], $_SESSION['login_error_shake']);
+
         $this->render('auth/login', [
             'adminResetChallenge' => AuthHelper::getAdminResetChallenge(),
+            'oldUsername' => $oldUsername,
+            'loginErrorShake' => $loginErrorShake,
         ], ['layout' => 'none']);
     }
 

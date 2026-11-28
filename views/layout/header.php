@@ -90,17 +90,72 @@ $pageTitle = isset($pageTitle) ? "{$pageTitle} - QR SAR Basarnas" : "QR SAR - Si
         })();
     </script>
     <script>
-    // Transisi antar halaman yang dibatalkan (klik cepat) bukan error: tangkap promise-nya
-    ['pageswap', 'pagereveal'].forEach(function (t) {
-        window.addEventListener(t, function (e) {
-            if (e.viewTransition) { ["ready", "finished", "updateCallbackDone"].forEach(function (k) { if (e.viewTransition[k]) e.viewTransition[k].catch(function () {}); }); }
+    // Transisi antar halaman, render-ready sidebar morph (login -> dashboard), & proteksi promise cancel
+    (function () {
+        var currentRoute = <?= jsonSafe($currentRoute ?? '') ?>;
+        var handoffRaw = null;
+        var handoff = null;
+        try {
+            handoffRaw = sessionStorage.getItem('qrsar_login_handoff');
+            if (handoffRaw) {
+                var parsed = JSON.parse(handoffRaw);
+                if (parsed && typeof parsed.ts === 'number' && (Date.now() - parsed.ts) < 10000) {
+                    handoff = parsed;
+                } else {
+                    sessionStorage.removeItem('qrsar_login_handoff');
+                }
+            }
+        } catch (_) {}
+
+        if (handoff && currentRoute === 'dashboard') {
+            document.documentElement.classList.add('qrsar-dash-hydrating');
+            window.__qrsarLoginHandoff = handoff;
+        } else if (handoff && currentRoute !== 'dashboard') {
+            try { sessionStorage.removeItem('qrsar_login_handoff'); } catch (_) {}
+        }
+
+        window.addEventListener('pageswap', function (e) {
+            if (e.viewTransition) {
+                ['ready', 'finished', 'updateCallbackDone'].forEach(function (k) {
+                    if (e.viewTransition[k]) e.viewTransition[k].catch(function () {});
+                });
+            }
         });
-    });
+
+        window.addEventListener('pagereveal', async function (e) {
+            if (!e.viewTransition) return;
+            ['ready', 'finished', 'updateCallbackDone'].forEach(function (k) {
+                if (e.viewTransition[k]) e.viewTransition[k].catch(function () {});
+            });
+
+            if (!handoff || window.innerWidth < 1024) return;
+            var sidebar = document.getElementById('mainAppSidebar');
+            if (!sidebar) return;
+
+            sidebar.style.viewTransitionName = 'qrsar-sidebar-morph';
+            try {
+                await e.viewTransition.ready;
+            } catch (_) {
+                // Skipped view transitions reject ready with InvalidStateError
+            } finally {
+                try { await e.viewTransition.finished; } catch (_) {}
+                // Wajib bersihkan temporary view-transition-name agar navigasi berikutnya & bfcache tidak terganggu
+                sidebar.style.viewTransitionName = '';
+            }
+        });
+    })();
     </script>
     <title><?= e($pageTitle) ?></title>
     <link rel="icon" type="image/png" href="<?= assetUrl('favicon.png') ?>">
     <link rel="shortcut icon" href="<?= assetUrl('favicon.ico') ?>">
     <link rel="apple-touch-icon" href="<?= e($logoUrl) ?>">
+    <?php if (($currentRoute ?? '') !== 'gis'): ?>
+    <link rel="expect" href="#mainAppSidebar" blocking="render" media="screen and (min-width: 1024px)">
+    <?php endif; ?>
+    <?php if (($currentRoute ?? '') === 'dashboard'): ?>
+    <link rel="preload" as="image" href="<?= assetUrl('assets/images/dashboard/hero-sar-ops.jpg') ?>" fetchpriority="high">
+    <link rel="expect" href="#dashHeroSection" blocking="render">
+    <?php endif; ?>
     
     <!-- Conditional Leaflet CSS (Only on GIS / Map-enabled views) -->
     <?php if (!empty($useGis) || in_array($currentRoute ?? '', ['gis', 'operasi_detail', 'operasi_form'], true)): ?>
