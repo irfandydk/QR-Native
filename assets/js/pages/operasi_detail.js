@@ -259,21 +259,28 @@ function renderDetailGisHistoryList() {
 
     // 3. Routes
     if (Array.isArray(detailOpsGisBundle.routes)) {
+        const geo = (window.QrSarGis && window.QrSarGis.Geodesy) ? window.QrSarGis.Geodesy : null;
         detailOpsGisBundle.routes.forEach(r => {
             const isBaseMap = !r.id_operasi;
             if (activeHistoryFilter === 'routes' || activeHistoryFilter === 'all' || (activeHistoryFilter === 'basemap' && isBaseMap)) {
-                const safeDist = r.totalDistanceNm ? Number(r.totalDistanceNm).toFixed(1) : '-';
+                const pathPts = (geo && typeof geo.getRoutePathPoints === 'function') ? geo.getRoutePathPoints(r) : (r.points || []);
+                const m = (geo && typeof geo.calculateRouteMetrics === 'function') ? geo.calculateRouteMetrics(pathPts) : null;
+                const distNmVal = Number(r.totalDistanceNm) > 0 ? Number(r.totalDistanceNm) : (m ? m.totalNm : 0);
+                const distKmVal = Number(r.totalDistanceKm) > 0 ? Number(r.totalDistanceKm) : (m ? m.totalKm : distNmVal * 1.852);
+                const safeDistNm = distNmVal > 0 ? distNmVal.toFixed(2) : '-';
+                const safeDistKm = distKmVal > 0 ? distKmVal.toFixed(2) : '-';
                 const safeSpeed = escapeHtml(r.vesselSpeedKnots || 25);
+                const modeLbl = (r.route_meta && r.route_meta.modeLabel) ? ` &bull; ${escapeHtml(r.route_meta.modeLabel)}` : '';
                 items.push({
                     type: 'route',
                     layerKey: 'route_' + r.id,
                     id: r.id,
                     isBaseMap: isBaseMap,
                     name: r.name || 'Jalur Operasi',
-                    tag: 'Jalur',
+                    tag: (r.route_meta && r.route_meta.mode === 'auto_hybrid') ? 'Hybrid' : 'Jalur',
                     tagColor: 'emerald',
                     color: sanitizeDetailGisColor(r.strokeColor, '#059669'),
-                    meta: `${safeDist} Nm &bull; ${safeSpeed} Knots &bull; ${(r.points || []).length} Waypoint`,
+                    meta: `${safeDistNm} NM (${safeDistKm} km) &bull; ${safeSpeed} Knots${modeLbl}`,
                     desc: r.notes || ''
                 });
             }

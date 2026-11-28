@@ -383,7 +383,10 @@
     // Folder 4: Routes
     let routesPlacemarks = '';
     routes.forEach((rt) => {
-      const points = (rt.points || []).filter(p => isValidCoord(parseFloat(p.lat), parseFloat(p.lng)));
+      const rawPath = (Geodesy && typeof Geodesy.getRoutePathPoints === 'function')
+        ? Geodesy.getRoutePathPoints(rt)
+        : (rt.points || []);
+      const points = rawPath.filter(p => isValidCoord(parseFloat(p.lat), parseFloat(p.lng)));
       if (points.length < 2) return;
 
       const strokeColor = rt.strokeColor || rt.color || '#0ea5e9';
@@ -399,32 +402,41 @@
         stylesMap.set(styleKey, `    <Style id="${styleId}">\n      <LineStyle>\n        <color>${strokeAbgr}</color>\n        <width>${strokeWeight}</width>\n      </LineStyle>\n    </Style>\n`);
       }
 
-      let totalNm = (typeof rt.distanceNm === 'number' && Number.isFinite(rt.distanceNm)) ? rt.distanceNm : 0;
-      if (!totalNm && points.length >= 2) {
-        const calcHaversine = Geodesy?.calculateDistanceHaversine;
-        if (typeof calcHaversine === 'function') {
-          for (let i = 0; i < points.length - 1; i++) {
-            const d = calcHaversine(points[i].lat, points[i].lng, points[i + 1].lat, points[i + 1].lng);
-            if (d && typeof d.nm === 'number') totalNm += d.nm;
-          }
+      let totalNm = (typeof rt.distanceNm === 'number' && Number.isFinite(rt.distanceNm) && rt.distanceNm > 0) ? rt.distanceNm : 0;
+      let totalKm = (typeof rt.distanceKm === 'number' && Number.isFinite(rt.distanceKm) && rt.distanceKm > 0) ? rt.distanceKm : 0;
+      if (!totalNm) {
+        if (Geodesy && typeof Geodesy.calculateRouteMetrics === 'function') {
+          const rm = Geodesy.calculateRouteMetrics(points);
+          totalNm = rm.totalNmRaw;
+          totalKm = rm.totalKmRaw;
         } else {
           for (let i = 0; i < points.length - 1; i++) {
             totalNm += haversineNm(points[i].lat, points[i].lng, points[i + 1].lat, points[i + 1].lng);
           }
+          totalKm = totalNm * 1.852;
         }
+      } else if (!totalKm) {
+        totalKm = totalNm * 1.852;
       }
-      const totalKm = totalNm * 1.852;
 
       let etaText = rt.etaText || '';
-      if (!etaText && rt.vesselSpeedKnots && rt.vesselSpeedKnots > 0 && totalNm > 0) {
-        const hours = totalNm / rt.vesselSpeedKnots;
-        let h = Math.floor(hours);
-        let m = Math.round((hours - h) * 60);
-        if (m === 60) {
-          h += 1;
-          m = 0;
+      if (!etaText && totalNm > 0) {
+        let etaMins = 0;
+        if (Geodesy && typeof Geodesy.calculateRouteEtaMinutes === 'function') {
+          etaMins = Geodesy.calculateRouteEtaMinutes(
+            { ...rt, totalKmRaw: totalKm, totalNmRaw: totalNm },
+            rt.vesselSpeedKnots || 25,
+            rt.speedUnit || 'knot'
+          );
+        } else if (rt.vesselSpeedKnots && rt.vesselSpeedKnots > 0) {
+          etaMins = (totalNm / rt.vesselSpeedKnots) * 60;
         }
-        etaText = h > 0 ? `${h} jam ${m} menit` : `${m} menit`;
+        if (etaMins > 0) {
+          const rounded = Math.max(1, Math.round(etaMins));
+          const h = Math.floor(rounded / 60);
+          const m = rounded % 60;
+          etaText = h > 0 ? `${h} jam ${m} menit` : `${m} menit`;
+        }
       }
 
       let desc = rt.description ? `${rt.description} | ` : '';
@@ -433,9 +445,11 @@
         desc += ` | ETA: ${etaText}`;
       }
 
+      const routeMode = (rt.route_meta && typeof rt.route_meta === 'object' && rt.route_meta.mode) ? rt.route_meta.mode : '';
       const extEntries = [
         ['qrsar:sourceId', rt.id || rt.sourceId],
         ['qrsar:sarType', 'route'],
+        ['qrsar:routeMode', routeMode],
         ['qrsar:vesselSpeedKnots', rt.vesselSpeedKnots],
         ['qrsar:polygonRef', rt.polygonRef || rt.polygonId],
         ['qrsar:polygonName', rt.polygonName],

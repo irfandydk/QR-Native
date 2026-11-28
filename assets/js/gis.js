@@ -530,26 +530,82 @@ class TacticalGisMap {
 
         // 3. GARIS / JALUR RUTE (ROUTES)
         if (Array.isArray(bundle.routes)) {
+            const geo = (window.QrSarGis && window.QrSarGis.Geodesy) ? window.QrSarGis.Geodesy : null;
             bundle.routes.forEach(r => {
-                const pts = r.points || [];
-                if (pts.length < 2) return;
-                const latlngs = pts.map(pt => [Number(pt.lat) || 0, Number(pt.lng) || 0]);
+                const anchorPts = Array.isArray(r.points) ? r.points : [];
+                const pathPts = (geo && typeof geo.getRoutePathPoints === 'function')
+                    ? geo.getRoutePathPoints(r)
+                    : anchorPts;
+                if (pathPts.length < 2) return;
+
+                const latlngs = pathPts.map(pt => [Number(pt.lat) || 0, Number(pt.lng) || 0]);
                 const strokeColor = this.sanitizeColor(r.strokeColor, '#059669');
+                const strokeWeight = Number(r.strokeWeight) || 3.5;
+                const strokeOpacity = Number(r.strokeOpacity) || 0.9;
                 const isBaseMap = !r.id_operasi;
                 const safeRouteName = this.escapeHtml(r.name || 'Jalur Operasi');
                 const safeSpeed = this.escapeHtml(r.vesselSpeedKnots || 25);
+                const meta = (r.route_meta && typeof r.route_meta === 'object') ? r.route_meta : null;
 
-                const routeLayer = L.polyline(latlngs, {
-                    color: strokeColor,
-                    weight: Number(r.strokeWeight) || 3.5,
-                    opacity: Number(r.strokeOpacity) || 0.9
-                }).addTo(this.layers.routes);
+                let routeLayer;
+                if (meta && meta.mode === 'auto_hybrid' && (Array.isArray(meta.segments) && meta.segments.length >= 2 || typeof meta.splitIndex === 'number')) {
+                    const isDefaultOrange = strokeColor.toLowerCase() === '#ea580c';
+                    const seaColor = isDefaultOrange ? '#0284c7' : strokeColor;
+                    const segLayers = [];
+                    if (Array.isArray(meta.segments) && meta.segments.length >= 2) {
+                        meta.segments.forEach((seg) => {
+                            const sIdx = Math.max(0, Number(seg.start_index) || 0);
+                            const eIdx = Math.min(latlngs.length - 1, Number(seg.end_index) || (latlngs.length - 1));
+                            const slice = latlngs.slice(sIdx, eIdx + 1);
+                            if (slice.length >= 2) {
+                                const isSea = seg.type === 'sea';
+                                segLayers.push(L.polyline(slice, {
+                                    color: isSea ? seaColor : strokeColor,
+                                    weight: strokeWeight,
+                                    opacity: strokeOpacity,
+                                    dashArray: isSea ? '8, 6' : null
+                                }));
+                            }
+                        });
+                    } else if (typeof meta.splitIndex === 'number' && meta.splitIndex > 0 && meta.splitIndex < latlngs.length - 1) {
+                        segLayers.push(L.polyline(latlngs.slice(0, meta.splitIndex + 1), {
+                            color: strokeColor,
+                            weight: strokeWeight,
+                            opacity: strokeOpacity
+                        }));
+                        segLayers.push(L.polyline(latlngs.slice(meta.splitIndex), {
+                            color: seaColor,
+                            weight: strokeWeight,
+                            opacity: strokeOpacity,
+                            dashArray: '8, 6'
+                        }));
+                    }
+                    routeLayer = segLayers.length > 0
+                        ? L.featureGroup(segLayers).addTo(this.layers.routes)
+                        : L.polyline(latlngs, { color: strokeColor, weight: strokeWeight, opacity: strokeOpacity }).addTo(this.layers.routes);
+                } else {
+                    routeLayer = L.polyline(latlngs, {
+                        color: strokeColor,
+                        weight: strokeWeight,
+                        opacity: strokeOpacity,
+                        dashArray: (meta && meta.mode === 'auto_sea') ? '8, 6' : null
+                    }).addTo(this.layers.routes);
+                }
 
-                pts.forEach((pt, i) => {
-                    const wpLabel = this.escapeHtml(pt.label || `WP-${i + 1}`);
+                // Tampilkan marker hanya untuk titik jangkar utama (Awal A, opsional Alih Moda, Akhir B)
+                const markerPts = anchorPts.length >= 2
+                    ? (anchorPts.length <= 3 ? anchorPts : [anchorPts[0], anchorPts[anchorPts.length - 1]])
+                    : [pathPts[0], pathPts[pathPts.length - 1]];
+
+                markerPts.forEach((pt, i) => {
+                    const isFirst = i === 0;
+                    const isLast = i === markerPts.length - 1;
+                    const badgeChar = isFirst ? 'A' : (isLast ? 'B' : '⇄');
+                    const badgeBg = isFirst ? '#16a34a' : (isLast ? '#dc2626' : '#0284c7');
+                    const wpLabel = this.escapeHtml(pt.label || (isFirst ? 'Titik Awal (A)' : (isLast ? 'Titik Akhir (B)' : 'Titik Alih Moda')));
                     const wpHtml = `
-                        <div style="background:${strokeColor};color:#ffffff;width:20px;height:20px;border-radius:50%;border:1.5px solid #ffffff;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:bold;box-shadow:0 2px 4px rgba(0,0,0,0.4);">
-                            ${i + 1}
+                        <div style="background:${badgeBg};color:#ffffff;width:20px;height:20px;border-radius:50%;border:1.5px solid #ffffff;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:bold;box-shadow:0 2px 4px rgba(0,0,0,0.4);">
+                            ${badgeChar}
                         </div>
                     `;
                     L.marker([Number(pt.lat) || 0, Number(pt.lng) || 0], {
@@ -557,15 +613,29 @@ class TacticalGisMap {
                     }).bindTooltip(`${wpLabel}: ${this.formatDms(Number(pt.lat) || 0, Number(pt.lng) || 0)}`).addTo(this.layers.routes);
                 });
 
+                const routeMetrics = (geo && typeof geo.calculateRouteMetrics === 'function')
+                    ? geo.calculateRouteMetrics(pathPts)
+                    : null;
+                const distNmVal = Number.isFinite(Number(r.totalDistanceNm)) && Number(r.totalDistanceNm) > 0
+                    ? Number(r.totalDistanceNm)
+                    : (routeMetrics ? routeMetrics.totalNm : 0);
+                const distKmVal = Number.isFinite(Number(r.totalDistanceKm)) && Number(r.totalDistanceKm) > 0
+                    ? Number(r.totalDistanceKm)
+                    : (routeMetrics ? routeMetrics.totalKm : distNmVal * 1.852);
+                const modeBadgeHtml = meta && meta.modeLabel
+                    ? `<div style="margin-bottom:4px;font-size:11px;color:#0284c7;font-weight:600;">Mode: ${this.escapeHtml(meta.modeLabel)}</div>`
+                    : '';
+
                 const popupContent = `
                     <div style="font-size:12px;min-width:200px;line-height:1.4;">
                         <div style="font-weight:bold;color:${strokeColor};margin-bottom:3px;font-size:13px;">↗️ ${safeRouteName}</div>
                         <div style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:bold;margin-bottom:6px;background:${isBaseMap ? '#eff6ff;color:#2563eb;' : '#fff7ed;color:#ea580c;'}">
                             ${isBaseMap ? 'BASE MAP' : 'OPERASI SAR'}
                         </div>
-                        <div>Panjang Rute: <strong>${r.totalDistanceNm ? Number(r.totalDistanceNm).toFixed(1) : '-'} Nm</strong></div>
+                        ${modeBadgeHtml}
+                        <div>Panjang Rute: <strong>${distNmVal > 0 ? distNmVal.toFixed(2) : '-'} NM</strong> (${distKmVal > 0 ? distKmVal.toFixed(2) : '-'} km)</div>
                         <div>Kecepatan Alut: <strong>${safeSpeed} Knots</strong></div>
-                        <div>Jumlah Waypoint: <strong>${pts.length} titik</strong></div>
+                        <div>Titik Jangkar: <strong>${anchorPts.length} titik</strong></div>
                     </div>
                 `;
                 routeLayer.bindPopup(popupContent);
