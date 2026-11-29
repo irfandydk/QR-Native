@@ -664,7 +664,38 @@ class GisModel {
         return $routes;
     }
 
+    private static function isMissingRouteGeomColumnError(PDOException $e): bool {
+        $msg = $e->getMessage();
+        $code = (string)$e->getCode();
+        return ($code === '42S22' || str_contains($msg, '1054 Unknown column'))
+            && (str_contains($msg, 'route_geometry') || str_contains($msg, 'route_meta'));
+    }
+
+    private static function ensureRouteGeometryColumns(PDO $db): bool {
+        $ok = true;
+        foreach ([
+            ['route_geometry', 'MEDIUMTEXT NULL DEFAULT NULL'],
+            ['route_meta', 'TEXT NULL DEFAULT NULL'],
+        ] as [$colName, $def]) {
+            try {
+                if (empty($db->query("SHOW COLUMNS FROM GisRoute LIKE '{$colName}'")->fetchAll())) {
+                    $db->exec("ALTER TABLE GisRoute ADD COLUMN {$colName} {$def}");
+                }
+            } catch (PDOException $ex) {
+                if (!str_contains($ex->getMessage(), '1060 Duplicate column name')) {
+                    error_log("[GisModel ensureRouteGeometryColumns] " . $ex->getMessage());
+                    $ok = false;
+                }
+            }
+        }
+        return $ok;
+    }
+
     public static function saveRoute(array $data): string {
+        return self::saveRouteInternal($data, true, true);
+    }
+
+    private static function saveRouteInternal(array $data, bool $useGeomCols, bool $allowSchemaHeal): string {
         $db = getDB();
         $ownTx = !$db->inTransaction();
         if ($ownTx) {
@@ -718,23 +749,7 @@ class GisModel {
                 }
             }
 
-            $stmt = $db->prepare("INSERT INTO GisRoute (
-                id, id_operasi, name, polygonId, vesselSpeedKnots, strokeColor, strokeWeight, strokeOpacity, createdAt, import_group, route_geometry, route_meta
-            ) VALUES (
-                :id, :id_ops, :name, :polyId, :speed, :color, :weight, :opacity, :created, :import_group, :route_geometry, :route_meta
-            ) ON DUPLICATE KEY UPDATE 
-                id_operasi = VALUES(id_operasi),
-                name = VALUES(name),
-                polygonId = VALUES(polygonId),
-                vesselSpeedKnots = VALUES(vesselSpeedKnots),
-                strokeColor = VALUES(strokeColor),
-                strokeWeight = VALUES(strokeWeight),
-                strokeOpacity = VALUES(strokeOpacity),
-                import_group = COALESCE(VALUES(import_group), import_group),
-                route_geometry = IF(:has_geom = 1, VALUES(route_geometry), route_geometry),
-                route_meta = IF(:has_meta = 1, VALUES(route_meta), route_meta)");
-
-            $stmt->execute([
+            $baseParams = [
                 ':id' => $id,
                 ':id_ops' => $idOperasi,
                 ':name' => $data['name'] ?? 'Rute Operasi',
@@ -745,11 +760,48 @@ class GisModel {
                 ':opacity' => (float)($data['strokeOpacity'] ?? 0.9),
                 ':created' => $data['createdAt'] ?? (date('Y-m-d H:i') . ' WITA'),
                 ':import_group' => $importGroup,
-                ':route_geometry' => $routeGeometry,
-                ':route_meta' => $routeMetaJson,
-                ':has_geom' => $hasGeomKey ? 1 : 0,
-                ':has_meta' => $hasMetaKey ? 1 : 0
-            ]);
+            ];
+
+            if ($useGeomCols) {
+                $stmt = $db->prepare("INSERT INTO GisRoute (
+                    id, id_operasi, name, polygonId, vesselSpeedKnots, strokeColor, strokeWeight, strokeOpacity, createdAt, import_group, route_geometry, route_meta
+                ) VALUES (
+                    :id, :id_ops, :name, :polyId, :speed, :color, :weight, :opacity, :created, :import_group, :route_geometry, :route_meta
+                ) ON DUPLICATE KEY UPDATE 
+                    id_operasi = VALUES(id_operasi),
+                    name = VALUES(name),
+                    polygonId = VALUES(polygonId),
+                    vesselSpeedKnots = VALUES(vesselSpeedKnots),
+                    strokeColor = VALUES(strokeColor),
+                    strokeWeight = VALUES(strokeWeight),
+                    strokeOpacity = VALUES(strokeOpacity),
+                    import_group = COALESCE(VALUES(import_group), import_group),
+                    route_geometry = IF(:has_geom = 1, VALUES(route_geometry), route_geometry),
+                    route_meta = IF(:has_meta = 1, VALUES(route_meta), route_meta)");
+
+                $stmt->execute(array_merge($baseParams, [
+                    ':route_geometry' => $routeGeometry,
+                    ':route_meta' => $routeMetaJson,
+                    ':has_geom' => $hasGeomKey ? 1 : 0,
+                    ':has_meta' => $hasMetaKey ? 1 : 0,
+                ]));
+            } else {
+                $stmt = $db->prepare("INSERT INTO GisRoute (
+                    id, id_operasi, name, polygonId, vesselSpeedKnots, strokeColor, strokeWeight, strokeOpacity, createdAt, import_group
+                ) VALUES (
+                    :id, :id_ops, :name, :polyId, :speed, :color, :weight, :opacity, :created, :import_group
+                ) ON DUPLICATE KEY UPDATE 
+                    id_operasi = VALUES(id_operasi),
+                    name = VALUES(name),
+                    polygonId = VALUES(polygonId),
+                    vesselSpeedKnots = VALUES(vesselSpeedKnots),
+                    strokeColor = VALUES(strokeColor),
+                    strokeWeight = VALUES(strokeWeight),
+                    strokeOpacity = VALUES(strokeOpacity),
+                    import_group = COALESCE(VALUES(import_group), import_group)");
+
+                $stmt->execute($baseParams);
+            }
 
             $stmtExisting = $db->prepare("SELECT id FROM GisRoutePoint WHERE routeId = :id ORDER BY id ASC");
             $stmtExisting->execute([':id' => $id]);
@@ -789,6 +841,15 @@ class GisModel {
                 $db->commit();
             }
             return $id;
+        } catch (PDOException $e) {
+            if ($ownTx && $db->inTransaction()) {
+                $db->rollBack();
+            }
+            if ($useGeomCols && $allowSchemaHeal && self::isMissingRouteGeomColumnError($e)) {
+                $healed = !$db->inTransaction() ? self::ensureRouteGeometryColumns($db) : false;
+                return self::saveRouteInternal($data, $healed, false);
+            }
+            throw $e;
         } catch (Throwable $e) {
             if ($ownTx && $db->inTransaction()) {
                 $db->rollBack();

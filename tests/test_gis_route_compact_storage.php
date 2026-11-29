@@ -140,6 +140,25 @@ try {
     $script = 'require ' . var_export(__DIR__ . '/bootstrap.php', true) . '; require_once ' . var_export(dirname(__DIR__) . '/models/GisModel.php', true) . '; GisModel::ensureSchemaUpdated(true);';
     shell_exec('DB_DATABASE=' . escapeshellarg((string)getenv('DB_DATABASE')) . ' ' . escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($script) . ' 2>&1');
     assertCompact($hasCol('route_geometry') && $hasCol('route_meta'), 'ensureSchemaUpdated(true) restores dropped route_geometry & route_meta columns');
+
+    // 7. Unmigrated-DB resilience: saveRoute/syncOperasiRoute auto-heals missing columns on 42S22 without losing route
+    $db->exec("ALTER TABLE GisRoute DROP COLUMN route_geometry, DROP COLUMN route_meta");
+    $healedRouteId = GisModel::syncOperasiRoute($testOpsId, [
+        'nama_operasi' => 'Uji Auto-Heal Tanpa Migrasi',
+        'manual_route_json' => json_encode($anchors),
+        'route_geometry' => $encoded,
+        'route_meta_json' => json_encode($meta),
+        'vessel_speed_knots' => 25.0,
+    ]);
+    $rtHealed = GisModel::getRoutes($testOpsId, false)[0] ?? [];
+    assertCompact(
+        $healedRouteId === $routeId &&
+        $hasCol('route_geometry') &&
+        $hasCol('route_meta') &&
+        ($rtHealed['route_geometry'] ?? null) === $encoded &&
+        ($rtHealed['route_meta']['mode'] ?? '') === 'auto_hybrid',
+        'saveRoute auto-heals missing route_geometry/route_meta columns on unmigrated DB and persists full route'
+    );
 } finally {
     if ($hadGeomBefore && !$hasCol('route_geometry')) {
         $db->exec("ALTER TABLE GisRoute ADD COLUMN route_geometry MEDIUMTEXT NULL DEFAULT NULL");
