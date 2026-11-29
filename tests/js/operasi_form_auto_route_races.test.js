@@ -59,7 +59,7 @@ function createOperasiFormHarness() {
     'dms_lat_deg', 'dms_lat_min', 'dms_lat_sec', 'dms_lat_dir',
     'dms_lng_deg', 'dms_lng_min', 'dms_lng_sec', 'dms_lng_dir',
     'koordinat', 'dms_preview_text', 'strip-summary-lkp',
-    'lkp_lat', 'lkp_lng', 'origin_lat', 'origin_lng', 'origin_name',
+    'lkp_lat', 'lkp_lng', 'origin_lat', 'origin_lng', 'origin_name', 'origin_base_select',
     'jarak_angka', 'jarak_unit', 'radial_angka', 'eta_lokasi',
     'manual_route_json', 'route_geometry', 'route_meta_json', 'vessel_speed_knots',
     'auto-route-controls', 'auto-route-profile', 'auto-route-transition-wrap', 'auto-route-transition',
@@ -744,4 +744,27 @@ test('Task 3: Hybrid breakdown (KM/NM toggle, reactive speed -> ETA), auto_land 
   h.evalInSandbox("setRoutingMode('direct', false);");
   assert.equal(h.elements['select_speed_unit'].value, 'knots', 'leaving auto_land restores speed unit to knots');
   assert.equal(h.elements['input_vessel_speed_num'].value, '15', 'leaving auto_land restores preserved sea speed');
+
+  // 4. readOriginBaseFromSelect must strip DMS coordinates after middle-dot (·) and [Category] prefix
+  const optWithCoords = makeElement('opt-kansar');
+  optWithCoords.value = 'pt-kansar';
+  optWithCoords.textContent = "[Kantor SAR] Kantor SAR Kendari · 04° 02' 16.3\" S - 122° 29' 11.9\" E";
+  optWithCoords.setAttribute('data-lat', '-4.037857');
+  optWithCoords.setAttribute('data-lng', '122.486653');
+  optWithCoords.setAttribute('data-category', 'Kantor SAR');
+  const optWithDataName = makeElement('opt-wakatobi');
+  optWithDataName.value = 'pt-wakatobi';
+  optWithDataName.textContent = "[POS SAR] Pos SAR Wakatobi · 05° 19' 10.0\" S - 123° 31' 50.0\" E";
+  optWithDataName.setAttribute('data-name', 'Pos SAR Wakatobi');
+  optWithDataName.setAttribute('data-lat', '-5.319444');
+  optWithDataName.setAttribute('data-lng', '123.530556');
+  h.elements.origin_base_select.options = [optWithCoords, optWithDataName];
+
+  h.elements.origin_base_select.selectedIndex = 0;
+  h.evalInSandbox('readOriginBaseFromSelect();');
+  assert.equal(h.elements.origin_name.value, 'Kantor SAR Kendari', 'readOriginBaseFromSelect strips · DMS coordinate suffix and [Category] prefix');
+
+  h.elements.origin_base_select.selectedIndex = 1;
+  h.evalInSandbox('readOriginBaseFromSelect();');
+  assert.equal(h.elements.origin_name.value, 'Pos SAR Wakatobi', 'readOriginBaseFromSelect prefers clean data-name attribute');
 });

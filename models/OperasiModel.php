@@ -833,13 +833,26 @@ class OperasiModel {
     }
 
     /**
+     * Bersihkan nama pangkalan asal dari prefix kategori "[...]" dan akhiran koordinat DMS ("· 04° ...").
+     */
+    public static function cleanOriginName(?string $raw): string {
+        $val = trim((string)($raw ?? ''));
+        if ($val === '') {
+            return '';
+        }
+        $val = (string)preg_replace('/\s*[·•—]\s*.*$/u', '', $val);
+        $val = (string)preg_replace('/^\[[^\]]+\]\s*/u', '', trim($val));
+        return trim($val);
+    }
+
+    /**
      * Asal pemberangkatan (Kantor/POS/USS) untuk naskah "Radial … dari …": kunci asal_berangkat, atau origin_name
      * dari pilihan Pangkalan di form; tanpa keduanya nilai tersimpan tetap. Trim, kosong → NULL, maks 191.
      */
     private static function resolveAsalBerangkat(array $data, array $base): ?string {
         $raw = array_key_exists('asal_berangkat', $data) ? $data['asal_berangkat']
             : (array_key_exists('origin_name', $data) ? $data['origin_name'] : ($base['asal_berangkat'] ?? null));
-        $val = is_string($raw) ? trim($raw) : '';
+        $val = is_string($raw) ? self::cleanOriginName($raw) : '';
         return $val === '' ? null : mb_substr($val, 0, 191);
     }
 

@@ -61,6 +61,7 @@ assertUi(
 );
 assertUi(str_contains($formSrc, 'name="route_geometry"') && str_contains($formSrc, 'id="route_geometry"'), 'form.php includes hidden input route_geometry');
 assertUi(str_contains($formSrc, 'name="route_meta_json"') && str_contains($formSrc, 'id="route_meta_json"'), 'form.php includes hidden input route_meta_json');
+assertUi(str_contains($formSrc, 'data-name="<?= e($name) ?>"'), 'form.php origin_base_select exposes clean data-name without DMS coordinates');
 assertUi(str_contains($formSrc, 'aria-pressed='), 'route mode toggle buttons expose aria-pressed accessibility state');
 
 // 3. operasi_form.js SSOT geodesy, 2-decimal precision, AbortController + seq + manual dirty tracking

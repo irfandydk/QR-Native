@@ -476,7 +476,7 @@ $cancelUrl = $editMode ? (BASE_URL . '/operasi_detail.php?id=' . (int)($operasi[
               <label for="origin_base_select" class="ops-label">Pangkalan / Pos Awal Pemberangkatan</label>
               <?php
                 // Pangkalan tersimpan (asal_berangkat) diutamakan; tanpa kecocokan -> pangkalan default.
-                $asalTersimpan = mb_strtolower(trim((string)($operasi['asal_berangkat'] ?? '')));
+                $asalTersimpan = mb_strtolower(OperasiModel::cleanOriginName((string)($operasi['asal_berangkat'] ?? '')));
                 $namaUnitAsal = fn($u) => mb_strtolower(trim((string)($u['nama_unit'] ?? $u['label'] ?? '')));
                 $asalCocok = $asalTersimpan !== '' && in_array($asalTersimpan, array_map($namaUnitAsal, $sarUnits), true);
               ?>
@@ -486,6 +486,7 @@ $cancelUrl = $editMode ? (BASE_URL . '/operasi_detail.php?id=' . (int)($operasi[
                     $name = $unit['nama_unit'] ?? $unit['label'] ?? '';
                 ?>
                   <option value="<?= e($unit['id'] ?? $unit['id_unit']) ?>"
+                          data-name="<?= e($name) ?>"
                           data-lat="<?= $unit['latitude'] ?? $unit['lat'] ?>"
                           data-lng="<?= $unit['longitude'] ?? $unit['lng'] ?>"
                           data-dms="<?= e($unit['koordinat_dms'] ?? '') ?>"

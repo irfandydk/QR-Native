@@ -136,5 +136,25 @@ assertCondition(
     'OperasiModel::prepareLaporanAwal menyalurkan route_meta_json ke WhatsAppTemplateService secara identik untuk pratinjau & simpan'
 );
 
+// Defense-in-depth: asal_berangkat / origin_name tidak boleh menyertakan koordinat DMS atau prefix kategori
+assertCondition(
+    $jarak([
+        'jarak' => '12 NM',
+        'radial' => '067°',
+        'asal_berangkat' => "[Kantor SAR] Kantor SAR Kendari · 04° 02' 16.3\" S - 122° 29' 11.9\" E",
+    ]) === '12 NM (Radial 067° dari Kantor SAR Kendari)',
+    'formatJarakTempuh membersihkan koordinat DMS (pemisah ·) & prefix kategori dari asal_berangkat'
+);
+$prepDirtyOrigin = OperasiModel::prepareLaporanAwal([
+    'nama_operasi' => 'Uji Bersih Origin',
+    'jarak' => '12 NM',
+    'radial' => '067°',
+    'origin_name' => "Kantor SAR Kendari · 04° 02' 16.3\" S - 122° 29' 11.9\" E",
+]);
+assertCondition(
+    ($prepDirtyOrigin['ops']['asal_berangkat'] ?? '') === 'Kantor SAR Kendari',
+    'OperasiModel::prepareLaporanAwal membersihkan koordinat dari origin_name sebelum simpan/pratinjau'
+);
+
 echo "\nTotal: {$testTotal}, Lolos: {$testPassed}\n";
 exit($testPassed === $testTotal ? 0 : 1);

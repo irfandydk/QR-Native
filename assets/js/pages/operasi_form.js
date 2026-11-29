@@ -1194,16 +1194,18 @@ function readOriginBaseFromSelect() {
   const pointType = opt.getAttribute('data-point-type') || 'custom_upload';
   const category = opt.getAttribute('data-category') || '';
 
-  let name = opt.textContent.trim();
-  // Strip emojis like 🏢, ⚓, 🚨
-  name = name.replace(/^[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\s]+/u, '').trim();
-  if (name.includes('—')) {
-    name = name.split('—')[0].trim();
-  }
-  if (name.startsWith('[')) {
-    const endBracket = name.indexOf(']');
-    if (endBracket !== -1) {
-      name = name.substring(endBracket + 1).trim();
+  let name = (opt.getAttribute('data-name') || '').trim();
+  if (!name) {
+    name = opt.textContent.trim();
+    // Strip emojis like 🏢, ⚓, 🚨
+    name = name.replace(/^[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\s]+/u, '').trim();
+    // Strip trailing DMS coordinates separated by middle dot (·), bullet (•), or em-dash (—)
+    name = name.split(/\s*[·•—]\s*/)[0].trim();
+    if (name.startsWith('[')) {
+      const endBracket = name.indexOf(']');
+      if (endBracket !== -1) {
+        name = name.substring(endBracket + 1).trim();
+      }
     }
   }
 

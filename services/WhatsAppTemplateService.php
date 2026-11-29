@@ -105,7 +105,8 @@ FOOTER;
     public static function formatJarakTempuh(array $ops): string {
         $jarak = trim((string)($ops['jarak'] ?? ''));
         $radial = trim((string)($ops['radial'] ?? ''));
-        $asal = trim((string)($ops['asal_berangkat'] ?? ''));
+        $asalRaw = trim((string)($ops['asal_berangkat'] ?? ''));
+        $asal = trim((string)preg_replace('/^\[[^\]]+\]\s*/u', '', trim((string)preg_replace('/\s*[·•—]\s*.*$/u', '', $asalRaw))));
         $ket = trim(($radial !== '' ? "Radial {$radial}" : '') . ($asal !== '' ? " dari {$asal}" : ''));
         $meta = self::extractRouteMeta($ops);
 
