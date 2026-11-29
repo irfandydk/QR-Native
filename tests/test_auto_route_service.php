@@ -33,13 +33,31 @@ if (!class_exists('AutoRouteService')) {
     exit(1);
 }
 
-// Clear route cache directory before testing deterministic cache behavior
-$cacheDir = (defined('STORAGE_DIR') ? STORAGE_DIR : (dirname(__DIR__) . '/storage')) . '/cache/routes';
-if (is_dir($cacheDir)) {
-    foreach (glob($cacheDir . '/*.json') ?: [] as $f) {
+// Isolate test disk cache in /tmp so unit tests NEVER poison production storage/cache/routes/
+$prodCacheDir = (defined('STORAGE_DIR') ? STORAGE_DIR : (dirname(__DIR__) . '/storage')) . '/cache/routes';
+$tmpCacheDir = sys_get_temp_dir() . '/qrsar_test_route_cache_' . getmypid();
+if (is_dir($tmpCacheDir)) {
+    foreach (glob($tmpCacheDir . '/*.json') ?: [] as $f) {
         @unlink($f);
     }
 }
+$hasCacheOverride = method_exists('AutoRouteService', 'setCacheDirOverride');
+assertAuto($hasCacheOverride, 'AutoRouteService exposes setCacheDirOverride() for isolated test caching');
+if ($hasCacheOverride) {
+    AutoRouteService::setCacheDirOverride($tmpCacheDir);
+}
+
+register_shutdown_function(static function () use ($tmpCacheDir, $hasCacheOverride): void {
+    if ($hasCacheOverride) {
+        AutoRouteService::setCacheDirOverride(null);
+    }
+    if (is_dir($tmpCacheDir)) {
+        foreach (glob($tmpCacheDir . '/*.json') ?: [] as $f) {
+            @unlink($f);
+        }
+        @rmdir($tmpCacheDir);
+    }
+});
 
 // Helper to synthesize a realistic curved road polyline between two coordinates
 $makeMockRoad = static function (float $lat1, float $lng1, float $lat2, float $lng2, int $pts = 120): array {
@@ -261,6 +279,134 @@ assertAuto($rOob['success'] === true && $rOob['degraded'] === true, 'out-of-boun
 // 11. Verify GisApiController wires /gis/auto-route with auth + session_write_close
 $apiSrc = file_get_contents(dirname(__DIR__) . '/api/controllers/GisApiController.php');
 assertAuto(str_contains((string)$apiSrc, "'/gis/auto-route'"), 'GisApiController registers /gis/auto-route endpoint');
+
+// 12. Fix A: Mock $httpFetcher without cacheDirOverride MUST NEVER write to production storage/cache/routes/
+if ($hasCacheOverride) {
+    AutoRouteService::setCacheDirOverride(null);
+}
+$prodBefore = is_dir($prodCacheDir) ? (glob($prodCacheDir . '/*.json') ?: []) : [];
+$mockUniqueRoad = $makeMockRoad(-4.037857, 122.486653, -3.912345, 122.412345, 30);
+AutoRouteService::calculate([
+    'origin' => ['lat' => -4.037857, 'lng' => 122.486653, 'name' => 'Kantor SAR Kendari'],
+    'destination' => ['lat' => -3.912345, 'lng' => 122.412345, 'name' => 'LKP Mock Isolation'],
+    'preference' => 'land',
+], static fn(string $url): ?string => str_contains($url, 'router.project-osrm.org') ? $makeOsrmResp($mockUniqueRoad) : null);
+$prodAfter = is_dir($prodCacheDir) ? (glob($prodCacheDir . '/*.json') ?: []) : [];
+assertAuto(
+    count($prodAfter) === count($prodBefore),
+    'Mock $httpFetcher never writes poisoned entries into production storage/cache/routes/',
+    'before=' . count($prodBefore) . ' after=' . count($prodAfter)
+);
+if ($hasCacheOverride) {
+    AutoRouteService::setCacheDirOverride($tmpCacheDir);
+}
+
+// 13. Fix B: OSRM ferry detection (steps=true) escalates auto -> auto_hybrid & warns on explicit land
+$ferryRoadPts = $makeMockRoad(-4.037857, 122.486653, -4.09189, 123.25679, 80);
+$makeFerryOsrmResp = static function (array $pts, float $ferryLat, float $ferryLng, string $ferryName): string {
+    $s0 = $pts[0];
+    $s1 = $pts[count($pts) - 1];
+    return json_encode([
+        'code' => 'Ok',
+        'routes' => [[
+            'distance' => GeoHelper::calculateRouteMetrics($pts)['totalKmRaw'] * 1000.0,
+            'duration' => 7200.0,
+            'geometry' => GeoHelper::encodePolyline($pts, 5),
+            'legs' => [[
+                'steps' => [
+                    ['mode' => 'driving', 'distance' => 20000.0, 'name' => 'Jl. Bypass', 'maneuver' => ['location' => [$s0['lng'], $s0['lat']]]],
+                    ['mode' => 'ferry', 'distance' => 47750.0, 'name' => $ferryName, 'maneuver' => ['location' => [$ferryLng, $ferryLat]]],
+                    ['mode' => 'driving', 'distance' => 30000.0, 'name' => 'Jl. Poros Wawonii', 'maneuver' => ['location' => [$s1['lng'], $s1['lat']]]],
+                ],
+            ]],
+        ]],
+        'waypoints' => [
+            ['location' => [$s0['lng'], $s0['lat']], 'distance' => 10.0],
+            ['location' => [$s1['lng'], $s1['lat']], 'distance' => 15.0],
+        ],
+    ]);
+};
+
+$ferryAwareFetcher = static function (string $url) use ($makeMockRoad, $makeOsrmResp, $makeFerryOsrmResp, $ferryRoadPts): ?string {
+    if (!str_contains($url, 'router.project-osrm.org')) {
+        return null;
+    }
+    if (preg_match('#driving/([0-9.\-]+),([0-9.\-]+);([0-9.\-]+),([0-9.\-]+)#', $url, $m)) {
+        $lat1 = (float)$m[2];
+        $lng1 = (float)$m[1];
+        $lat2 = (float)$m[4];
+        $lng2 = (float)$m[3];
+        // Route crossing from mainland Kendari (lng < 122.90) to Wawonii (lng > 122.95) uses ferry!
+        if ($lng1 < 122.90 && $lng2 > 122.95) {
+            return $makeFerryOsrmResp($ferryRoadPts, -3.97266, 122.579249, 'Kendari - Wawonii (Langara)');
+        }
+        // Route crossing from mainland Kendari to Muna (lat < -4.55) uses Amolengo ferry!
+        if ($lat1 > -4.40 && $lat2 < -4.55) {
+            $munaPts = $makeMockRoad($lat1, $lng1, $lat2, $lng2, 70);
+            return $makeFerryOsrmResp($munaPts, -4.424624, 122.851883, 'Amolengo - Labuan');
+        }
+        // Pure non-ferry road leg (mainland or intra-island)
+        return $makeOsrmResp($makeMockRoad($lat1, $lng1, $lat2, $lng2, 35));
+    }
+    return null;
+};
+
+$rFerryAuto = AutoRouteService::calculate([
+    'origin' => ['lat' => -4.037857, 'lng' => 122.486653, 'name' => 'Kantor SAR Kendari', 'category' => 'Kantor SAR'],
+    'destination' => ['lat' => -4.09189, 'lng' => 123.25679, 'name' => 'LKP Wawonii'],
+    'preference' => 'auto',
+], $ferryAwareFetcher);
+assertAuto(
+    $rFerryAuto['mode'] === 'auto_hybrid' && count($rFerryAuto['segments'] ?? []) >= 2,
+    'OSRM ferry step in preference=auto escalates to auto_hybrid instead of false auto_land',
+    'mode=' . ($rFerryAuto['mode'] ?? 'null')
+);
+
+$rFerryLandExplicit = AutoRouteService::calculate([
+    'origin' => ['lat' => -4.037857, 'lng' => 122.486653, 'name' => 'Kantor SAR Kendari', 'category' => 'Kantor SAR'],
+    'destination' => ['lat' => -4.09189, 'lng' => 123.25679, 'name' => 'LKP Wawonii'],
+    'preference' => 'land',
+], $ferryAwareFetcher);
+assertAuto(
+    $rFerryLandExplicit['mode'] === 'auto_land' && stripos((string)($rFerryLandExplicit['warning'] ?? ''), 'feri') !== false,
+    'Explicit preference=land flags ferry crossing with clear operational warning',
+    'warning=' . ($rFerryLandExplicit['warning'] ?? 'none')
+);
+
+// 14. Fix B2: coastal_near_lkp redirects off unreachable island onto mainland ferry entry port (Amolengo)
+$rCoastMuna = AutoRouteService::calculate([
+    'origin' => ['lat' => -4.037857, 'lng' => 122.486653, 'name' => 'Kantor SAR Kendari', 'category' => 'Kantor SAR'],
+    'destination' => ['lat' => -4.75000, 'lng' => 122.85000, 'name' => 'LKP Perairan Muna Utara'],
+    'preference' => 'hybrid',
+    'transition_point_id' => 'coastal_near_lkp',
+], $ferryAwareFetcher);
+$trLat = (float)($rCoastMuna['transition_point']['lat'] ?? 0);
+$trLng = (float)($rCoastMuna['transition_point']['lng'] ?? 0);
+assertAuto(
+    $rCoastMuna['mode'] === 'auto_hybrid' &&
+    abs($trLat - (-4.424624)) < 0.01 &&
+    abs($trLng - 122.851883) < 0.01 &&
+    (float)($rCoastMuna['segments'][1]['distance_km'] ?? 0) > 10.0,
+    'coastal_near_lkp re-targets mainland port (Amolengo) when island coast requires ferry, keeping sea leg over water',
+    sprintf('tr=(%.5f,%.5f) seaKm=%.2f', $trLat, $trLng, (float)($rCoastMuna['segments'][1]['distance_km'] ?? 0))
+);
+
+// 15. Fix C: Hybrid Leg 3 (Darat -> Laut -> Darat) uses real road route when destination-side road exists
+$rHybridLeg3Road = AutoRouteService::calculate([
+    'origin' => ['lat' => -4.037857, 'lng' => 122.486653, 'name' => 'Kantor SAR Kendari', 'category' => 'Kantor SAR'],
+    'destination' => ['lat' => -4.110000, 'lng' => 123.100000, 'name' => 'LKP Pedalaman Wawonii'],
+    'preference' => 'hybrid',
+], $ferryAwareFetcher);
+$leg3Seg = $rHybridLeg3Road['segments'][2] ?? null;
+$leg3VertexCount = is_array($leg3Seg) ? (((int)$leg3Seg['end_index'] - (int)$leg3Seg['start_index']) + 1) : 0;
+assertAuto(
+    $rHybridLeg3Road['mode'] === 'auto_hybrid' &&
+    count($rHybridLeg3Road['segments'] ?? []) === 3 &&
+    ($leg3Seg['type'] ?? '') === 'land' &&
+    $leg3VertexCount > 2,
+    'Hybrid Leg 3 follows local road geometry (>2 vertices) when road exists at destination',
+    'leg3Vertices=' . $leg3VertexCount
+);
 
 echo "Passed: {$passed}, Failed: {$failed}\n";
 exit($failed === 0 ? 0 : 1);

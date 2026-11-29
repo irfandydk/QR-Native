@@ -20,6 +20,13 @@ class AutoRouteService {
     private const MICRO_LAND_THRESHOLD_KM = 0.3;
     private const SIMPLIFY_TOLERANCE_DEG = 0.0001; // ~11 m
 
+    /** Optional cache directory override (used by unit tests to isolate disk cache from production). */
+    private static ?string $cacheDirOverride = null;
+
+    public static function setCacheDirOverride(?string $dir): void {
+        self::$cacheDirOverride = ($dir !== null && trim($dir) !== '') ? rtrim($dir, '/\\') : null;
+    }
+
     /**
      * Calculate an automatic land, sea, or hybrid route between origin and destination (LKP).
      *
@@ -110,7 +117,10 @@ class AutoRouteService {
         if ($pref === 'land') {
             $road = self::fetchRoadRoute($origin['lat'], $origin['lng'], $dest['lat'], $dest['lng'], $httpFetcher);
             if ($road['ok'] && !$destIsSea && ($road['endSnapKm'] <= self::MAX_ROAD_SNAP_KM)) {
-                return self::buildLandOnlyResponse($origin, $dest, $road, $availableTransitions, null);
+                $ferryWarn = !empty($road['hasFerry'])
+                    ? 'Rute darat ini melewati penyeberangan feri — gunakan mode Otomatis atau Hybrid untuk jalur kapal SAR.'
+                    : null;
+                return self::buildLandOnlyResponse($origin, $dest, $road, $availableTransitions, $ferryWarn);
             }
             $warning = $destIsSea
                 ? 'LKP berada di perairan — gunakan mode Otomatis atau Hybrid untuk jalur laut.'
@@ -162,13 +172,13 @@ class AutoRouteService {
 
         // Case 1: Both Origin & Destination on Land (or out of sea bounds)
         $road = self::fetchRoadRoute($origin['lat'], $origin['lng'], $dest['lat'], $dest['lng'], $httpFetcher);
-        if ($road['ok'] && $road['endSnapKm'] <= self::MAX_ROAD_SNAP_KM) {
+        if ($road['ok'] && empty($road['hasFerry']) && $road['endSnapKm'] <= self::MAX_ROAD_SNAP_KM) {
             return self::buildLandOnlyResponse($origin, $dest, $road, $availableTransitions, null);
         }
 
-        // If OSRM returned NoRoute (e.g. separate island like Wawonii, Muna, Buton, Wakatobi) or huge snap distance:
-        // Escalate automatically to Hybrid (Land -> Sea -> straight Land connector)!
-        if (($road['noRoute'] ?? false) || ($road['ok'] && $road['endSnapKm'] > self::MAX_ROAD_SNAP_KM)) {
+        // If OSRM returned NoRoute, required a sea ferry (e.g. Wawonii, Muna, Buton, Wakatobi), or huge snap distance:
+        // Escalate automatically to Hybrid (Land -> Sea -> Land)!
+        if (($road['noRoute'] ?? false) || !empty($road['hasFerry']) || ($road['ok'] && $road['endSnapKm'] > self::MAX_ROAD_SNAP_KM)) {
             if ($inBoundsOrigin && $inBoundsDest) {
                 return self::buildHybridRoute(
                     $origin,
@@ -380,11 +390,72 @@ class AutoRouteService {
         ];
         if ($landDistDirect >= self::MICRO_LAND_THRESHOLD_KM) {
             $roadLeg = self::fetchRoadRoute($origin['lat'], $origin['lng'], $chosen['lat'], $chosen['lng'], $httpFetcher);
-            if ($roadLeg['ok'] && count($roadLeg['points']) >= 2) {
+
+            // Guard coastal_near_lkp / auto_coast against selecting a shore on an unreachable separate island (ferry or NoRoute)
+            $isAutoCoastalChoice = in_array((string)($chosen['source'] ?? ''), ['coastal_near_lkp', 'auto_coast'], true);
+            if ($isAutoCoastalChoice && (!empty($roadLeg['hasFerry']) || !empty($roadLeg['noRoute']))) {
+                $redirected = false;
+                $ferryPt = is_array($roadLeg['ferryEntryPoint'] ?? null) ? $roadLeg['ferryEntryPoint'] : null;
+                if ($ferryPt !== null && isset($ferryPt['lat'], $ferryPt['lng'])) {
+                    $fLat = (float)$ferryPt['lat'];
+                    $fLng = (float)$ferryPt['lng'];
+                    if (SeaRouterService::isInBounds($fLat, $fLng) && SeaRouterService::findNearestSeaPoint($fLat, $fLng, 8) !== null) {
+                        $retryRoad = self::fetchRoadRoute($origin['lat'], $origin['lng'], $fLat, $fLng, $httpFetcher);
+                        if ($retryRoad['ok'] && empty($retryRoad['hasFerry']) && count($retryRoad['points']) >= 2) {
+                            $portName = trim((string)($ferryPt['name'] ?? ''));
+                            $chosen = [
+                                'id' => $chosen['id'],
+                                'lat' => $fLat,
+                                'lng' => $fLng,
+                                'label' => $portName !== '' ? "Pesisir Daratan Utama ({$portName})" : 'Pesisir Daratan Utama Terdekat LKP',
+                                'source' => $chosen['source'],
+                            ];
+                            $roadLeg = $retryRoad;
+                            $landDistDirect = GeoHelper::calculateDistanceHaversine($origin['lat'], $origin['lng'], $fLat, $fLng)['kmRaw'];
+                            $redirected = true;
+                        }
+                    }
+                }
+                if (!$redirected) {
+                    $fallbackTrans = null;
+                    foreach ($availableTransitions as $tr) {
+                        if (($tr['id'] ?? '') !== 'coastal_near_lkp' && isset($tr['lat'], $tr['lng'])) {
+                            $fallbackTrans = $tr;
+                            break;
+                        }
+                    }
+                    if ($fallbackTrans === null) {
+                        $originCoast = SeaRouterService::findNearestLandCoastPoint($origin['lat'], $origin['lng'], $dest['lat'], $dest['lng'], 50.0);
+                        if ($originCoast !== null) {
+                            $fallbackTrans = [
+                                'id' => 'auto_coast',
+                                'lat' => $originCoast['lat'],
+                                'lng' => $originCoast['lng'],
+                                'label' => 'Titik Pesisir Daratan Utama',
+                                'source' => 'auto_coast',
+                            ];
+                        }
+                    }
+                    if ($fallbackTrans !== null) {
+                        $chosen = $fallbackTrans;
+                        $landDistDirect = GeoHelper::calculateDistanceHaversine($origin['lat'], $origin['lng'], $chosen['lat'], $chosen['lng'])['kmRaw'];
+                        $roadLeg = self::fetchRoadRoute($origin['lat'], $origin['lng'], $chosen['lat'], $chosen['lng'], $httpFetcher);
+                        $warnings[] = 'Pesisir terdekat LKP berada di pulau terpisah tanpa akses jalan darat — titik alih moda dialihkan ke pesisir/dermaga daratan utama.';
+                    }
+                }
+            }
+
+            if ($roadLeg['ok'] && empty($roadLeg['hasFerry']) && count($roadLeg['points']) >= 2) {
                 $landPts = $roadLeg['points'];
                 $landPts[0] = ['lat' => $origin['lat'], 'lng' => $origin['lng']];
                 $landPts[count($landPts) - 1] = ['lat' => $chosen['lat'], 'lng' => $chosen['lng']];
                 $providers[] = $roadLeg['provider'];
+            } elseif ($roadLeg['ok'] && count($roadLeg['points']) >= 2) {
+                $landPts = $roadLeg['points'];
+                $landPts[0] = ['lat' => $origin['lat'], 'lng' => $origin['lng']];
+                $landPts[count($landPts) - 1] = ['lat' => $chosen['lat'], 'lng' => $chosen['lng']];
+                $providers[] = $roadLeg['provider'];
+                $warnings[] = 'Segmen darat ke titik alih moda melewati feri — pilih Dermaga SAR atau pesisir daratan utama.';
             } else {
                 $degraded = true;
                 $providers[] = 'direct_land';
@@ -409,8 +480,11 @@ class AutoRouteService {
             $rawSegments[] = ['type' => 'sea', 'points' => $seaLeg['points']];
             $modeLabel = 'Hybrid (Darat → Laut)';
         } else {
-            // Separate island inland LKP: Sea leg to island's nearest sea cell + direct straight Leg 3 land connector
-            $islandCoastSea = SeaRouterService::findNearestSeaPoint($dest['lat'], $dest['lng'], 45);
+            // Separate island or inland destination: Sea leg to destination coast + Leg 3 local road (fallback straight connector)
+            $landingCoast = SeaRouterService::findNearestLandCoastPoint($dest['lat'], $dest['lng'], $chosen['lat'], $chosen['lng'], 30.0);
+            $islandCoastSea = $landingCoast !== null
+                ? ['lat' => $landingCoast['seaLat'], 'lng' => $landingCoast['seaLng']]
+                : SeaRouterService::findNearestSeaPoint($dest['lat'], $dest['lng'], 45);
             if ($islandCoastSea !== null) {
                 $seaLeg = SeaRouterService::route($chosen['lat'], $chosen['lng'], $islandCoastSea['lat'], $islandCoastSea['lng'], 8);
                 if ($seaLeg['degraded']) {
@@ -421,12 +495,24 @@ class AutoRouteService {
                 }
                 $providers[] = 'local_sea';
                 $rawSegments[] = ['type' => 'sea', 'points' => $seaLeg['points']];
+
+                $seaEnd = $seaLeg['points'][count($seaLeg['points']) - 1];
+                $leg3StartLat = $landingCoast !== null ? $landingCoast['lat'] : (float)$seaEnd['lat'];
+                $leg3StartLng = $landingCoast !== null ? $landingCoast['lng'] : (float)$seaEnd['lng'];
+                $leg3Pts = [
+                    ['lat' => (float)$seaEnd['lat'], 'lng' => (float)$seaEnd['lng']],
+                    ['lat' => $dest['lat'], 'lng' => $dest['lng']],
+                ];
+                $leg3Road = self::fetchRoadRoute($leg3StartLat, $leg3StartLng, $dest['lat'], $dest['lng'], $httpFetcher);
+                if ($leg3Road['ok'] && empty($leg3Road['hasFerry']) && ($leg3Road['endSnapKm'] <= self::MAX_ROAD_SNAP_KM) && count($leg3Road['points']) >= 2) {
+                    $leg3Pts = $leg3Road['points'];
+                    $leg3Pts[0] = ['lat' => (float)$seaEnd['lat'], 'lng' => (float)$seaEnd['lng']];
+                    $leg3Pts[count($leg3Pts) - 1] = ['lat' => $dest['lat'], 'lng' => $dest['lng']];
+                    $providers[] = $leg3Road['provider'];
+                }
                 $rawSegments[] = [
                     'type' => 'land',
-                    'points' => [
-                        ['lat' => $islandCoastSea['lat'], 'lng' => $islandCoastSea['lng']],
-                        ['lat' => $dest['lat'], 'lng' => $dest['lng']],
-                    ],
+                    'points' => $leg3Pts,
                 ];
                 $modeLabel = 'Hybrid (Darat → Laut → Darat)';
             } else {
@@ -623,6 +709,8 @@ class AutoRouteService {
 
     /**
      * Fetch driving route from OSRM public (with disk cache + Valhalla fallback).
+     * When an injectable mock $httpFetcher is passed without setCacheDirOverride(),
+     * disk cache is bypassed so tests can never poison production storage/cache/routes/.
      */
     private static function fetchRoadRoute(
         float $lat1,
@@ -631,11 +719,12 @@ class AutoRouteService {
         float $lng2,
         ?callable $httpFetcher = null
     ): array {
-        $cacheDir = (defined('STORAGE_DIR') ? STORAGE_DIR : (dirname(__DIR__) . '/storage')) . '/cache/routes';
-        $cacheKey = hash('sha256', sprintf('road:%.4f,%.4f:%.4f,%.4f', $lat1, $lng1, $lat2, $lng2));
+        $useDiskCache = ($httpFetcher === null) || (self::$cacheDirOverride !== null);
+        $cacheDir = self::$cacheDirOverride ?? ((defined('STORAGE_DIR') ? STORAGE_DIR : (dirname(__DIR__) . '/storage')) . '/cache/routes');
+        $cacheKey = hash('sha256', sprintf('road2:%.4f,%.4f:%.4f,%.4f', $lat1, $lng1, $lat2, $lng2));
         $cacheFile = $cacheDir . '/' . $cacheKey . '.json';
 
-        if (is_file($cacheFile) && (time() - (int)@filemtime($cacheFile) < self::CACHE_TTL_SECONDS)) {
+        if ($useDiskCache && is_file($cacheFile) && (time() - (int)@filemtime($cacheFile) < self::CACHE_TTL_SECONDS)) {
             $cachedRaw = @file_get_contents($cacheFile);
             $cached = is_string($cachedRaw) ? json_decode($cachedRaw, true) : null;
             if (is_array($cached) && !empty($cached['ok']) && !empty($cached['points'])) {
@@ -645,9 +734,9 @@ class AutoRouteService {
 
         $fetcher = $httpFetcher ?? [self::class, 'defaultHttpFetch'];
 
-        // 1. Primary: OSRM Public Driving Router
+        // 1. Primary: OSRM Public Driving Router (steps=true enables ferry step detection)
         $osrmUrl = sprintf(
-            'https://router.project-osrm.org/route/v1/driving/%.6F,%.6F;%.6F,%.6F?overview=full&geometries=polyline&steps=false',
+            'https://router.project-osrm.org/route/v1/driving/%.6F,%.6F;%.6F,%.6F?overview=full&geometries=polyline&steps=true',
             $lng1,
             $lat1,
             $lng2,
@@ -672,21 +761,43 @@ class AutoRouteService {
                         } elseif (isset($osrm['waypoints'][1]['distance'])) {
                             $endSnapKm = ((float)$osrm['waypoints'][1]['distance']) / 1000.0;
                         }
+                        $hasFerry = false;
+                        $ferryEntryPoint = null;
+                        foreach ((array)($osrm['routes'][0]['legs'] ?? []) as $leg) {
+                            foreach ((array)($leg['steps'] ?? []) as $step) {
+                                if (strtolower((string)($step['mode'] ?? '')) === 'ferry') {
+                                    $hasFerry = true;
+                                    if ($ferryEntryPoint === null && isset($step['maneuver']['location'][0], $step['maneuver']['location'][1])) {
+                                        $ferryEntryPoint = [
+                                            'lat' => (float)$step['maneuver']['location'][1],
+                                            'lng' => (float)$step['maneuver']['location'][0],
+                                            'name' => trim((string)($step['name'] ?? '')),
+                                        ];
+                                    }
+                                }
+                            }
+                        }
                         $res = [
                             'ok' => true,
                             'noRoute' => false,
+                            'hasFerry' => $hasFerry,
+                            'ferryEntryPoint' => $ferryEntryPoint,
                             'provider' => 'osrm',
                             'points' => $pts,
                             'endSnapKm' => $endSnapKm,
                             'warning' => null,
                         ];
-                        self::writeCache($cacheDir, $cacheFile, $res);
+                        if ($useDiskCache) {
+                            self::writeCache($cacheDir, $cacheFile, $res);
+                        }
                         return $res;
                     }
                 } elseif (in_array($code, ['NoRoute', 'NoSegment'], true)) {
                     return [
                         'ok' => false,
                         'noRoute' => true,
+                        'hasFerry' => false,
+                        'ferryEntryPoint' => null,
                         'provider' => 'osrm',
                         'points' => [],
                         'endSnapKm' => 999.0,
@@ -713,21 +824,45 @@ class AutoRouteService {
                 if (count($pts) >= 2) {
                     $lastPt = $pts[count($pts) - 1];
                     $endSnapKm = GeoHelper::calculateDistanceHaversine($lat2, $lng2, $lastPt['lat'], $lastPt['lng'])['kmRaw'];
+                    $hasFerry = false;
+                    $ferryEntryPoint = null;
+                    foreach ((array)($val['trip']['legs'][0]['maneuvers'] ?? []) as $man) {
+                        $isFerryMan = strtolower((string)($man['travel_type'] ?? '')) === 'ferry'
+                            || !empty($man['ferry'])
+                            || (int)($man['type'] ?? 0) === 28;
+                        if ($isFerryMan) {
+                            $hasFerry = true;
+                            $shapeIdx = (int)($man['begin_shape_index'] ?? -1);
+                            if ($ferryEntryPoint === null && $shapeIdx >= 0 && isset($pts[$shapeIdx])) {
+                                $ferryEntryPoint = [
+                                    'lat' => (float)$pts[$shapeIdx]['lat'],
+                                    'lng' => (float)$pts[$shapeIdx]['lng'],
+                                    'name' => trim((string)($man['street_names'][0] ?? '')),
+                                ];
+                            }
+                        }
+                    }
                     $res = [
                         'ok' => true,
                         'noRoute' => false,
+                        'hasFerry' => $hasFerry,
+                        'ferryEntryPoint' => $ferryEntryPoint,
                         'provider' => 'valhalla',
                         'points' => $pts,
                         'endSnapKm' => $endSnapKm,
                         'warning' => null,
                     ];
-                    self::writeCache($cacheDir, $cacheFile, $res);
+                    if ($useDiskCache) {
+                        self::writeCache($cacheDir, $cacheFile, $res);
+                    }
                     return $res;
                 }
             } elseif (is_array($val) && isset($val['error_code']) && in_array((int)$val['error_code'], [171, 442], true)) {
                 return [
                     'ok' => false,
                     'noRoute' => true,
+                    'hasFerry' => false,
+                    'ferryEntryPoint' => null,
                     'provider' => 'valhalla',
                     'points' => [],
                     'endSnapKm' => 999.0,
@@ -739,6 +874,8 @@ class AutoRouteService {
         return [
             'ok' => false,
             'noRoute' => false,
+            'hasFerry' => false,
+            'ferryEntryPoint' => null,
             'provider' => 'offline',
             'points' => [],
             'endSnapKm' => 999.0,
