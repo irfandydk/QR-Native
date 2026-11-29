@@ -72,12 +72,39 @@ class AutoRouteService {
         $originIsSea = $inBoundsOrigin && SeaRouterService::isSea($origin['lat'], $origin['lng']);
         $destIsSea = $inBoundsDest && SeaRouterService::isSea($dest['lat'], $dest['lng']);
 
-        $originCat = strtolower(trim((string)($origin['category'] ?? '')));
-        $originIsDermaga = str_contains($originCat, 'dermaga') || str_contains(strtolower($origin['name']), 'dermaga');
-        $originNearSea = $inBoundsOrigin ? SeaRouterService::findNearestSeaPoint($origin['lat'], $origin['lng'], 8) : null;
-        $originAtWaterfront = $originIsSea || $originIsDermaga || ($originNearSea !== null && $originNearSea['distanceKm'] <= self::MICRO_LAND_THRESHOLD_KM);
-
         $availableTransitions = self::discoverTransitions($origin['lat'], $origin['lng']);
+
+        $originCat = strtolower(trim((string)($origin['category'] ?? '')));
+        $originNameLower = strtolower($origin['name']);
+        $originIsDermaga = in_array($originCat, ['dermaga sar', 'dermaga', 'pelabuhan'], true)
+            || str_contains($originCat, 'dermaga')
+            || str_contains($originCat, 'pelabuhan')
+            || str_contains($originNameLower, 'dermaga')
+            || str_contains($originNameLower, 'pelabuhan');
+        $originNearSea = $inBoundsOrigin ? SeaRouterService::findNearestSeaPoint($origin['lat'], $origin['lng'], 8) : null;
+
+        // If a land SAR base (Kantor SAR / POS SAR / Unit Siaga) has a distinct official Dermaga SAR / Pelabuhan
+        // within 60 km (>= 300 m away), do NOT bypass Hybrid via micro-waterfront snap — depart via the official pier!
+        $hasNearbyOfficialPier = false;
+        if (!$originIsDermaga) {
+            foreach ($availableTransitions as $tr) {
+                if (($tr['source'] ?? '') === 'dermaga_sar' && isset($tr['lat'], $tr['lng'])) {
+                    $pierDistKm = GeoHelper::calculateDistanceHaversine(
+                        $origin['lat'],
+                        $origin['lng'],
+                        (float)$tr['lat'],
+                        (float)$tr['lng']
+                    )['kmRaw'];
+                    if ($pierDistKm >= self::MICRO_LAND_THRESHOLD_KM) {
+                        $hasNearbyOfficialPier = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        $originAtWaterfront = $originIsDermaga
+            || (!$hasNearbyOfficialPier && ($originIsSea || ($originNearSea !== null && $originNearSea['distanceKm'] <= self::MICRO_LAND_THRESHOLD_KM)));
 
         // Explicit preference: SEA
         if ($pref === 'sea') {
@@ -249,6 +276,10 @@ class AutoRouteService {
 
                     $distKm = GeoHelper::calculateDistanceHaversine($originLat, $originLng, $lat, $lng)['kmRaw'];
                     if ($distKm > self::MAX_PIER_SEARCH_KM) {
+                        continue;
+                    }
+                    // Exclude origin's own land Pos SAR / Unit Siaga point from transition candidates
+                    if ($isCoastalPos && $distKm < 0.1) {
                         continue;
                     }
 

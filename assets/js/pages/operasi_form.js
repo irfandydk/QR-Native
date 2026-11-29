@@ -456,6 +456,7 @@ const tacticalState = {
     routeLine: null,
     routeSeaLine: null,
     transitionMarker: null,
+    masterBasesLayer: null,
     waypointMarkers: []
   },
   modalLayers: {
@@ -464,6 +465,7 @@ const tacticalState = {
     routeLine: null,
     routeSeaLine: null,
     transitionMarker: null,
+    masterBasesLayer: null,
     waypointMarkers: []
   }
 };
@@ -723,7 +725,208 @@ function createWaypointDivIcon(idx) {
   });
 }
 
-function addStandardTileLayers(map) {
+function createMasterBaseDivIcon(unit) {
+  const rawName = String(unit.label || unit.nama_unit || 'Pangkalan SAR').trim();
+  const shortName = rawName.length > 26 ? rawName.substring(0, 24) + '...' : rawName;
+  const cat = String(unit.category || unit.jenis_unit || '').toLowerCase();
+  const isPier = cat.includes('dermaga') || cat.includes('pelabuhan');
+  const normUrl = normalizeOriginIconUrl(unit.customIconUrl || '');
+
+  let pinColor = '#ea580c';
+  let badgeBg = 'rgba(15, 23, 42, 0.88)';
+  let borderCol = 'rgba(255, 255, 255, 0.85)';
+  if (isPier) {
+    pinColor = '#0284c7';
+    badgeBg = 'rgba(2, 132, 199, 0.94)';
+  } else if (cat.includes('kantor')) {
+    pinColor = '#c2410c';
+  } else if (cat.includes('siaga')) {
+    pinColor = '#059669';
+  }
+
+  let innerSvg = '';
+  if (normUrl) {
+    const safeUrl = escapeHtml(normUrl);
+    innerSvg = `
+      <circle cx="15" cy="13" r="8.5" fill="#ffffff" />
+      <image href="${safeUrl}" xlink:href="${safeUrl}" x="7.5" y="5.5" width="15" height="15" preserveAspectRatio="xMidYMid slice" />
+    `;
+  } else if (isPier) {
+    innerSvg = `
+      <circle cx="15" cy="13" r="8" fill="#ffffff" />
+      <path d="M15 8.5v7.5M12 11h6M11 14.5c0 2.2 1.8 3.5 4 3.5s4-1.3 4-3.5" fill="none" stroke="${pinColor}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    `;
+  } else {
+    innerSvg = `
+      <circle cx="15" cy="13" r="8" fill="#ffffff" />
+      <rect x="11.5" y="9.5" width="7" height="7" rx="1.2" fill="none" stroke="${pinColor}" stroke-width="1.6" />
+      <circle cx="15" cy="13" r="1.4" fill="${pinColor}" />
+    `;
+  }
+
+  return L.divIcon({
+    className: 'sar-marker-master-base',
+    html: `
+      <div style="position: relative; width: 30px; height: 36px; user-select: none; opacity: ${isPier ? '0.96' : '0.88'};">
+        <div style="position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 2px; background: ${badgeBg}; color: #fff; font-size: 9px; font-weight: 700; padding: 1px 6px; border-radius: 5px; white-space: nowrap; box-shadow: 0 2px 5px rgba(0,0,0,0.45); border: 1px solid ${borderCol}; pointer-events: none; max-width: 175px; overflow: hidden; text-overflow: ellipsis;">
+          ${escapeHtml(shortName)}
+        </div>
+        <svg xmlns="http://www.w3.org/2000/svg" width="30" height="36" viewBox="0 0 30 36" style="display:block;">
+          <path d="M15 33 C13.4 28.2, 4 19, 4 13 A11 11 0 1 1 26 13 C26 19, 16.6 28.2, 15 33 Z" fill="${pinColor}" stroke="#ffffff" stroke-width="1.8" />
+          ${innerSvg}
+        </svg>
+      </div>
+    `,
+    iconSize: [30, 36],
+    iconAnchor: [15, 34]
+  });
+}
+
+function selectOriginBaseById(unitId) {
+  const sel = document.getElementById('origin_base_select');
+  if (!sel || !unitId) return false;
+  const target = String(unitId);
+  for (let i = 0; i < sel.options.length; i++) {
+    if (String(sel.options[i].value) === target) {
+      sel.selectedIndex = i;
+      if (tacticalState.inlineMap && typeof tacticalState.inlineMap.closePopup === 'function') {
+        tacticalState.inlineMap.closePopup();
+      }
+      if (tacticalState.modalMap && typeof tacticalState.modalMap.closePopup === 'function') {
+        tacticalState.modalMap.closePopup();
+      }
+      handleOriginBaseChange();
+      return true;
+    }
+  }
+  return false;
+}
+window.selectOriginBaseById = selectOriginBaseById;
+
+function selectHybridTransitionById(unitId) {
+  if (!unitId) return false;
+  const target = String(unitId);
+  tacticalState.autoProfile = 'hybrid';
+  tacticalState.autoTransitionId = target;
+  const profSel = document.getElementById('auto-route-profile');
+  if (profSel) profSel.value = 'hybrid';
+  if (tacticalState.inlineMap && typeof tacticalState.inlineMap.closePopup === 'function') {
+    tacticalState.inlineMap.closePopup();
+  }
+  if (tacticalState.modalMap && typeof tacticalState.modalMap.closePopup === 'function') {
+    tacticalState.modalMap.closePopup();
+  }
+  if (tacticalState.routingMode !== 'auto') {
+    setRoutingMode('auto', false);
+  } else {
+    updateAutoRouteControlsUi();
+  }
+  requestAutoRoute({ forceApply: false, immediate: true });
+  return true;
+}
+window.selectHybridTransitionById = selectHybridTransitionById;
+
+function renderMasterBasesOnLayer(layerGroup) {
+  if (!layerGroup || typeof L === 'undefined') return;
+  if (typeof layerGroup.clearLayers === 'function') {
+    layerGroup.clearLayers();
+  }
+  const units = Array.isArray(window.sarUnits) ? window.sarUnits : [];
+  if (units.length === 0) return;
+
+  const activeTrans = (tacticalState.routingMode === 'auto' && tacticalState.autoRoute && tacticalState.autoRoute.transitionPoint)
+    ? tacticalState.autoRoute.transitionPoint
+    : null;
+
+  units.forEach((u) => {
+    const uLat = parseFloat(u.lat !== undefined ? u.lat : u.latitude);
+    const uLng = parseFloat(u.lng !== undefined ? u.lng : u.longitude);
+    if (isNaN(uLat) || isNaN(uLng) || (uLat === 0 && uLng === 0)) return;
+
+    // Skip duplicating active Origin marker or active Hybrid Transition marker
+    if (Math.abs(uLat - tacticalState.originLat) < 0.0002 && Math.abs(uLng - tacticalState.originLng) < 0.0002) {
+      return;
+    }
+    if (activeTrans && Number.isFinite(Number(activeTrans.lat)) && Number.isFinite(Number(activeTrans.lng))) {
+      if (Math.abs(uLat - Number(activeTrans.lat)) < 0.0002 && Math.abs(uLng - Number(activeTrans.lng)) < 0.0002) {
+        return;
+      }
+    }
+
+    const label = String(u.label || u.nama_unit || 'Pangkalan SAR');
+    const category = String(u.category || u.jenis_unit || 'POS SAR');
+    const unitId = String(u.id || u.id_unit || '');
+    const catLower = category.toLowerCase();
+    const isPier = catLower.includes('dermaga') || catLower.includes('pelabuhan');
+    const dms = String(u.koordinat_dms || `${uLat.toFixed(5)}, ${uLng.toFixed(5)}`);
+
+    const marker = L.marker([uLat, uLng], {
+      icon: createMasterBaseDivIcon(u),
+      zIndexOffset: isPier ? 420 : 380
+    });
+
+    if (typeof marker.bindTooltip === 'function') {
+      marker.bindTooltip(`${label} (${category})`, { direction: 'top', offset: [0, -32] });
+    }
+
+    if (typeof marker.bindPopup === 'function') {
+      const hybridBtnHtml = isPier
+        ? `<button type="button" data-sar-action="set-hybrid" data-unit-id="${escapeHtml(unitId)}" style="display:block;width:100%;margin-top:6px;padding:5px 8px;border:none;border-radius:6px;background:#0284c7;color:#fff;font-size:11px;font-weight:700;cursor:pointer;">Lewat Dermaga Ini (Hybrid)</button>`
+        : '';
+      const popupHtml = `
+        <div style="min-width:185px;font-family:system-ui,-apple-system,sans-serif;">
+          <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:${isPier ? '#0284c7' : '#ea580c'};">${escapeHtml(category)}</div>
+          <div style="font-size:12px;font-weight:800;color:#0f172a;margin-top:1px;">${escapeHtml(label)}</div>
+          <div style="font-size:10px;font-family:monospace;color:#475569;margin-top:3px;">${escapeHtml(dms)}</div>
+          <button type="button" data-sar-action="set-origin" data-unit-id="${escapeHtml(unitId)}" style="display:block;width:100%;margin-top:7px;padding:5px 8px;border:none;border-radius:6px;background:#ea580c;color:#fff;font-size:11px;font-weight:700;cursor:pointer;">Jadikan Pangkalan Asal</button>
+          ${hybridBtnHtml}
+        </div>
+      `;
+      marker.bindPopup(popupHtml);
+    }
+
+    if (typeof marker.on === 'function') {
+      marker.on('click', function(ev) {
+        if (L.DomEvent && typeof L.DomEvent.stopPropagation === 'function') {
+          L.DomEvent.stopPropagation(ev);
+        }
+      });
+      marker.on('popupopen', function(ev) {
+        const el = ev && ev.popup && typeof ev.popup.getElement === 'function' ? ev.popup.getElement() : null;
+        if (!el) return;
+        const originBtn = el.querySelector('[data-sar-action="set-origin"]');
+        if (originBtn) {
+          originBtn.addEventListener('click', function(ce) {
+            ce.preventDefault();
+            ce.stopPropagation();
+            selectOriginBaseById(originBtn.getAttribute('data-unit-id'));
+          });
+        }
+        const hybridBtn = el.querySelector('[data-sar-action="set-hybrid"]');
+        if (hybridBtn) {
+          hybridBtn.addEventListener('click', function(ce) {
+            ce.preventDefault();
+            ce.stopPropagation();
+            selectHybridTransitionById(hybridBtn.getAttribute('data-unit-id'));
+          });
+        }
+      });
+    }
+
+    marker.addTo(layerGroup);
+  });
+}
+
+function refreshMasterBasesLayers() {
+  if (tacticalState.inlineLayers.masterBasesLayer) {
+    renderMasterBasesOnLayer(tacticalState.inlineLayers.masterBasesLayer);
+  }
+  if (tacticalState.modalLayers.masterBasesLayer) {
+    renderMasterBasesOnLayer(tacticalState.modalLayers.masterBasesLayer);
+  }
+}
+
+function addStandardTileLayers(map, overlayLayers = null) {
   // 1. Google Maps Hybrid (Satelit Resolusi Tinggi + Label Garis Pantai/Jalan) — 100% Tanpa API Key
   const googleHybrid = L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
     maxNativeZoom: 20,
@@ -764,7 +967,7 @@ function addStandardTileLayers(map) {
     '🌍 OpenStreetMap': osm,
     '🗺️ Google Roadmap': googleRoadmap,
     '🛰️ Esri Satelit': esriSatellite
-  }, null, { position: 'topright' }).addTo(map);
+  }, overlayLayers, { position: 'topright' }).addTo(map);
 }
 
 // ── Tactical Map Minimize / Collapsible Handler ──
@@ -902,7 +1105,14 @@ function initLkpTacticalMap() {
     zoomControl: true
   });
 
-  addStandardTileLayers(tacticalState.inlineMap);
+  tacticalState.inlineLayers.masterBasesLayer = typeof L.layerGroup === 'function'
+    ? L.layerGroup().addTo(tacticalState.inlineMap)
+    : null;
+  const inlineOverlays = tacticalState.inlineLayers.masterBasesLayer
+    ? { 'Pangkalan & Dermaga SAR': tacticalState.inlineLayers.masterBasesLayer }
+    : null;
+  addStandardTileLayers(tacticalState.inlineMap, inlineOverlays);
+  renderMasterBasesOnLayer(tacticalState.inlineLayers.masterBasesLayer);
 
   // Markers & Route Line
   tacticalState.inlineLayers.originMarker = L.marker([tacticalState.originLat, tacticalState.originLng], {
@@ -1660,6 +1870,7 @@ function redrawTacticalRoute() {
 
   applyLayers(tacticalState.inlineMap, tacticalState.inlineLayers, 3.5);
   applyLayers(tacticalState.modalMap, tacticalState.modalLayers, 4);
+  refreshMasterBasesLayers();
 
   // Update mode badge if autoRoute resolved its mode label
   if (tacticalState.routingMode === 'auto' && tacticalState.autoRoute && tacticalState.autoRoute.modeLabel) {
@@ -2008,7 +2219,14 @@ function openFullscreenMapModal() {
         zoomControl: true
       });
 
-      addStandardTileLayers(tacticalState.modalMap);
+      tacticalState.modalLayers.masterBasesLayer = typeof L.layerGroup === 'function'
+        ? L.layerGroup().addTo(tacticalState.modalMap)
+        : null;
+      const modalOverlays = tacticalState.modalLayers.masterBasesLayer
+        ? { 'Pangkalan & Dermaga SAR': tacticalState.modalLayers.masterBasesLayer }
+        : null;
+      addStandardTileLayers(tacticalState.modalMap, modalOverlays);
+      renderMasterBasesOnLayer(tacticalState.modalLayers.masterBasesLayer);
 
       tacticalState.modalLayers.originMarker = L.marker([tacticalState.originLat, tacticalState.originLng], {
         icon: createOriginDivIcon(tacticalState.originName, tacticalState.originIconUrl, tacticalState.originPointType, tacticalState.originCategory),
@@ -2108,6 +2326,7 @@ function calculateDistanceAndRadial(autoApply = true, skipAutoFetch = false) {
     tacticalState.modalLayers.originMarker.setLatLng([tacticalState.originLat, tacticalState.originLng]);
     tacticalState.modalLayers.originMarker.setIcon(icon);
   }
+  refreshMasterBasesLayers();
   if (tacticalState.routingMode === 'auto' && !skipAutoFetch) {
     requestAutoRoute({ forceApply: false, autoApply: autoApply, immediate: true });
     return;
@@ -2141,6 +2360,7 @@ function setJenisKejadian(val) {
 }
 
 function handleOriginBaseChange() {
+  tacticalState.autoTransitionId = '';
   calculateDistanceAndRadial(true);
 }
 

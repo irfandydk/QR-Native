@@ -408,5 +408,83 @@ assertAuto(
     'leg3Vertices=' . $leg3VertexCount
 );
 
+// 16. Part A & C: New Dermaga SAR / Pelabuhan in GisPoint auto-appears in getMasterBases()
+//     AND coastal Pos SAR (like POS SAR WAKATOBI at 287m from sea) prioritizes official Dermaga SAR (Hybrid) instead of bypassing to auto_sea!
+$db = getDB();
+$tmpPierId = 'pt-test-dermaga-waka-' . getmypid();
+$tmpJettyId = 'pt-test-jetty-wanci-' . getmypid();
+try {
+    GisModel::savePoint([
+        'id' => $tmpPierId,
+        'id_operasi' => null,
+        'label' => 'Dermaga RIB Wakatobi',
+        'category' => 'Dermaga SAR',
+        'pointType' => 'custom_upload',
+        'lat' => -5.323791,
+        'lng' => 123.532385,
+        'description' => 'Dermaga RIB Wakatobi',
+    ]);
+    GisModel::savePoint([
+        'id' => $tmpJettyId,
+        'id_operasi' => null,
+        'label' => 'Tambatan RIB Wanci', // Intentionally has NO 'Dermaga'/'SAR'/'Pos' keyword in label!
+        'category' => 'Dermaga SAR',
+        'pointType' => 'custom_upload',
+        'lat' => -5.318000,
+        'lng' => 123.528000,
+        'description' => 'Tambatan RIB',
+    ]);
+
+    $masterBases = GisModel::getMasterBases();
+    $masterIds = array_column($masterBases, 'id');
+    assertAuto(
+        in_array($tmpPierId, $masterIds, true) && in_array($tmpJettyId, $masterIds, true),
+        'GisModel::getMasterBases() includes new Dermaga SAR points even without keyword in label',
+        'foundIds=' . implode(',', array_intersect([$tmpPierId, $tmpJettyId], $masterIds))
+    );
+
+    // POS SAR WAKATOBI (-5.353917, 123.551500, 287m from sea) -> Perairan Wakatobi (-5.32, 123.42)
+    $wakaFetcher = static function (string $url) use ($makeMockRoad, $makeOsrmResp): ?string {
+        if (preg_match('#driving/([0-9.\-]+),([0-9.\-]+);([0-9.\-]+),([0-9.\-]+)#', $url, $m)) {
+            return $makeOsrmResp($makeMockRoad((float)$m[2], (float)$m[1], (float)$m[4], (float)$m[3], 30));
+        }
+        return null;
+    };
+    $rWakaPosAuto = AutoRouteService::calculate([
+        'origin' => ['lat' => -5.353917, 'lng' => 123.551500, 'name' => 'POS SAR WAKATOBI', 'category' => 'POS SAR'],
+        'destination' => ['lat' => -5.320000, 'lng' => 123.420000, 'name' => 'LKP Perairan Wakatobi'],
+        'preference' => 'auto',
+    ], $wakaFetcher);
+    assertAuto(
+        $rWakaPosAuto['mode'] === 'auto_hybrid' &&
+        ($rWakaPosAuto['transition_point']['id'] ?? '') === $tmpPierId &&
+        ($rWakaPosAuto['transition_point']['label'] ?? '') === 'Dermaga RIB Wakatobi',
+        'POS SAR WAKATOBI (coastal land base) routes Hybrid via nearest official Dermaga RIB Wakatobi instead of bypassing to auto_sea',
+        'mode=' . ($rWakaPosAuto['mode'] ?? 'null') . ' trans=' . ($rWakaPosAuto['transition_point']['label'] ?? 'none')
+    );
+
+    $wakaTransIds = array_column($rWakaPosAuto['available_transitions'] ?? [], 'id');
+    assertAuto(
+        in_array($tmpPierId, $wakaTransIds, true) && !in_array('pt-pos-wakatobi', $wakaTransIds, true),
+        'available_transitions lists Dermaga RIB Wakatobi and excludes origin POS SAR WAKATOBI itself',
+        'transIds=' . implode(',', $wakaTransIds)
+    );
+
+    // Selecting Dermaga RIB Wakatobi directly as Origin -> pure auto_sea (0 road leg)
+    $rWakaPierAuto = AutoRouteService::calculate([
+        'origin' => ['lat' => -5.323791, 'lng' => 123.532385, 'name' => 'Dermaga RIB Wakatobi', 'category' => 'Dermaga SAR'],
+        'destination' => ['lat' => -5.320000, 'lng' => 123.420000, 'name' => 'LKP Perairan Wakatobi'],
+        'preference' => 'auto',
+    ], $wakaFetcher);
+    assertAuto(
+        $rWakaPierAuto['mode'] === 'auto_sea',
+        'Dermaga RIB Wakatobi selected as Origin produces direct auto_sea',
+        'mode=' . ($rWakaPierAuto['mode'] ?? 'null')
+    );
+} finally {
+    GisModel::deletePoint($tmpPierId);
+    GisModel::deletePoint($tmpJettyId);
+}
+
 echo "Passed: {$passed}, Failed: {$failed}\n";
 exit($failed === 0 ? 0 : 1);

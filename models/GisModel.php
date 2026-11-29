@@ -255,16 +255,17 @@ class GisModel {
             SELECT * FROM GisPoint 
             WHERE id_operasi IS NULL 
               AND (
-                  category IN ('Kantor SAR', 'POS SAR', 'Unit Siaga SAR', 'Posko', 'Dermaga')
-                  OR (category != 'LKP' AND pointType != 'lkp' AND (label LIKE '%SAR%' OR label LIKE '%Kansar%' OR label LIKE '%Pos%' OR label LIKE '%Dermaga%'))
+                  LOWER(TRIM(COALESCE(category, ''))) IN ('kantor sar', 'pos sar', 'unit siaga sar', 'posko', 'dermaga sar', 'dermaga', 'pelabuhan')
+                  OR (category != 'LKP' AND pointType != 'lkp' AND (label LIKE '%SAR%' OR label LIKE '%Kansar%' OR label LIKE '%Pos%' OR label LIKE '%Dermaga%' OR label LIKE '%Pelabuhan%'))
               )
             ORDER BY 
               CASE 
                 WHEN (id = 'pt-kansar' OR label LIKE '%Kantor SAR Kendari%') THEN 1
-                WHEN category = 'Kantor SAR' THEN 2
-                WHEN category = 'POS SAR' THEN 3
-                WHEN category = 'Unit Siaga SAR' THEN 4
-                ELSE 5
+                WHEN LOWER(TRIM(COALESCE(category, ''))) = 'kantor sar' THEN 2
+                WHEN LOWER(TRIM(COALESCE(category, ''))) = 'pos sar' THEN 3
+                WHEN LOWER(TRIM(COALESCE(category, ''))) = 'unit siaga sar' THEN 4
+                WHEN LOWER(TRIM(COALESCE(category, ''))) IN ('dermaga sar', 'dermaga', 'pelabuhan') THEN 5
+                ELSE 6
               END ASC,
               label ASC
         ";

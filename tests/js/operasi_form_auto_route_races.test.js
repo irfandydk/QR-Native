@@ -442,3 +442,163 @@ test('Fix 1B: slow upstream (>3s) times out cleanly, submits ONCE without retry 
   await h.advanceTime(1000);
   assert.equal(h.fetchCalls.length, 1, 'final submit sync must not schedule a new background auto-route fetch');
 });
+
+test('Master Bases & Dermaga SAR auto-render on Laporan Awal tactical map and support quick Hybrid selection', async () => {
+  const elements = {};
+  const ids = [
+    'dms_lat_deg', 'dms_lat_min', 'dms_lat_sec', 'dms_lat_dir',
+    'dms_lng_deg', 'dms_lng_min', 'dms_lng_sec', 'dms_lng_dir',
+    'koordinat', 'dms_preview_text', 'strip-summary-lkp',
+    'lkp_lat', 'lkp_lng', 'origin_lat', 'origin_lng', 'origin_name', 'origin_icon', 'origin_point_type',
+    'origin_base_select', 'jarak_angka', 'jarak_unit', 'radial_angka', 'eta_lokasi',
+    'manual_route_json', 'route_geometry', 'route_meta_json', 'vessel_speed_knots',
+    'auto-route-controls', 'auto-route-profile', 'auto-route-transition-wrap', 'auto-route-transition',
+    'auto-route-loading-pill', 'btn-recalc-auto-route', 'auto-route-status-line', 'auto-route-warning-banner',
+    'hybrid-land-speed-wrap', 'btn-mode-direct', 'btn-mode-auto', 'btn-mode-manual',
+    'lkp_inline_map', 'form-inisiasi-ops'
+  ];
+  ids.forEach((id) => { elements[id] = makeElement(id); });
+  elements.dms_lat_deg.value = '5';
+  elements.dms_lat_min.value = '19';
+  elements.dms_lat_sec.value = '12';
+  elements.dms_lat_dir.value = 'S';
+  elements.dms_lng_deg.value = '123';
+  elements.dms_lng_min.value = '25';
+  elements.dms_lng_sec.value = '12';
+  elements.dms_lng_dir.value = 'E';
+  elements.jarak_unit.value = 'NM';
+
+  const sarUnits = [
+    { id: 'pt-kansar', label: 'Kantor SAR Kendari', nama_unit: 'Kantor SAR Kendari', category: 'Kantor SAR', lat: -4.037857, lng: 122.486653, latitude: -4.037857, longitude: 122.486653, koordinat_dms: "04° 02' 16.3\" S - 122° 29' 11.9\" E", customIconUrl: '' },
+    { id: 'pt-pos-wakatobi', label: 'POS SAR WAKATOBI', nama_unit: 'POS SAR WAKATOBI', category: 'POS SAR', lat: -5.353917, lng: 123.551500, latitude: -5.353917, longitude: 123.551500, koordinat_dms: "05° 21' 14.1\" S - 123° 33' 05.4\" E", customIconUrl: '' },
+    { id: 'pt-dermaga-waka', label: 'Dermaga RIB Wakatobi', nama_unit: 'Dermaga RIB Wakatobi', category: 'Dermaga SAR', lat: -5.323791, lng: 123.532385, latitude: -5.323791, longitude: 123.532385, koordinat_dms: "05° 19' 25.6\" S - 123° 31' 56.6\" E", customIconUrl: '' }
+  ];
+
+  elements.origin_base_select.options = sarUnits.map((u) => {
+    const opt = makeElement('opt-' + u.id, u.id);
+    opt.textContent = `[${u.category}] ${u.label} · ${u.koordinat_dms}`;
+    opt.setAttribute('data-lat', String(u.lat));
+    opt.setAttribute('data-lng', String(u.lng));
+    opt.setAttribute('data-category', u.category);
+    opt.setAttribute('data-icon', '');
+    opt.setAttribute('data-point-type', 'custom_upload');
+    return opt;
+  });
+  elements.origin_base_select.selectedIndex = 1; // POS SAR WAKATOBI active
+
+  const layerGroups = [];
+  const controlOverlays = [];
+  const fetchBodies = [];
+  const fakeL = {
+    map: () => ({
+      on() {},
+      fitBounds() {},
+      invalidateSize() {},
+      flyTo() {},
+      hasLayer() { return true; }
+    }),
+    tileLayer: () => ({ addTo() { return this; } }),
+    control: {
+      layers: (_base, overlays) => {
+        controlOverlays.push(overlays);
+        return { addTo() { return this; } };
+      }
+    },
+    layerGroup: () => {
+      const grp = {
+        layers: [],
+        addTo() { return this; },
+        clearLayers() { this.layers = []; return this; },
+        addLayer(l) { this.layers.push(l); return this; },
+        getLayers() { return this.layers; }
+      };
+      layerGroups.push(grp);
+      return grp;
+    },
+    divIcon: (opts) => opts,
+    marker: (latlng, opts = {}) => ({
+      latlng,
+      opts,
+      popupHtml: '',
+      tooltipText: '',
+      addTo(target) {
+        if (target && typeof target.addLayer === 'function') target.addLayer(this);
+        return this;
+      },
+      bindTooltip(txt) { this.tooltipText = txt; return this; },
+      bindPopup(html) { this.popupHtml = html; return this; },
+      on() { return this; },
+      setLatLng(ll) { this.latlng = ll; },
+      setIcon(ic) { this.opts.icon = ic; },
+      remove() {}
+    }),
+    polyline: () => ({ addTo() { return this; }, setLatLngs() {}, setStyle() {}, remove() {} }),
+    latLngBounds: () => ({ isValid: () => true }),
+    DomEvent: { stopPropagation() {} }
+  };
+
+  const docListeners = {};
+  const sandbox = {
+    window: null,
+    globalThis: null,
+    document: {
+      getElementById: (id) => elements[id] || null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: (tag) => makeElement(tag),
+      addEventListener(type, fn) {
+        if (!docListeners[type]) docListeners[type] = [];
+        docListeners[type].push(fn);
+      }
+    },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    console: { log: () => {}, warn: () => {}, error: () => {} },
+    setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout: () => {},
+    setInterval: () => 0,
+    clearInterval: () => {},
+    fetch: (url, opts) => {
+      if (opts && opts.body) fetchBodies.push(JSON.parse(opts.body));
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true, mode: 'auto_hybrid', encoded_polyline: '', anchors: [], segments: [] }) });
+    },
+    AbortController: class { constructor() { this.signal = {}; } abort() {} },
+    L: fakeL,
+    URL,
+    AlutKategoriUI: { bindInput: () => {} },
+    escapeHtml: (s) => String(s || ''),
+    __OPS_FORM_CONFIG__: { isEditMode: false, sarUnits, satkerKode: 'KDI' }
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../assets/js/gis/geodesy.js'), 'utf8'), sandbox);
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../assets/js/pages/operasi_form.js'), 'utf8'), sandbox);
+  (docListeners.DOMContentLoaded || []).forEach((fn) => fn());
+
+  const inlineMasterLayer = vm.runInContext('tacticalState.inlineLayers.masterBasesLayer', sandbox);
+  assert.ok(inlineMasterLayer, 'inlineMap must create masterBasesLayer for all Kantor/Pos/Dermaga SAR');
+  const markers = inlineMasterLayer.getLayers();
+  // Active Origin is POS SAR WAKATOBI -> masterBasesLayer must show Kantor SAR Kendari + Dermaga RIB Wakatobi (2 passive markers, zero duplicate of Origin)
+  assert.equal(markers.length, 2, 'masterBasesLayer must render all non-active master bases & piers without duplicating active Origin');
+  const dermagaMarker = markers.find((m) => String(m.tooltipText || m.opts?.icon?.html || '').includes('Dermaga RIB Wakatobi'));
+  assert.ok(dermagaMarker, 'Dermaga RIB Wakatobi must be visibly rendered on Laporan Awal tactical map');
+  assert.ok(controlOverlays[0] && Object.keys(controlOverlays[0]).some((k) => k.includes('Dermaga')), 'Leaflet layer switcher must include Pangkalan & Dermaga SAR overlay toggle');
+
+  // When transitionPoint activates on Dermaga RIB Wakatobi, passive marker is suppressed to avoid duplicate overlap
+  vm.runInContext(`
+    tacticalState.routingMode = 'auto';
+    tacticalState.autoRoute = {
+      mode: 'auto_hybrid',
+      decodedPoints: [{ lat: -5.353917, lng: 123.5515 }, { lat: -5.323791, lng: 123.532385 }, { lat: -5.32, lng: 123.42 }],
+      segments: [{ type: 'land', start_index: 0, end_index: 1 }, { type: 'sea', start_index: 1, end_index: 2 }],
+      transitionPoint: { id: 'pt-dermaga-waka', lat: -5.323791, lng: 123.532385, label: 'Dermaga RIB Wakatobi' }
+    };
+    redrawTacticalRoute();
+  `, sandbox);
+  assert.equal(inlineMasterLayer.getLayers().length, 1, 'passive marker for active Hybrid transitionPoint must be hidden to avoid duplicate pin');
+
+  // Quick action: selectHybridTransitionById triggers auto-route with chosen pier ID
+  assert.equal(typeof sandbox.selectHybridTransitionById, 'function', 'selectHybridTransitionById helper must be exposed');
+  sandbox.selectHybridTransitionById('pt-dermaga-waka');
+  assert.ok(fetchBodies.some((b) => b.preference === 'hybrid' && b.transition_point_id === 'pt-dermaga-waka'), 'selectHybridTransitionById must request hybrid auto-route via chosen Dermaga SAR');
+});
