@@ -84,19 +84,83 @@ FOOTER;
         return trim(implode("\n", $cleanLines));
     }
 
+    private static function extractRouteMeta(array $ops): ?array {
+        $raw = $ops['route_meta'] ?? ($ops['route_meta_json'] ?? null);
+        if (is_array($raw)) {
+            return !empty($raw) ? $raw : null;
+        }
+        if (is_string($raw) && trim($raw) !== '') {
+            $decoded = json_decode($raw, true);
+            return (is_array($decoded) && !empty($decoded)) ? $decoded : null;
+        }
+        return null;
+    }
+
     /**
-     * Baris "jarak tempuh" Laporan Awal: "12 NM (Radial 277° dari Kantor SAR Kendari)".
-     * Tanpa radial → "(dari …)"; tanpa asal → "(Radial …)"; tanpa jarak → "-".
+     * Baris "jarak tempuh" Laporan Awal:
+     * - Hybrid: "30.00 KM (Darat) + 15.00 NM (Laut), Total 57.78 KM (31.20 NM) (Radial ... dari ...)" (mengikuti satuan form)
+     * - Darat saja (auto_land): KM saja tanpa NM ("19.65 KM (Radial ... dari ...)")
+     * - Lainnya: "12 NM (Radial 277° dari Kantor SAR Kendari)"
      */
     public static function formatJarakTempuh(array $ops): string {
         $jarak = trim((string)($ops['jarak'] ?? ''));
-        if ($jarak === '') {
-            return '-';
-        }
         $radial = trim((string)($ops['radial'] ?? ''));
         $asal = trim((string)($ops['asal_berangkat'] ?? ''));
         $ket = trim(($radial !== '' ? "Radial {$radial}" : '') . ($asal !== '' ? " dari {$asal}" : ''));
+        $meta = self::extractRouteMeta($ops);
+
+        if ($meta !== null) {
+            $mode = (string)($meta['mode'] ?? '');
+            if ($mode === 'auto_hybrid') {
+                $bd = GeoHelper::calculateHybridBreakdown($meta);
+                if ($bd !== null && $bd['landKm'] > 0.0 && $bd['seaKm'] > 0.0) {
+                    $preferKm = ($jarak !== '' && stripos($jarak, 'KM') !== false);
+                    $landStr = number_format($bd['landKm'], 2, '.', '') . ' KM';
+                    $seaStr = number_format($bd['seaNm'], 2, '.', '') . ' NM';
+                    $totKmStr = number_format($bd['totalKm'], 2, '.', '') . ' KM';
+                    $totNmStr = number_format($bd['totalNm'], 2, '.', '') . ' NM';
+                    $totalPart = $preferKm
+                        ? "Total {$totKmStr} ({$totNmStr})"
+                        : "Total {$totNmStr} ({$totKmStr})";
+                    $hybridJarak = "{$landStr} (Darat) + {$seaStr} (Laut), {$totalPart}";
+                    return $ket === '' ? $hybridJarak : "{$hybridJarak} ({$ket})";
+                }
+            } elseif ($mode === 'auto_land') {
+                if ($jarak !== '' && stripos($jarak, 'NM') !== false) {
+                    $landKm = (float)($meta['landKm'] ?? 0.0);
+                    if ($landKm > 0.0) {
+                        $jarak = number_format($landKm, 2, '.', '') . ' KM';
+                    } elseif (preg_match('/([0-9]+(?:\.[0-9]+)?)/', $jarak, $m)) {
+                        $jarak = number_format(((float)$m[1]) * GeoHelper::KM_PER_NM, 2, '.', '') . ' KM';
+                    }
+                } elseif ($jarak === '' && (float)($meta['landKm'] ?? 0.0) > 0.0) {
+                    $jarak = number_format((float)$meta['landKm'], 2, '.', '') . ' KM';
+                }
+            }
+        }
+
+        if ($jarak === '') {
+            return '-';
+        }
         return $ket === '' ? $jarak : "{$jarak} ({$ket})";
+    }
+
+    /**
+     * Baris "Estimasi waktu tempuh" Laporan Awal (tanpa pencantuman kecepatan di WA).
+     * Hybrid: "2 Jam (Darat 1 Jam + Laut 1 Jam)"; edit manual eta_lokasi tetap dihormati.
+     */
+    public static function formatEtaTempuh(array $ops): string {
+        $etaRaw = trim((string)($ops['eta_lokasi'] ?? ''));
+        $meta = self::extractRouteMeta($ops);
+        if ($meta !== null && ($meta['mode'] ?? '') === 'auto_hybrid') {
+            $bd = GeoHelper::calculateHybridBreakdown($meta);
+            if ($bd !== null && $bd['landEtaMins'] > 0 && $bd['seaEtaMins'] > 0) {
+                if ($etaRaw === '' || strcasecmp($etaRaw, $bd['totalEtaStr']) === 0) {
+                    return "{$bd['totalEtaStr']} (Darat {$bd['landEtaStr']} + Laut {$bd['seaEtaStr']})";
+                }
+            }
+        }
+        return $etaRaw !== '' ? $etaRaw : '-';
     }
 
     /** Jumlah korban di naskah WA: 0 → "-", selain itu "N satuan". */
@@ -220,7 +284,7 @@ FOOTER;
 
         $lokasiKejadian = $ops['lokasi_kejadian'] ?? '-';
         $koordinatOps = $ops['koordinat'] ?? '-';
-        $etaLokasi = ($ops['eta_lokasi'] ?? '') ?: '-';
+        $etaLokasi = self::formatEtaTempuh($ops);
         $kronologi = ($ops['kronologi'] ?? '') ?: '-';
         $faktorPenghambat = ($ops['faktor_penghambat'] ?? '') ?: 'Nihil';
         $cuacaOps = ($ops['cuaca'] ?? '') ?: '-';

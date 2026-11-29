@@ -436,9 +436,10 @@ const tacticalState = {
   lkpLat: -3.976387,
   lkpLng: 122.588475,
   manualWaypoints: [], // Array of { lat, lng, label }
-  vesselSpeedKnots: 25.0,
+  vesselSpeedKnots: 20.0,
   landSpeedKmh: 50.0,
   speedUnit: 'knots', // 'knots' | 'kmh'
+  lastAutoUiMode: null,
   autoProfile: 'auto', // 'auto' | 'land' | 'sea' | 'hybrid'
   autoTransitionId: '',
   autoRoute: null, // { encodedPolyline, decodedPoints, meta, anchors, segments, splitIndex, transitionPoint, availableTransitions, mode, modeLabel, warning, degraded }
@@ -1090,7 +1091,7 @@ function initLkpTacticalMap() {
       tacticalState.routingMode = 'manual';
     }
     if (opsFormCfg.existingRoute.vesselSpeedKnots) {
-      tacticalState.vesselSpeedKnots = parseFloat(opsFormCfg.existingRoute.vesselSpeedKnots) || 25.0;
+      tacticalState.vesselSpeedKnots = parseFloat(opsFormCfg.existingRoute.vesselSpeedKnots) || 20.0;
     }
   }
 
@@ -1375,7 +1376,34 @@ function updateAutoRouteControlsUi() {
 
   const ar = tacticalState.autoRoute;
   const isHybrid = isAuto && ar && ar.mode === 'auto_hybrid';
+  const isAutoLand = isAuto && ar && ar.mode === 'auto_land';
   if (landSpeedWrap) landSpeedWrap.classList.toggle('hidden', !isHybrid);
+
+  const speedLabelEl = document.getElementById('label_vessel_speed');
+  const speedUnitSel = document.getElementById('select_speed_unit');
+  const speedNumIn = document.getElementById('input_vessel_speed_num');
+  if (speedLabelEl) {
+    speedLabelEl.textContent = isHybrid
+      ? 'Kecepatan Laut (Hybrid)'
+      : (isAutoLand ? 'Kecepatan Darat' : 'Kecepatan Alut');
+  }
+  const effectiveUiMode = isAuto ? (ar?.mode || 'auto_pending') : tacticalState.routingMode;
+  if (effectiveUiMode !== tacticalState.lastAutoUiMode) {
+    if (effectiveUiMode === 'auto_hybrid') {
+      tacticalState.speedUnit = 'knots';
+      if (speedUnitSel) speedUnitSel.value = 'knots';
+      if (speedNumIn) speedNumIn.value = (Math.round((tacticalState.vesselSpeedKnots || 20) * 10) / 10).toString();
+    } else if (effectiveUiMode === 'auto_land') {
+      tacticalState.speedUnit = 'kmh';
+      if (speedUnitSel) speedUnitSel.value = 'kmh';
+      if (speedNumIn) speedNumIn.value = (Math.round((tacticalState.landSpeedKmh || 50) * 10) / 10).toString();
+    } else if (tacticalState.lastAutoUiMode === 'auto_land') {
+      tacticalState.speedUnit = 'knots';
+      if (speedUnitSel) speedUnitSel.value = 'knots';
+      if (speedNumIn) speedNumIn.value = (Math.round((tacticalState.vesselSpeedKnots || 20) * 10) / 10).toString();
+    }
+    tacticalState.lastAutoUiMode = effectiveUiMode;
+  }
 
   if (transWrap && transSel) {
     const avail = (ar && Array.isArray(ar.availableTransitions)) ? ar.availableTransitions : [];
@@ -1398,13 +1426,20 @@ function updateAutoRouteControlsUi() {
     let txt = '';
     if (isAuto && ar) {
       const label = ar.modeLabel || 'Jalur Otomatis';
-      if (ar.mode === 'auto_hybrid' && ar.meta) {
-        const lKm = Number(ar.meta.landKm || 0).toFixed(2);
-        const sKm = Number(ar.meta.seaKm || 0).toFixed(2);
+      const geo = getGeodesySSOT();
+      const bd = (ar.mode === 'auto_hybrid' && ar.meta && geo && typeof geo.calculateHybridBreakdown === 'function')
+        ? geo.calculateHybridBreakdown(ar.meta, null, tacticalState.vesselSpeedKnots || 20, tacticalState.landSpeedKmh || 50)
+        : null;
+      if (bd) {
         const tLbl = ar.transitionPoint && ar.transitionPoint.label ? ` via ${ar.transitionPoint.label}` : '';
-        txt = `${label}${tLbl} • Darat ${lKm} km | Laut ${sKm} km`;
+        txt = `${label}${tLbl} • Darat ${bd.landKm.toFixed(2)} KM (${bd.landEtaStr}) + Laut ${bd.seaNm.toFixed(2)} NM (${bd.seaEtaStr})`;
+      } else if (ar.mode === 'auto_hybrid' && ar.meta) {
+        const lKm = Number(ar.meta.landKm || 0).toFixed(2);
+        const sNm = (Number(ar.meta.seaKm || 0) / 1.852).toFixed(2);
+        const tLbl = ar.transitionPoint && ar.transitionPoint.label ? ` via ${ar.transitionPoint.label}` : '';
+        txt = `${label}${tLbl} • Darat ${lKm} KM + Laut ${sNm} NM`;
       } else {
-        txt = `${label} • ${Number(tacticalState.tacticalDistanceKm || 0).toFixed(2)} km`;
+        txt = `${label} • ${Number(tacticalState.tacticalDistanceKm || 0).toFixed(2)} KM`;
       }
     }
     if (statusEl) statusEl.textContent = txt;
@@ -1513,7 +1548,7 @@ function requestAutoRoute(opts = {}) {
         landKm: Math.round(landKm * 100) / 100,
         seaKm: Math.round(seaKm * 100) / 100,
         landSpeedKmh: tacticalState.landSpeedKmh || 50.0,
-        seaSpeedKnots: tacticalState.vesselSpeedKnots || 25.0,
+        seaSpeedKnots: tacticalState.vesselSpeedKnots || 20.0,
         splitIndex: typeof data.split_index === 'number' ? data.split_index : null,
         segments: Array.isArray(data.segments) ? data.segments : [],
         transition: data.transition_point || null,
@@ -1629,6 +1664,8 @@ function handleLandSpeedInput(val) {
     tacticalState.autoRoute.meta.landSpeedKmh = num;
   }
   recalculateTacticalMetrics(false);
+  syncEtaFieldsFromTactical();
+  updateAutoRouteControlsUi();
 }
 window.handleLandSpeedInput = handleLandSpeedInput;
 
@@ -1935,20 +1972,56 @@ function redrawTacticalRoute() {
 }
 
 // ── Manual Speed Calculation ──
+function syncEtaFieldsFromTactical() {
+  const etaLokasiEl = document.getElementById('eta_lokasi');
+  if (etaLokasiEl && tacticalState.etaStr) {
+    etaLokasiEl.value = tacticalState.etaStr;
+  }
+  const waktuBerangkatEl = document.getElementById('waktu_berangkat');
+  const etaTibaEl = document.getElementById('eta_tiba');
+  if (waktuBerangkatEl && waktuBerangkatEl.value && etaTibaEl) {
+    try {
+      const bDate = new Date(waktuBerangkatEl.value);
+      if (!isNaN(bDate.getTime())) {
+        const arrivalDate = new Date(bDate.getTime() + tacticalState.tacticalEtaMinutes * 60000);
+        const y = arrivalDate.getFullYear();
+        const m = padZero(arrivalDate.getMonth() + 1, 2);
+        const d = padZero(arrivalDate.getDate(), 2);
+        const hh = padZero(arrivalDate.getHours(), 2);
+        const mm = padZero(arrivalDate.getMinutes(), 2);
+        etaTibaEl.value = `${y}-${m}-${d}T${hh}:${mm}`;
+      }
+    } catch (e) {}
+  }
+  if (typeof updateLiveWa === 'function') {
+    updateLiveWa();
+  }
+}
+
 function handleManualSpeedInput(val) {
   const num = parseFloat(val);
   if (isNaN(num) || num <= 0) return;
 
-  if (tacticalState.speedUnit === 'kmh') {
+  const isAutoLand = tacticalState.routingMode === 'auto' && tacticalState.autoRoute && tacticalState.autoRoute.mode === 'auto_land';
+  if (isAutoLand) {
+    // Keep sea vesselSpeedKnots untouched when editing dedicated land-only speed
+    tacticalState.landSpeedKmh = (tacticalState.speedUnit === 'kmh') ? num : (num * 1.852);
+    const landIn = document.getElementById('input_land_speed_kmh');
+    if (landIn) landIn.value = (Math.round(tacticalState.landSpeedKmh * 10) / 10).toString();
+  } else if (tacticalState.speedUnit === 'kmh') {
     tacticalState.vesselSpeedKnots = num / 1.852;
   } else {
     tacticalState.vesselSpeedKnots = num;
   }
 
   const speedKnotsHidden = document.getElementById('vessel_speed_knots');
-  if (speedKnotsHidden) speedKnotsHidden.value = tacticalState.vesselSpeedKnots.toFixed(2);
+  if (speedKnotsHidden) {
+    speedKnotsHidden.value = (isAutoLand ? (tacticalState.landSpeedKmh / 1.852) : tacticalState.vesselSpeedKnots).toFixed(2);
+  }
 
   recalculateTacticalMetrics(false);
+  syncEtaFieldsFromTactical();
+  updateAutoRouteControlsUi();
 }
 
 function handleSpeedUnitChange(unit) {
@@ -1957,14 +2030,18 @@ function handleSpeedUnitChange(unit) {
   const speedNumInput = document.getElementById('input_vessel_speed_num');
   if (!speedNumInput) return;
 
+  const isAutoLand = tacticalState.routingMode === 'auto' && tacticalState.autoRoute && tacticalState.autoRoute.mode === 'auto_land';
+  const baseKnots = isAutoLand ? (tacticalState.landSpeedKmh / 1.852) : tacticalState.vesselSpeedKnots;
   if (unit === 'kmh' && prevUnit === 'knots') {
-    const kmh = tacticalState.vesselSpeedKnots * 1.852;
+    const kmh = isAutoLand ? tacticalState.landSpeedKmh : (baseKnots * 1.852);
     speedNumInput.value = (Math.round(kmh * 10) / 10).toString();
   } else if (unit === 'knots' && prevUnit === 'kmh') {
-    speedNumInput.value = (Math.round(tacticalState.vesselSpeedKnots * 10) / 10).toString();
+    speedNumInput.value = (Math.round(baseKnots * 10) / 10).toString();
   }
 
   recalculateTacticalMetrics(false);
+  syncEtaFieldsFromTactical();
+  updateAutoRouteControlsUi();
 }
 
 // ── Tactical Metrics Calculation (Distance, Radial, ETA) ──
@@ -2008,36 +2085,70 @@ function recalculateTacticalMetrics(autoApply = false) {
   const directLkp = calculateDistanceAndBearing(tacticalState.originLat, tacticalState.originLng, tacticalState.lkpLat, tacticalState.lkpLng);
   const departureRadial = Math.round(directLkp.bearing);
 
-  // ETA Calculation (single speed or Hybrid dual-speed via SSOT)
-  const speedKnots = tacticalState.vesselSpeedKnots > 0 ? tacticalState.vesselSpeedKnots : 25.0;
-  let etaMinutesFloat = (totalNm / speedKnots) * 60;
-  if (tacticalState.routingMode === 'auto' && tacticalState.autoRoute && tacticalState.autoRoute.meta) {
+  // ETA & Per-Mode Breakdown Calculation (single speed, auto_land km/h, or Hybrid dual-speed via SSOT)
+  const speedKnots = tacticalState.vesselSpeedKnots > 0 ? tacticalState.vesselSpeedKnots : 20.0;
+  const landSpeedKmh = tacticalState.landSpeedKmh > 0 ? tacticalState.landSpeedKmh : 50.0;
+  const isAutoLand = tacticalState.routingMode === 'auto' && tacticalState.autoRoute && tacticalState.autoRoute.mode === 'auto_land';
+  const isAutoHybrid = tacticalState.routingMode === 'auto' && tacticalState.autoRoute && tacticalState.autoRoute.mode === 'auto_hybrid';
+
+  let hybridBd = null;
+  let totalMins = 0;
+  let etaStr = '0 Menit';
+
+  if (isAutoHybrid && tacticalState.autoRoute.meta) {
     tacticalState.autoRoute.meta.seaSpeedKnots = speedKnots;
-    tacticalState.autoRoute.meta.landSpeedKmh = tacticalState.landSpeedKmh > 0 ? tacticalState.landSpeedKmh : 50.0;
-    if (geo && typeof geo.calculateRouteEtaMinutes === 'function') {
-      etaMinutesFloat = geo.calculateRouteEtaMinutes(
-        {
-          route_meta: tacticalState.autoRoute.meta,
-          totalKmRaw: totalKm,
-          totalNmRaw: totalNm,
-          vesselSpeedKnots: speedKnots
-        },
-        speedKnots,
-        'knot'
-      );
+    tacticalState.autoRoute.meta.landSpeedKmh = landSpeedKmh;
+    if (geo && typeof geo.calculateHybridBreakdown === 'function') {
+      hybridBd = geo.calculateHybridBreakdown(tacticalState.autoRoute.meta, null, speedKnots, landSpeedKmh);
+    }
+    if (hybridBd) {
+      totalKm = hybridBd.totalKmRaw;
+      totalNm = hybridBd.totalNmRaw;
+      totalMins = hybridBd.totalEtaMins;
+      etaStr = hybridBd.totalEtaStr;
+      tacticalState.autoRoute.meta.seaNm = hybridBd.seaNm;
+      tacticalState.autoRoute.meta.landEtaMins = hybridBd.landEtaMins;
+      tacticalState.autoRoute.meta.seaEtaMins = hybridBd.seaEtaMins;
+      tacticalState.autoRoute.meta.totalEtaMins = hybridBd.totalEtaMins;
     }
   }
-  const totalMins = totalKm > 0 ? Math.max(1, Math.round(etaMinutesFloat)) : 0;
 
-  let etaStr = '';
-  if (totalMins <= 0) {
-    etaStr = '0 Menit';
-  } else if (totalMins < 60) {
-    etaStr = `${totalMins} Menit`;
-  } else {
-    const h = Math.floor(totalMins / 60);
-    const m = totalMins % 60;
-    etaStr = m > 0 ? `${h} Jam ${m} Menit` : `${h} Jam`;
+  if (!hybridBd) {
+    let etaMinutesFloat = isAutoLand
+      ? (totalKm / landSpeedKmh) * 60
+      : (totalNm / speedKnots) * 60;
+    if (isAutoLand && tacticalState.autoRoute && tacticalState.autoRoute.meta) {
+      tacticalState.autoRoute.meta.landKm = Math.round(totalKm * 100) / 100;
+      tacticalState.autoRoute.meta.seaKm = 0;
+      tacticalState.autoRoute.meta.landSpeedKmh = landSpeedKmh;
+    } else if (tacticalState.routingMode === 'auto' && tacticalState.autoRoute && tacticalState.autoRoute.meta) {
+      tacticalState.autoRoute.meta.seaSpeedKnots = speedKnots;
+      tacticalState.autoRoute.meta.landSpeedKmh = landSpeedKmh;
+      if (geo && typeof geo.calculateRouteEtaMinutes === 'function') {
+        etaMinutesFloat = geo.calculateRouteEtaMinutes(
+          {
+            route_meta: tacticalState.autoRoute.meta,
+            totalKmRaw: totalKm,
+            totalNmRaw: totalNm,
+            vesselSpeedKnots: speedKnots
+          },
+          speedKnots,
+          'knot'
+        );
+      }
+    }
+    totalMins = totalKm > 0 ? Math.max(1, Math.round(etaMinutesFloat)) : 0;
+    if (geo && typeof geo.formatDurationIndo === 'function') {
+      etaStr = geo.formatDurationIndo(totalMins);
+    } else if (totalMins <= 0) {
+      etaStr = '0 Menit';
+    } else if (totalMins < 60) {
+      etaStr = `${totalMins} Menit`;
+    } else {
+      const h = Math.floor(totalMins / 60);
+      const m = totalMins % 60;
+      etaStr = m > 0 ? `${h} Jam ${m} Menit` : `${h} Jam`;
+    }
   }
 
   tacticalState.tacticalDistanceNm = totalNm;
@@ -2046,23 +2157,90 @@ function recalculateTacticalMetrics(autoApply = false) {
   tacticalState.tacticalEtaMinutes = totalMins;
   tacticalState.etaStr = etaStr;
 
-  // Update Inline Summary Elements (Seragam 2 Desimal SSOT)
+  const formJarakUnit = (document.getElementById('jarak_unit')?.value || 'NM').toUpperCase();
+  const fmtSpeed = (v) => {
+    const n = Math.round(Number(v) * 10) / 10;
+    return Number.isInteger(n) ? String(n) : n.toFixed(1);
+  };
+
+  // Update Inline, Minimized Strip, Modal & Hybrid Breakdown Summary Elements (Seragam 2 Desimal SSOT)
   const distEl = document.getElementById('tactical-summary-dist');
   const kmEl = document.getElementById('tactical-summary-km');
   const radEl = document.getElementById('tactical-summary-radial');
   const etaEl = document.getElementById('tactical-summary-eta');
+  const hybridBdEl = document.getElementById('hybrid-metrics-breakdown');
+  const modalHybridBdEl = document.getElementById('map-modal-hybrid-breakdown');
 
-  if (distEl) distEl.textContent = `${totalNm.toFixed(2)} NM`;
-  if (kmEl) kmEl.textContent = `(${totalKm.toFixed(2)} KM)`;
-  if (radEl) radEl.textContent = `${departureRadial.toString().padStart(3, '0')}°`;
-  if (etaEl) etaEl.textContent = etaStr;
-
-  // Update Minimized Strip Elements (shown when map is minimized)
   const stripDistEl = document.getElementById('strip-summary-dist');
   const stripEtaEl = document.getElementById('strip-summary-eta');
   const stripLkpEl = document.getElementById('strip-summary-lkp');
 
-  if (stripDistEl) stripDistEl.textContent = `${totalNm.toFixed(2)} NM (${totalKm.toFixed(2)} KM)`;
+  const mDistEl = document.getElementById('map-modal-tactical-dist') || document.getElementById('modal-tactical-dist');
+  const mKmEl = document.getElementById('map-modal-tactical-km') || document.getElementById('modal-tactical-km');
+  const mRadEl = document.getElementById('map-modal-tactical-radial') || document.getElementById('modal-tactical-radial');
+  const mEtaEl = document.getElementById('map-modal-tactical-eta') || document.getElementById('modal-tactical-eta');
+
+  if (isAutoLand) {
+    // Rute Darat saja: hanya KM tanpa keterangan NM
+    const kmOnlyText = `${totalKm.toFixed(2)} KM`;
+    if (distEl) distEl.textContent = kmOnlyText;
+    if (kmEl) kmEl.textContent = '';
+    if (stripDistEl) stripDistEl.textContent = kmOnlyText;
+    if (mDistEl) mDistEl.textContent = kmOnlyText;
+    if (mKmEl) mKmEl.textContent = '';
+    if (hybridBdEl) {
+      hybridBdEl.innerHTML = '';
+      hybridBdEl.classList.add('hidden');
+    }
+    if (modalHybridBdEl) {
+      modalHybridBdEl.textContent = '';
+      modalHybridBdEl.classList.add('hidden');
+    }
+  } else if (hybridBd) {
+    // Mode Hybrid: urutkan Total sesuai satuan yang dipilih di form (KM vs NM) + rincian per moda
+    const primaryTotal = formJarakUnit === 'KM' ? `${totalKm.toFixed(2)} KM` : `${totalNm.toFixed(2)} NM`;
+    const secondaryTotal = formJarakUnit === 'KM' ? `(${totalNm.toFixed(2)} NM)` : `(${totalKm.toFixed(2)} KM)`;
+    if (distEl) distEl.textContent = primaryTotal;
+    if (kmEl) kmEl.textContent = secondaryTotal;
+    if (stripDistEl) stripDistEl.textContent = `${primaryTotal} ${secondaryTotal}`;
+    if (mDistEl) mDistEl.textContent = primaryTotal;
+    if (mKmEl) mKmEl.textContent = secondaryTotal;
+
+    if (hybridBdEl) {
+      hybridBdEl.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <span>Darat: <strong class="text-orange-600 dark:text-orange-400">${hybridBd.landKm.toFixed(2)} KM</strong> (@ ${escapeHtml(fmtSpeed(hybridBd.landSpeedKmh))} km/jam)</span>
+          <span class="text-emerald-600 dark:text-emerald-400 font-semibold">ETA ${escapeHtml(hybridBd.landEtaStr)}</span>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <span>Laut: <strong class="text-sky-600 dark:text-sky-400">${hybridBd.seaNm.toFixed(2)} NM</strong> (@ ${escapeHtml(fmtSpeed(hybridBd.seaSpeedKnots))} Knot)</span>
+          <span class="text-emerald-600 dark:text-emerald-400 font-semibold">ETA ${escapeHtml(hybridBd.seaEtaStr)}</span>
+        </div>
+      `;
+      hybridBdEl.classList.remove('hidden');
+    }
+    if (modalHybridBdEl) {
+      modalHybridBdEl.textContent = `Darat ${hybridBd.landKm.toFixed(2)} KM (${hybridBd.landEtaStr}) + Laut ${hybridBd.seaNm.toFixed(2)} NM (${hybridBd.seaEtaStr})`;
+      modalHybridBdEl.classList.remove('hidden');
+    }
+  } else {
+    if (distEl) distEl.textContent = `${totalNm.toFixed(2)} NM`;
+    if (kmEl) kmEl.textContent = `(${totalKm.toFixed(2)} KM)`;
+    if (stripDistEl) stripDistEl.textContent = `${totalNm.toFixed(2)} NM (${totalKm.toFixed(2)} KM)`;
+    if (mDistEl) mDistEl.textContent = `${totalNm.toFixed(2)} NM`;
+    if (mKmEl) mKmEl.textContent = `(${totalKm.toFixed(2)} KM)`;
+    if (hybridBdEl) {
+      hybridBdEl.innerHTML = '';
+      hybridBdEl.classList.add('hidden');
+    }
+    if (modalHybridBdEl) {
+      modalHybridBdEl.textContent = '';
+      modalHybridBdEl.classList.add('hidden');
+    }
+  }
+
+  if (radEl) radEl.textContent = `${departureRadial.toString().padStart(3, '0')}°`;
+  if (etaEl) etaEl.textContent = etaStr;
   if (stripEtaEl) stripEtaEl.textContent = etaStr;
   if (stripLkpEl) {
     const formattedCoord = document.getElementById('koordinat')?.value || document.getElementById('dms_preview_text')?.textContent;
@@ -2072,15 +2250,6 @@ function recalculateTacticalMetrics(autoApply = false) {
       stripLkpEl.textContent = `${tacticalState.lkpLat.toFixed(5)}, ${tacticalState.lkpLng.toFixed(5)}`;
     }
   }
-
-  // Update Modal Summary Elements (supports both new map-modal-* and legacy modal-*)
-  const mDistEl = document.getElementById('map-modal-tactical-dist') || document.getElementById('modal-tactical-dist');
-  const mKmEl = document.getElementById('map-modal-tactical-km') || document.getElementById('modal-tactical-km');
-  const mRadEl = document.getElementById('map-modal-tactical-radial') || document.getElementById('modal-tactical-radial');
-  const mEtaEl = document.getElementById('map-modal-tactical-eta') || document.getElementById('modal-tactical-eta');
-
-  if (mDistEl) mDistEl.textContent = `${totalNm.toFixed(2)} NM`;
-  if (mKmEl) mKmEl.textContent = `(${totalKm.toFixed(2)} KM)`;
   if (mRadEl) mRadEl.textContent = `${departureRadial.toString().padStart(3, '0')}°`;
   if (mEtaEl) mEtaEl.textContent = etaStr;
 
@@ -2092,7 +2261,15 @@ function recalculateTacticalMetrics(autoApply = false) {
       : (tacticalState.routingMode === 'auto'
         ? (tacticalState.autoRoute?.modeLabel || 'Jalur Otomatis')
         : 'Garis Lurus');
-    fbEl.innerHTML = `Dari <strong>${escapeHtml(tacticalState.originName)}</strong> ke LKP [${escapeHtml(routeTypeStr)}]: <strong>${totalNm.toFixed(2)} NM</strong> (${totalKm.toFixed(2)} KM), Radial <strong>${departureRadial.toString().padStart(3, '0')}°</strong>`;
+    const radStr = departureRadial.toString().padStart(3, '0');
+    if (isAutoLand) {
+      fbEl.innerHTML = `Dari <strong>${escapeHtml(tacticalState.originName)}</strong> ke LKP [${escapeHtml(routeTypeStr)}]: <strong>${totalKm.toFixed(2)} KM</strong>, Radial <strong>${radStr}°</strong>`;
+    } else if (hybridBd) {
+      const primTot = formJarakUnit === 'KM' ? `${totalKm.toFixed(2)} KM (${totalNm.toFixed(2)} NM)` : `${totalNm.toFixed(2)} NM (${totalKm.toFixed(2)} KM)`;
+      fbEl.innerHTML = `Dari <strong>${escapeHtml(tacticalState.originName)}</strong> ke LKP [${escapeHtml(routeTypeStr)}]: Darat <strong>${hybridBd.landKm.toFixed(2)} KM</strong> + Laut <strong>${hybridBd.seaNm.toFixed(2)} NM</strong> • Total <strong>${primTot}</strong>, Radial <strong>${radStr}°</strong>`;
+    } else {
+      fbEl.innerHTML = `Dari <strong>${escapeHtml(tacticalState.originName)}</strong> ke LKP [${escapeHtml(routeTypeStr)}]: <strong>${totalNm.toFixed(2)} NM</strong> (${totalKm.toFixed(2)} KM), Radial <strong>${radStr}°</strong>`;
+    }
   }
 
   // Update Hidden Inputs for GIS & Backend Sync (Compact: 2-3 anchors + encoded polyline)
@@ -2112,7 +2289,7 @@ function recalculateTacticalMetrics(autoApply = false) {
 
   const speedHidden = document.getElementById('vessel_speed_knots');
   if (speedHidden) {
-    speedHidden.value = speedKnots.toFixed(2);
+    speedHidden.value = (isAutoLand ? (landSpeedKmh / 1.852) : speedKnots).toFixed(2);
   }
 
   const oLatIn = document.getElementById('origin_lat');
@@ -2143,7 +2320,12 @@ function applyTacticalRouteToForm() {
 
 function applyTacticalRouteCore(silentToast) {
   tacticalState.jarakManuallyEdited = false;
-  const jarakUnit = (document.getElementById('jarak_unit')?.value || 'NM').toUpperCase();
+  const isAutoLand = tacticalState.routingMode === 'auto' && tacticalState.autoRoute && tacticalState.autoRoute.mode === 'auto_land';
+  const jarakUnitEl = document.getElementById('jarak_unit');
+  if (isAutoLand && jarakUnitEl) {
+    jarakUnitEl.value = 'KM';
+  }
+  const jarakUnit = (jarakUnitEl?.value || 'NM').toUpperCase();
   currentJarakUnit = jarakUnit;
   const jarakAngkaEl = document.getElementById('jarak_angka');
   const radialAngkaEl = document.getElementById('radial_angka');
@@ -2184,7 +2366,10 @@ function applyTacticalRouteCore(silentToast) {
   }
 
   if (!silentToast && typeof showToast === 'function') {
-    showToast(`Hasil plotting rute (${tacticalState.tacticalDistanceNm.toFixed(2)} NM / ${tacticalState.tacticalDistanceKm.toFixed(2)} KM, ETA ${tacticalState.etaStr}) diterapkan ke formulir!`, 'success');
+    const distToast = isAutoLand
+      ? `${tacticalState.tacticalDistanceKm.toFixed(2)} KM`
+      : `${tacticalState.tacticalDistanceNm.toFixed(2)} NM / ${tacticalState.tacticalDistanceKm.toFixed(2)} KM`;
+    showToast(`Hasil plotting rute (${distToast}, ETA ${tacticalState.etaStr}) diterapkan ke formulir!`, 'success');
   }
 }
 
@@ -2414,6 +2599,7 @@ function handleJarakUnitChange(newUnit) {
     }
   }
   currentJarakUnit = unitNormalized;
+  recalculateTacticalMetrics(false);
   syncJarakDanRadial();
 }
 window.handleJarakUnitChange = handleJarakUnitChange;
@@ -2896,7 +3082,7 @@ function restoreLocalStorageDraft() {
       setRoutingMode(d.routingMode, false);
     }
     if (d.vesselSpeedKnots) {
-      tacticalState.vesselSpeedKnots = parseFloat(d.vesselSpeedKnots) || 25.0;
+      tacticalState.vesselSpeedKnots = parseFloat(d.vesselSpeedKnots) || 20.0;
       const speedInput = document.getElementById('input_vessel_speed_num');
       if (speedInput) speedInput.value = tacticalState.vesselSpeedKnots;
     }

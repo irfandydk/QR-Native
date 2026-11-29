@@ -103,3 +103,44 @@ test('getRoutePathPoints prefers valid route_geometry and falls back safely to p
   assert.equal(fromCorrupt.length, 2);
   assert.equal(fromCorrupt[0].lat, anchors[0].lat);
 });
+
+test('calculateHybridBreakdown & formatDurationIndo match PHP SSOT (30km@30 + 15NM@15 => 57.78KM/31.20NM, 2 Jam; default 20kt/50kmh)', () => {
+  assert.equal(typeof Geodesy.calculateHybridBreakdown, 'function');
+  assert.equal(typeof Geodesy.formatDurationIndo, 'function');
+  assert.equal(Geodesy.formatDurationIndo(0), '0 Menit');
+  assert.equal(Geodesy.formatDurationIndo(60), '1 Jam');
+  assert.equal(Geodesy.formatDurationIndo(135), '2 Jam 15 Menit');
+
+  const bd = Geodesy.calculateHybridBreakdown({
+    mode: 'auto_hybrid',
+    landKm: 30,
+    seaKm: 15 * 1.852,
+    landSpeedKmh: 30,
+    seaSpeedKnots: 15
+  });
+  assert.equal(bd.landKm, 30);
+  assert.equal(bd.seaNm, 15);
+  assert.equal(bd.totalKm, 57.78);
+  assert.equal(bd.totalNm, 31.2);
+  assert.equal(bd.landEtaMins, 60);
+  assert.equal(bd.seaEtaMins, 60);
+  assert.equal(bd.totalEtaMins, 120);
+  assert.equal(bd.landEtaStr, '1 Jam');
+  assert.equal(bd.seaEtaStr, '1 Jam');
+  assert.equal(bd.totalEtaStr, '2 Jam');
+
+  // Review Focus #1: exact arithmetic sum (29 + 31 = 60 = 1 Jam) + defaults 20 Knot / 50 Km/j
+  const bdRound = Geodesy.calculateHybridBreakdown({
+    mode: 'auto_hybrid',
+    landKm: (28.6 / 60) * 50,
+    seaKm: (30.7 / 60) * 20 * 1.852
+  });
+  assert.equal(bdRound.landSpeedKmh, 50);
+  assert.equal(bdRound.seaSpeedKnots, 20);
+  assert.equal(bdRound.landEtaMins, 29);
+  assert.equal(bdRound.seaEtaMins, 31);
+  assert.equal(bdRound.totalEtaMins, 60);
+  assert.equal(bdRound.totalEtaStr, '1 Jam');
+
+  assert.equal(Geodesy.calculateHybridBreakdown({ mode: 'auto_land', landKm: 12 }), null);
+});

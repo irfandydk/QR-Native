@@ -777,9 +777,40 @@ class OperasiModel {
             'alut_palsar' => self::formatAlutText($alut, $data['alut_palsar'] ?? ($base['alut_palsar'] ?? '')),
             'jumlah_pob' => max($pob, count($korban)),
             'asal_berangkat' => self::resolveAsalBerangkat($data, $base),
+            'route_meta' => self::resolveRouteMetaForWa($data, $base),
         ]);
 
         return ['ops' => $merged, 'korban' => $korban, 'unsur' => $unsur, 'alut' => $alut];
+    }
+
+    private static function resolveRouteMetaForWa(array $data, array $base): ?array {
+        if (array_key_exists('route_meta', $data) || array_key_exists('route_meta_json', $data)) {
+            $raw = $data['route_meta'] ?? ($data['route_meta_json'] ?? null);
+            if (is_array($raw)) {
+                return !empty($raw) ? $raw : null;
+            }
+            if (is_string($raw) && trim($raw) !== '') {
+                $decoded = json_decode($raw, true);
+                return (is_array($decoded) && !empty($decoded)) ? $decoded : null;
+            }
+            return null;
+        }
+        if (isset($base['route_meta']) && is_array($base['route_meta']) && !empty($base['route_meta'])) {
+            return $base['route_meta'];
+        }
+        $idOps = (int)($base['id_operasi'] ?? 0);
+        if ($idOps > 0) {
+            try {
+                require_once __DIR__ . '/GisModel.php';
+                $routes = GisModel::getRoutes($idOps, false);
+                if (!empty($routes[0]['route_meta']) && is_array($routes[0]['route_meta'])) {
+                    return $routes[0]['route_meta'];
+                }
+            } catch (Throwable) {
+                // Non-fatal fallback
+            }
+        }
+        return null;
     }
 
     /** Pilihan baku Jenis Kejadian (dropdown form Laporan Awal); selain ini lewat "Lainnya…". */

@@ -602,3 +602,146 @@ test('Master Bases & Dermaga SAR auto-render on Laporan Awal tactical map and su
   sandbox.selectHybridTransitionById('pt-dermaga-waka');
   assert.ok(fetchBodies.some((b) => b.preference === 'hybrid' && b.transition_point_id === 'pt-dermaga-waka'), 'selectHybridTransitionById must request hybrid auto-route via chosen Dermaga SAR');
 });
+
+test('Task 3: Hybrid breakdown (KM/NM toggle, reactive speed -> ETA), auto_land KM-only (no NM), and 20kt/50kmh defaults', async () => {
+  const h = createOperasiFormHarness();
+  const extraIds = [
+    'tactical-summary-dist', 'tactical-summary-km', 'tactical-summary-radial', 'tactical-summary-eta',
+    'strip-summary-dist', 'strip-summary-eta',
+    'map-modal-tactical-dist', 'map-modal-tactical-km', 'map-modal-tactical-radial', 'map-modal-tactical-eta',
+    'origin_calc_feedback', 'hybrid-metrics-breakdown', 'map-modal-hybrid-breakdown',
+    'label_vessel_speed', 'input_vessel_speed_num', 'select_speed_unit', 'input_land_speed_kmh',
+    'jarak', 'radial', 'waktu_berangkat', 'eta_tiba'
+  ];
+  extraIds.forEach((id) => {
+    const el = makeElement(id);
+    if (id === 'input_vessel_speed_num') el.value = '20';
+    if (id === 'select_speed_unit') el.value = 'knots';
+    if (id === 'input_land_speed_kmh') el.value = '50';
+    if (id === 'waktu_berangkat') el.value = '2026-11-29T08:00';
+    // Inject into harness elements map via sandbox document override
+    h.elements[id] = el;
+  });
+
+  // 1. Default speeds: 20 Knot (sea) and 50 Km/jam (land)
+  assert.equal(h.evalInSandbox('tacticalState.vesselSpeedKnots'), 20, 'default sea speed must be 20 Knot');
+  assert.equal(h.evalInSandbox('tacticalState.landSpeedKmh'), 50, 'default land speed must be 50 Km/jam');
+
+  // 2. Hybrid scenario matching user exact example: 30 km @ 30 km/j + 15 NM (27.78 km) @ 15 Knot
+  h.elements.jarak_unit.value = 'KM';
+  h.evalInSandbox(`
+    tacticalState.routingMode = 'auto';
+    tacticalState.vesselSpeedKnots = 15;
+    tacticalState.landSpeedKmh = 30;
+    tacticalState.autoRoute = {
+      encodedPolyline: 'abc',
+      decodedPoints: [
+        { lat: -4.037857, lng: 122.486653 },
+        { lat: -4.400000, lng: 122.800000 }
+      ],
+      meta: {
+        mode: 'auto_hybrid',
+        modeLabel: 'Hybrid (Darat → Laut)',
+        landKm: 30.0,
+        seaKm: 27.78,
+        landSpeedKmh: 30,
+        seaSpeedKnots: 15
+      },
+      anchors: [
+        { lat: -4.037857, lng: 122.486653, label: 'Kantor SAR Kendari' },
+        { lat: -3.977483, lng: 122.596069, label: 'Dermaga Utama' },
+        { lat: -4.400000, lng: 122.800000, label: 'LKP' }
+      ],
+      segments: [
+        { type: 'land', start_index: 0, end_index: 1, distance_km: 30.0 },
+        { type: 'sea', start_index: 1, end_index: 2, distance_km: 27.78 }
+      ],
+      mode: 'auto_hybrid',
+      modeLabel: 'Hybrid (Darat → Laut)',
+      availableTransitions: []
+    };
+    // Override totalKmRaw via exact 57.78 km pair in decodedPoints? Instead check breakdown uses exact landKm+seaKm when hybrid
+    recalculateTacticalMetrics(true);
+    updateAutoRouteControlsUi();
+  `);
+
+  assert.equal(h.elements['hybrid-metrics-breakdown'].classList.contains('hidden'), false, 'Hybrid breakdown card must be visible');
+  const bdHtml = h.elements['hybrid-metrics-breakdown'].innerHTML;
+  assert.ok(bdHtml.includes('30.00 KM') && bdHtml.includes('1 Jam'), 'Hybrid breakdown shows Darat 30.00 KM & ETA 1 Jam');
+  assert.ok(bdHtml.includes('15.00 NM') && bdHtml.includes('15 Knot'), 'Hybrid breakdown shows Laut 15.00 NM & 15 Knot');
+  assert.equal(h.elements['tactical-summary-dist'].textContent, '57.78 KM', 'Hybrid with KM unit shows primary KM total');
+  assert.equal(h.elements['tactical-summary-km'].textContent, '(31.20 NM)', 'Hybrid with KM unit shows secondary NM in parens');
+  assert.equal(h.elements['tactical-summary-eta'].textContent, '2 Jam', 'Hybrid total ETA must be 2 Jam');
+  assert.equal(h.elements['eta_lokasi'].value, '2 Jam');
+  assert.equal(h.elements['jarak'].value, '57.78 KM');
+
+  // Switch form unit to NM -> total reverses cleanly to 31.20 NM (57.78 KM)
+  h.elements.jarak_unit.value = 'NM';
+  h.evalInSandbox("handleJarakUnitChange('NM');");
+  assert.equal(h.elements['tactical-summary-dist'].textContent, '31.20 NM', 'Hybrid with NM unit flips primary to NM');
+  assert.equal(h.elements['tactical-summary-km'].textContent, '(57.78 KM)', 'Hybrid with NM unit flips secondary to KM');
+  assert.equal(h.elements['jarak'].value, '31.20 NM');
+
+  // Reactive land speed change (30 -> 60 km/j) immediately updates ETA to 30 Menit + 1 Jam = 1 Jam 30 Menit
+  h.evalInSandbox("handleLandSpeedInput('60');");
+  assert.equal(h.elements['tactical-summary-eta'].textContent, '1 Jam 30 Menit', 'Changing land speed updates total ETA immediately');
+  assert.equal(h.elements['eta_lokasi'].value, '1 Jam 30 Menit', 'Changing land speed syncs #eta_lokasi immediately');
+  const savedMeta = JSON.parse(h.elements.route_meta_json.value);
+  assert.equal(savedMeta.landEtaMins, 30);
+  assert.equal(savedMeta.seaEtaMins, 60);
+  assert.equal(savedMeta.totalEtaMins, 90);
+
+  // 3. auto_land (Darat saja): strictly KM only — ZERO NM anywhere!
+  h.elements.jarak_unit.value = 'NM'; // Start with NM selected to prove auto_land switches & hides NM
+  h.evalInSandbox(`
+    tacticalState.jarakManuallyEdited = false;
+    tacticalState.landSpeedKmh = 50;
+    tacticalState.autoRoute = {
+      encodedPolyline: 'landpoly',
+      decodedPoints: [
+        { lat: -4.037857, lng: 122.486653 },
+        { lat: -3.861140, lng: 122.486653 }
+      ],
+      meta: {
+        mode: 'auto_land',
+        modeLabel: 'Darat (Jalan Raya)',
+        landKm: 19.65,
+        seaKm: 0,
+        landSpeedKmh: 50,
+        seaSpeedKnots: 20
+      },
+      anchors: [
+        { lat: -4.037857, lng: 122.486653, label: 'Kantor SAR Kendari' },
+        { lat: -3.861140, lng: 122.486653, label: 'LKP Darat' }
+      ],
+      segments: [{ type: 'land', start_index: 0, end_index: 1, distance_km: 19.65 }],
+      mode: 'auto_land',
+      modeLabel: 'Darat (Jalan Raya)',
+      availableTransitions: []
+    };
+    recalculateTacticalMetrics(true);
+    updateAutoRouteControlsUi();
+  `);
+
+  assert.equal(h.elements['hybrid-metrics-breakdown'].classList.contains('hidden'), true, 'Hybrid breakdown hidden on auto_land');
+  assert.ok(h.elements['tactical-summary-dist'].textContent.endsWith(' KM') && !h.elements['tactical-summary-dist'].textContent.includes('NM'), 'auto_land summary shows KM only');
+  assert.equal(h.elements['tactical-summary-km'].textContent, '', 'auto_land hides secondary NM text');
+  assert.ok(!h.elements['strip-summary-dist'].textContent.includes('NM'), 'auto_land minimized strip has no NM');
+  assert.ok(!h.elements['map-modal-tactical-dist'].textContent.includes('NM') && h.elements['map-modal-tactical-km'].textContent === '', 'auto_land modal has no NM');
+  assert.ok(!h.elements['origin_calc_feedback'].innerHTML.includes('NM'), 'auto_land feedback text has no NM');
+  assert.equal(h.elements.jarak_unit.value, 'KM', 'auto_land sets form unit to KM on apply');
+  assert.ok(h.elements.jarak.value.endsWith(' KM') && !h.elements.jarak.value.includes('NM'), 'auto_land hidden #jarak has KM only');
+  assert.equal(h.elements['tactical-summary-eta'].textContent, '24 Menit', 'auto_land ETA uses 50 km/jam default (~24 Menit for 19.65 km)');
+  assert.equal(h.elements['select_speed_unit'].value, 'kmh', 'auto_land switches speed unit selector to kmh');
+  assert.equal(h.elements['input_vessel_speed_num'].value, '50', 'auto_land displays 50 km/j in main speed input');
+
+  // Editing land speed in auto_land (50 -> 60 km/j) updates ETA without clobbering sea vesselSpeedKnots (15)
+  h.evalInSandbox("handleManualSpeedInput('60');");
+  assert.equal(h.elements['tactical-summary-eta'].textContent, '20 Menit', 'auto_land ETA updates cleanly at 60 km/j');
+  assert.equal(h.evalInSandbox('tacticalState.vesselSpeedKnots'), 15, 'auto_land speed edit must NOT clobber sea vesselSpeedKnots');
+
+  // Switching out of auto_land back to direct restores Knot unit & preserved sea speed (15)
+  h.evalInSandbox("setRoutingMode('direct', false);");
+  assert.equal(h.elements['select_speed_unit'].value, 'knots', 'leaving auto_land restores speed unit to knots');
+  assert.equal(h.elements['input_vessel_speed_num'].value, '15', 'leaving auto_land restores preserved sea speed');
+});

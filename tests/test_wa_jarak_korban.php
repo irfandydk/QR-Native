@@ -48,5 +48,93 @@ foreach (['LAPBANG' => false, 'Penutupan' => true] as $nama => $tutup) {
     }
 }
 
+// --- Task 2: Hybrid WA breakdown (KM vs NM), NO speed mention in WA, and auto_land KM-only ---
+$hybridMeta = [
+    'mode' => 'auto_hybrid',
+    'landKm' => 30.0,
+    'seaKm' => 15.0 * 1.852,
+    'landSpeedKmh' => 30.0,
+    'seaSpeedKnots' => 15.0,
+];
+$opsHybKm = [
+    'nama_operasi' => 'Uji Hybrid KM',
+    'jumlah_pob' => 1,
+    'jarak' => '57.78 KM',
+    'radial' => '067°',
+    'asal_berangkat' => 'Kantor SAR Kendari',
+    'eta_lokasi' => '2 Jam',
+    'route_meta' => $hybridMeta,
+    'waktu_kejadian' => '2026-11-29 06:00:00',
+    'waktu_lapor' => '2026-11-29 06:30:00',
+    'waktu_berangkat' => '2026-11-29 07:00:00',
+];
+$waHybKm = WhatsAppTemplateService::generateLaporanAwalWA($opsHybKm, [], [], []);
+assertCondition(
+    str_contains($waHybKm, 'jarak tempuh : 30.00 KM (Darat) + 15.00 NM (Laut), Total 57.78 KM (31.20 NM) (Radial 067° dari Kantor SAR Kendari)'),
+    'WA Hybrid (satuan KM) memuat rincian 30.00 KM (Darat) + 15.00 NM (Laut), Total 57.78 KM (31.20 NM)'
+);
+assertCondition(
+    str_contains($waHybKm, 'Estimasi waktu tempuh : 2 Jam (Darat 1 Jam + Laut 1 Jam)'),
+    'WA Hybrid memuat rincian Total ETA dan ETA per moda (Darat + Laut)'
+);
+assertCondition(
+    !preg_match('/km\/jam|knot|\bkt\b/i', $waHybKm),
+    'WA Hybrid TIDAK mencantumkan kecepatan (km/jam maupun Knot)'
+);
+
+$opsHybNm = $opsHybKm;
+$opsHybNm['jarak'] = '31.20 NM';
+$waHybNm = WhatsAppTemplateService::generateLaporanAwalWA($opsHybNm, [], [], []);
+assertCondition(
+    str_contains($waHybNm, 'jarak tempuh : 30.00 KM (Darat) + 15.00 NM (Laut), Total 31.20 NM (57.78 KM) (Radial 067° dari Kantor SAR Kendari)'),
+    'WA Hybrid (satuan NM) membalik total menjadi Total 31.20 NM (57.78 KM)'
+);
+
+// Custom manual ETA override preserved
+$opsCustomEta = $opsHybKm;
+$opsCustomEta['eta_lokasi'] = '2 Jam 30 Menit';
+$waCustomEta = WhatsAppTemplateService::generateLaporanAwalWA($opsCustomEta, [], [], []);
+assertCondition(
+    str_contains($waCustomEta, 'Estimasi waktu tempuh : 2 Jam 30 Menit') && !str_contains($waCustomEta, '2 Jam (Darat'),
+    'WA menghormati edit manual eta_lokasi yang berbeda dari kalkulasi otomatis'
+);
+
+// auto_land strictly KM only (NO NM!)
+$opsLand = [
+    'nama_operasi' => 'Uji Darat Saja',
+    'jumlah_pob' => 1,
+    'jarak' => '10.61 NM', // even if form unit started as NM, auto_land WA must emit KM only!
+    'radial' => '067°',
+    'asal_berangkat' => 'Kantor SAR Kendari',
+    'eta_lokasi' => '24 Menit',
+    'route_meta' => ['mode' => 'auto_land', 'landKm' => 19.65, 'seaKm' => 0.0],
+    'waktu_kejadian' => '2026-11-29 06:00:00',
+    'waktu_lapor' => '2026-11-29 06:30:00',
+    'waktu_berangkat' => '2026-11-29 07:00:00',
+];
+$waLand = WhatsAppTemplateService::generateLaporanAwalWA($opsLand, [], [], []);
+assertCondition(
+    str_contains($waLand, 'jarak tempuh : 19.65 KM (Radial 067° dari Kantor SAR Kendari)') &&
+    !str_contains($waLand, 'NM'),
+    'WA auto_land menampilkan KM saja tanpa keterangan NM sama sekali'
+);
+
+// OperasiModel::prepareLaporanAwal decodes route_meta_json string for WA preview & create
+$prep = OperasiModel::prepareLaporanAwal([
+    'nama_operasi' => 'Uji Preview Hybrid',
+    'jarak' => '57.78 KM',
+    'radial' => '067°',
+    'origin_name' => 'Kantor SAR Kendari',
+    'eta_lokasi' => '2 Jam',
+    'route_meta_json' => json_encode($hybridMeta),
+]);
+$waFromPrep = WhatsAppTemplateService::generateLaporanAwalWA($prep['ops'], $prep['korban'], $prep['unsur'], $prep['alut']);
+assertCondition(
+    is_array($prep['ops']['route_meta'] ?? null) &&
+    str_contains($waFromPrep, '30.00 KM (Darat) + 15.00 NM (Laut), Total 57.78 KM (31.20 NM)') &&
+    str_contains($waFromPrep, 'Estimasi waktu tempuh : 2 Jam (Darat 1 Jam + Laut 1 Jam)'),
+    'OperasiModel::prepareLaporanAwal menyalurkan route_meta_json ke WhatsAppTemplateService secara identik untuk pratinjau & simpan'
+);
+
 echo "\nTotal: {$testTotal}, Lolos: {$testPassed}\n";
 exit($testPassed === $testTotal ? 0 : 1);

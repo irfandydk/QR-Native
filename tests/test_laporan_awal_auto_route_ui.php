@@ -50,6 +50,15 @@ assertUi(str_contains($formSrc, 'id="auto-route-transition"'), 'form.php has tra
 assertUi(str_contains($formSrc, 'id="btn-recalc-auto-route"'), 'form.php has Recalculate button (#btn-recalc-auto-route)');
 assertUi(str_contains($formSrc, 'id="auto-route-warning-banner"'), 'form.php has accessible warning banner (#auto-route-warning-banner)');
 assertUi(str_contains($formSrc, 'id="hybrid-land-speed-wrap"') && str_contains($formSrc, 'id="input_land_speed_kmh"'), 'form.php has conditional hybrid land speed input (#input_land_speed_kmh)');
+assertUi(str_contains($formSrc, 'id="hybrid-metrics-breakdown"') && str_contains($formSrc, 'id="map-modal-hybrid-breakdown"'), 'form.php has Hybrid per-mode breakdown containers (#hybrid-metrics-breakdown & #map-modal-hybrid-breakdown)');
+assertUi(str_contains($formSrc, 'id="label_vessel_speed"'), 'form.php has dynamic speed label (#label_vessel_speed)');
+assertUi(
+    str_contains($formSrc, "vesselSpeedKnots'] ?? '20'") &&
+    str_contains($formSrc, "landSpeedKmh'] ?? '50'") &&
+    str_contains($jsSrc, 'vesselSpeedKnots: 20.0') &&
+    str_contains($jsSrc, 'landSpeedKmh: 50.0'),
+    'Form Laporan Awal defaults sea speed to 20 Knot and land speed to 50 Km/jam'
+);
 assertUi(str_contains($formSrc, 'name="route_geometry"') && str_contains($formSrc, 'id="route_geometry"'), 'form.php includes hidden input route_geometry');
 assertUi(str_contains($formSrc, 'name="route_meta_json"') && str_contains($formSrc, 'id="route_meta_json"'), 'form.php includes hidden input route_meta_json');
 assertUi(str_contains($formSrc, 'aria-pressed='), 'route mode toggle buttons expose aria-pressed accessibility state');
@@ -89,9 +98,10 @@ $meta = [
     'landKm' => 14.23,
     'seaKm' => round($expectedMetrics['totalKmRaw'] - 14.23, 2),
     'landSpeedKmh' => 50,
-    'seaSpeedKnots' => 25,
+    'seaSpeedKnots' => 20,
     'splitIndex' => 30,
 ];
+$expectedHybridBd = GeoHelper::calculateHybridBreakdown($meta);
 
 $createdId = 0;
 try {
@@ -109,12 +119,12 @@ try {
         'koordinat' => '04° 27\' 36" S - 122° 28\' 48" E',
         'jarak' => number_format($expectedMetrics['totalKm'], 2, '.', '') . ' KM',
         'radial' => $expectedMetrics['bearing'] . '°',
-        'eta_lokasi' => '45 Menit',
+        'eta_lokasi' => $expectedHybridBd['totalEtaStr'],
         'kronologi' => 'Uji integrasi penyimpanan jalur otomatis hybrid kompak.',
         'jumlah_pob' => 1,
         'lkp_lat' => -4.460000,
         'lkp_lng' => 122.480000,
-        'vessel_speed_knots' => 25.0,
+        'vessel_speed_knots' => 20.0,
         'manual_route_json' => json_encode($anchors),
         'route_geometry' => $encoded,
         'route_meta_json' => json_encode($meta),
@@ -127,6 +137,21 @@ try {
     assertUi($wpCount === 3, 'GisRoutePoint contains strictly 3 anchor rows after OperasiModel::create', "wpCount={$wpCount}");
     assertUi(count($routes) === 1 && ($routes[0]['route_geometry'] ?? '') === $encoded, 'GisRoute persisted full encoded polyline');
     assertUi(abs((float)($routes[0]['totalDistanceKm'] ?? 0) - $expectedMetrics['totalKm']) < 0.001, 'Persisted GisRoute totalDistanceKm matches Laporan Awal 2-decimal KM exactly');
+
+    $savedOp = OperasiModel::getById($createdId);
+    $savedWa = (string)($savedOp['full_text_wa'] ?? '');
+    assertUi(
+        str_contains($savedWa, '14.23 KM (Darat) +') &&
+        str_contains($savedWa, 'NM (Laut), Total') &&
+        str_contains($savedWa, 'Estimasi waktu tempuh :') &&
+        str_contains($savedWa, '(Darat ') &&
+        str_contains($savedWa, '+ Laut '),
+        'Persisted Operasi.full_text_wa includes Hybrid distance & ETA breakdown'
+    );
+    assertUi(
+        !str_contains($savedWa, 'Knot') && !str_contains($savedWa, 'Km/jam') && !str_contains($savedWa, 'km/jam'),
+        'Persisted Operasi.full_text_wa omits speed values per user requirement'
+    );
 } finally {
     if ($createdId > 0) {
         OperasiModel::delete($createdId);

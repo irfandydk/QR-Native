@@ -228,13 +228,82 @@
     },
 
     /**
+     * Format duration in integer minutes to official Indonesian SAR text (e.g. "1 Jam", "2 Jam 15 Menit", "45 Menit").
+     * @param {number} totalMinutes
+     * @returns {string}
+     */
+    formatDurationIndo(totalMinutes) {
+      const mins = Math.round(Number(totalMinutes) || 0);
+      if (mins <= 0) return '0 Menit';
+      if (mins < 60) return `${mins} Menit`;
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      return m > 0 ? `${h} Jam ${m} Menit` : `${h} Jam`;
+    },
+
+    /**
+     * Compute Hybrid (Land + Sea) per-mode distance & ETA breakdown SSOT.
+     * Ensures exact arithmetic consistency: totalEtaMins === landEtaMins + seaEtaMins.
+     * @param {Object} routeMeta
+     * @param {number|null} [totalKmRaw=null]
+     * @param {number} [fallbackSeaKnots=20]
+     * @param {number} [fallbackLandKmh=50]
+     * @returns {Object|null}
+     */
+    calculateHybridBreakdown(routeMeta, totalKmRaw = null, fallbackSeaKnots = 20, fallbackLandKmh = 50) {
+      if (!routeMeta || typeof routeMeta !== 'object' || routeMeta.mode !== 'auto_hybrid') {
+        return null;
+      }
+      const landKmRaw = Math.max(0, Number(routeMeta.landKm) || 0);
+      const seaKmRaw = Math.max(0, Number(routeMeta.seaKm) || 0);
+      if (landKmRaw <= 0 && seaKmRaw <= 0) {
+        return null;
+      }
+
+      const seaNmRaw = seaKmRaw / KM_PER_NM;
+      const totKmRaw = (totalKmRaw !== null && Number.isFinite(Number(totalKmRaw)) && Number(totalKmRaw) > 0)
+        ? Number(totalKmRaw)
+        : (landKmRaw + seaKmRaw);
+      const totNmRaw = totKmRaw / KM_PER_NM;
+
+      const landSpeedKmh = Math.max(0.1, Number(routeMeta.landSpeedKmh) || Number(fallbackLandKmh) || 50);
+      const seaSpeedKnots = Math.max(0.1, Number(routeMeta.seaSpeedKnots) || Number(fallbackSeaKnots) || 20);
+
+      const landEtaMins = landKmRaw > 0 ? Math.max(1, Math.round((landKmRaw / landSpeedKmh) * 60)) : 0;
+      const seaEtaMins = seaNmRaw > 0 ? Math.max(1, Math.round((seaNmRaw / seaSpeedKnots) * 60)) : 0;
+      const totalEtaMins = landEtaMins + seaEtaMins;
+
+      return {
+        isHybrid: true,
+        landKmRaw,
+        seaKmRaw,
+        seaNmRaw,
+        totalKmRaw: totKmRaw,
+        totalNmRaw: totNmRaw,
+        landKm: Math.round(landKmRaw * 100) / 100,
+        seaKm: Math.round(seaKmRaw * 100) / 100,
+        seaNm: Math.round(seaNmRaw * 100) / 100,
+        totalKm: Math.round(totKmRaw * 100) / 100,
+        totalNm: Math.round(totNmRaw * 100) / 100,
+        landSpeedKmh,
+        seaSpeedKnots,
+        landEtaMins,
+        seaEtaMins,
+        totalEtaMins,
+        landEtaStr: this.formatDurationIndo(landEtaMins),
+        seaEtaStr: this.formatDurationIndo(seaEtaMins),
+        totalEtaStr: this.formatDurationIndo(totalEtaMins)
+      };
+    },
+
+    /**
      * Unified ETA calculation supporting single-speed routes (knot/kmh/ms) and Hybrid dual-speed route_meta.
      * @param {Object} routeOrMetrics
-     * @param {number} [fallbackSpeedKnots=25]
+     * @param {number} [fallbackSpeedKnots=20]
      * @param {string} [fallbackSpeedUnit='knot']
      * @returns {number} ETA in minutes
      */
-    calculateRouteEtaMinutes(routeOrMetrics, fallbackSpeedKnots = 25, fallbackSpeedUnit = 'knot') {
+    calculateRouteEtaMinutes(routeOrMetrics, fallbackSpeedKnots = 20, fallbackSpeedUnit = 'knot') {
       if (!routeOrMetrics || typeof routeOrMetrics !== 'object') return 0;
 
       const meta = routeOrMetrics.route_meta && typeof routeOrMetrics.route_meta === 'object'
@@ -248,7 +317,7 @@
           const landSpeedKmh = Math.max(0.1, Number(meta.landSpeedKmh) || 50);
           const seaSpeedKnots = Math.max(
             0.1,
-            Number(meta.seaSpeedKnots) || Number(routeOrMetrics.vesselSpeedKnots) || Number(fallbackSpeedKnots) || 25
+            Number(meta.seaSpeedKnots) || Number(routeOrMetrics.vesselSpeedKnots) || Number(fallbackSpeedKnots) || 20
           );
           const seaSpeedKmh = seaSpeedKnots * KM_PER_NM;
           return ((landKm / landSpeedKmh) + (seaKm / seaSpeedKmh)) * 60;

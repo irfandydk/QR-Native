@@ -152,6 +152,83 @@ class GeoHelper {
     }
 
     /**
+     * Format duration in integer minutes to official Indonesian SAR text (e.g. "1 Jam", "2 Jam 15 Menit", "45 Menit").
+     */
+    public static function formatDurationIndo(int $totalMinutes): string {
+        if ($totalMinutes <= 0) {
+            return '0 Menit';
+        }
+        if ($totalMinutes < 60) {
+            return "{$totalMinutes} Menit";
+        }
+        $h = intdiv($totalMinutes, 60);
+        $m = $totalMinutes % 60;
+        return $m > 0 ? "{$h} Jam {$m} Menit" : "{$h} Jam";
+    }
+
+    /**
+     * Compute Hybrid (Land + Sea) per-mode distance & ETA breakdown SSOT.
+     * Ensures exact arithmetic consistency: totalEtaMins === landEtaMins + seaEtaMins.
+     *
+     * @param array $routeMeta
+     * @param float|null $totalKmRaw Optional exact polyline total km override
+     * @param float $fallbackSeaKnots Default sea speed (20 Knot)
+     * @param float $fallbackLandKmh Default land speed (50 Km/jam)
+     * @return array|null Returns null when $routeMeta is not auto_hybrid with valid segment distances
+     */
+    public static function calculateHybridBreakdown(
+        array $routeMeta,
+        ?float $totalKmRaw = null,
+        float $fallbackSeaKnots = 20.0,
+        float $fallbackLandKmh = 50.0
+    ): ?array {
+        if (($routeMeta['mode'] ?? '') !== 'auto_hybrid') {
+            return null;
+        }
+
+        $landKmRaw = max(0.0, (float)($routeMeta['landKm'] ?? 0.0));
+        $seaKmRaw = max(0.0, (float)($routeMeta['seaKm'] ?? 0.0));
+        if ($landKmRaw <= 0.0 && $seaKmRaw <= 0.0) {
+            return null;
+        }
+
+        $seaNmRaw = $seaKmRaw / self::KM_PER_NM;
+        $totKmRaw = ($totalKmRaw !== null && is_finite($totalKmRaw) && $totalKmRaw > 0.0)
+            ? $totalKmRaw
+            : ($landKmRaw + $seaKmRaw);
+        $totNmRaw = $totKmRaw / self::KM_PER_NM;
+
+        $landSpeedKmh = max(0.1, (float)($routeMeta['landSpeedKmh'] ?? $fallbackLandKmh));
+        $seaSpeedKnots = max(0.1, (float)($routeMeta['seaSpeedKnots'] ?? $fallbackSeaKnots));
+
+        $landEtaMins = $landKmRaw > 0.0 ? max(1, (int)round(($landKmRaw / $landSpeedKmh) * 60.0)) : 0;
+        $seaEtaMins = $seaNmRaw > 0.0 ? max(1, (int)round(($seaNmRaw / $seaSpeedKnots) * 60.0)) : 0;
+        $totalEtaMins = $landEtaMins + $seaEtaMins;
+
+        return [
+            'isHybrid' => true,
+            'landKmRaw' => $landKmRaw,
+            'seaKmRaw' => $seaKmRaw,
+            'seaNmRaw' => $seaNmRaw,
+            'totalKmRaw' => $totKmRaw,
+            'totalNmRaw' => $totNmRaw,
+            'landKm' => round($landKmRaw, 2),
+            'seaKm' => round($seaKmRaw, 2),
+            'seaNm' => round($seaNmRaw, 2),
+            'totalKm' => round($totKmRaw, 2),
+            'totalNm' => round($totNmRaw, 2),
+            'landSpeedKmh' => $landSpeedKmh,
+            'seaSpeedKnots' => $seaSpeedKnots,
+            'landEtaMins' => $landEtaMins,
+            'seaEtaMins' => $seaEtaMins,
+            'totalEtaMins' => $totalEtaMins,
+            'landEtaStr' => self::formatDurationIndo($landEtaMins),
+            'seaEtaStr' => self::formatDurationIndo($seaEtaMins),
+            'totalEtaStr' => self::formatDurationIndo($totalEtaMins),
+        ];
+    }
+
+    /**
      * Encode coordinate sequence into Google Encoded Polyline format (default precision 5).
      */
     public static function encodePolyline(array $points, int $precision = 5): string {

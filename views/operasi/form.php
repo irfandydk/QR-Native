@@ -512,7 +512,7 @@ $cancelUrl = $editMode ? (BASE_URL . '/operasi_detail.php?id=' . (int)($operasi[
         <input type="hidden" name="manual_route_json" id="manual_route_json" value="<?= e(!empty($existingRoute['points']) ? json_encode($existingRoute['points']) : '') ?>" />
         <input type="hidden" name="route_geometry" id="route_geometry" value="<?= e((string)($existingRoute['route_geometry'] ?? '')) ?>" />
         <input type="hidden" name="route_meta_json" id="route_meta_json" value="<?= e(!empty($existingRoute['route_meta']) ? json_encode($existingRoute['route_meta']) : '') ?>" />
-        <input type="hidden" name="vessel_speed_knots" id="vessel_speed_knots" value="<?= e((string)($existingRoute['vesselSpeedKnots'] ?? '25')) ?>" />
+        <input type="hidden" name="vessel_speed_knots" id="vessel_speed_knots" value="<?= e((string)($existingRoute['vesselSpeedKnots'] ?? '20')) ?>" />
         <input type="hidden" name="origin_lat" id="origin_lat" value="" />
         <input type="hidden" name="origin_lng" id="origin_lng" value="" />
         <input type="hidden" name="origin_name" id="origin_name" value="" />
@@ -645,9 +645,9 @@ $cancelUrl = $editMode ? (BASE_URL . '/operasi_detail.php?id=' . (int)($operasi[
               <div class="lg:col-span-7 flex flex-col gap-2">
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
-                    <label for="input_vessel_speed_num" class="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block mb-1">Kecepatan Alut</label>
+                    <label id="label_vessel_speed" for="input_vessel_speed_num" class="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block mb-1">Kecepatan Alut</label>
                     <div class="flex items-center gap-2">
-                      <input type="number" inputmode="decimal" step="any" min="0.1" id="input_vessel_speed_num" value="<?= e((string)($existingRoute['vesselSpeedKnots'] ?? '25')) ?>" oninput="handleManualSpeedInput(this.value)" class="control control-sm w-full font-bold text-center font-mono tabular-nums" placeholder="25" />
+                      <input type="number" inputmode="decimal" step="any" min="0.1" id="input_vessel_speed_num" value="<?= e((string)($existingRoute['vesselSpeedKnots'] ?? '20')) ?>" oninput="handleManualSpeedInput(this.value)" class="control control-sm w-full font-bold text-center font-mono tabular-nums" placeholder="20" />
                       <select id="select_speed_unit" aria-label="Satuan Kecepatan" onchange="handleSpeedUnitChange(this.value)" class="control control-sm font-semibold shrink-0">
                         <option value="knots">Kts</option>
                         <option value="kmh">Km/j</option>
@@ -683,6 +683,8 @@ $cancelUrl = $editMode ? (BASE_URL . '/operasi_detail.php?id=' . (int)($operasi[
                   <button type="button" onclick="applyTacticalRouteToForm()" class="btn-tactile px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white font-semibold text-xs transition cursor-pointer ml-auto">
                     Terapkan ke Form
                   </button>
+
+                  <div id="hybrid-metrics-breakdown" class="hidden w-full pt-2 mt-1 border-t border-orange-500/20 text-[11px] font-mono tabular-nums space-y-1 text-slate-700 dark:text-slate-300"></div>
                 </div>
               </div>
             </div>
@@ -1141,20 +1143,23 @@ $cancelUrl = $editMode ? (BASE_URL . '/operasi_detail.php?id=' . (int)($operasi[
         </div>
       </div>
 
-      <div class="absolute bottom-4 left-4 z-[1000] p-3 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-white/15 shadow-xl text-white flex items-center gap-4 pointer-events-auto tabular-nums">
-        <div>
-          <span class="text-[11px] text-slate-400 block">Jarak</span>
-          <strong id="map-modal-tactical-dist" class="font-mono text-sm text-orange-400 font-bold">0.00 NM</strong>
-          <span id="map-modal-tactical-km" class="text-[11px] text-slate-400 font-mono">(0.00 KM)</span>
+      <div class="absolute bottom-4 left-4 z-[1000] p-3 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-white/15 shadow-xl text-white pointer-events-auto tabular-nums">
+        <div class="flex items-center gap-4">
+          <div>
+            <span class="text-[11px] text-slate-400 block">Jarak</span>
+            <strong id="map-modal-tactical-dist" class="font-mono text-sm text-orange-400 font-bold">0.00 NM</strong>
+            <span id="map-modal-tactical-km" class="text-[11px] text-slate-400 font-mono">(0.00 KM)</span>
+          </div>
+          <div class="border-l border-white/15 pl-3">
+            <span class="text-[11px] text-slate-400 block">Radial</span>
+            <strong id="map-modal-tactical-radial" class="font-mono text-sm text-slate-200 font-bold">000°</strong>
+          </div>
+          <div class="border-l border-white/15 pl-3">
+            <span class="text-[11px] text-slate-400 block">ETA</span>
+            <strong id="map-modal-tactical-eta" class="font-mono text-sm text-emerald-400 font-bold">-</strong>
+          </div>
         </div>
-        <div class="border-l border-white/15 pl-3">
-          <span class="text-[11px] text-slate-400 block">Radial</span>
-          <strong id="map-modal-tactical-radial" class="font-mono text-sm text-slate-200 font-bold">000°</strong>
-        </div>
-        <div class="border-l border-white/15 pl-3">
-          <span class="text-[11px] text-slate-400 block">ETA</span>
-          <strong id="map-modal-tactical-eta" class="font-mono text-sm text-emerald-400 font-bold">-</strong>
-        </div>
+        <div id="map-modal-hybrid-breakdown" class="hidden text-[11px] font-mono text-sky-300 border-t border-white/15 pt-1.5 mt-1.5"></div>
       </div>
     </div>
 

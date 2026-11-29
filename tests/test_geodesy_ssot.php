@@ -115,5 +115,60 @@ $simplified = GeoHelper::simplifyPolyline($collinear, 0.0001);
 assertEq(count($simplified) === 3, 'simplifyPolyline keeps start, bend, and end (3 points from 51)', 'count=' . count($simplified));
 assertEq($simplified[0]['lat'] === $collinear[0]['lat'] && $simplified[count($simplified) - 1]['lng'] === $collinear[50]['lng'], 'simplifyPolyline preserves exact start and end coordinates');
 
+// 7. Hybrid breakdown & duration formatting SSOT (exact arithmetic total = landEta + seaEta, default 20kt / 50kmh)
+$hasHybridHelper = method_exists('GeoHelper', 'calculateHybridBreakdown') && method_exists('GeoHelper', 'formatDurationIndo');
+assertEq($hasHybridHelper, 'GeoHelper exposes calculateHybridBreakdown() and formatDurationIndo()');
+if ($hasHybridHelper) {
+    assertEq(GeoHelper::formatDurationIndo(0) === '0 Menit', 'formatDurationIndo(0) === 0 Menit');
+    assertEq(GeoHelper::formatDurationIndo(45) === '45 Menit', 'formatDurationIndo(45) === 45 Menit');
+    assertEq(GeoHelper::formatDurationIndo(60) === '1 Jam', 'formatDurationIndo(60) === 1 Jam');
+    assertEq(GeoHelper::formatDurationIndo(120) === '2 Jam', 'formatDurationIndo(120) === 2 Jam');
+    assertEq(GeoHelper::formatDurationIndo(135) === '2 Jam 15 Menit', 'formatDurationIndo(135) === 2 Jam 15 Menit');
+
+    // User exact scenario: 30 km @ 30 km/jam (1 Jam) + 15 NM (27.78 km) @ 15 Knot (1 Jam) => 57.78 KM / 31.20 NM, Total 2 Jam
+    $bd = GeoHelper::calculateHybridBreakdown([
+        'mode' => 'auto_hybrid',
+        'landKm' => 30.0,
+        'seaKm' => 15.0 * 1.852,
+        'landSpeedKmh' => 30.0,
+        'seaSpeedKnots' => 15.0,
+    ]);
+    assertEq(
+        is_array($bd) &&
+        abs($bd['landKm'] - 30.0) < 0.001 &&
+        abs($bd['seaNm'] - 15.0) < 0.001 &&
+        abs($bd['totalKm'] - 57.78) < 0.001 &&
+        abs($bd['totalNm'] - 31.20) < 0.001 &&
+        $bd['landEtaMins'] === 60 &&
+        $bd['seaEtaMins'] === 60 &&
+        $bd['totalEtaMins'] === 120 &&
+        $bd['landEtaStr'] === '1 Jam' &&
+        $bd['seaEtaStr'] === '1 Jam' &&
+        $bd['totalEtaStr'] === '2 Jam',
+        'calculateHybridBreakdown matches 30 km @ 30 km/j + 15 NM @ 15 kt => 57.78 KM (31.20 NM), Total 2 Jam',
+        json_encode($bd)
+    );
+
+    // Review Focus #1: Zero off-by-1 rounding drift (28.6m -> 29m, 30.7m -> 31m => total must be 60m = 1 Jam, not 59m)
+    $bdRound = GeoHelper::calculateHybridBreakdown([
+        'mode' => 'auto_hybrid',
+        'landKm' => (28.6 / 60.0) * 50.0,
+        'seaKm' => (30.7 / 60.0) * 20.0 * 1.852,
+    ]);
+    assertEq(
+        is_array($bdRound) &&
+        $bdRound['landSpeedKmh'] === 50.0 &&
+        $bdRound['seaSpeedKnots'] === 20.0 &&
+        $bdRound['landEtaMins'] === 29 &&
+        $bdRound['seaEtaMins'] === 31 &&
+        $bdRound['totalEtaMins'] === 60 &&
+        $bdRound['totalEtaStr'] === '1 Jam',
+        'Hybrid breakdown defaults to 20 Knot / 50 Km/j and sums rounded leg minutes cleanly (29 + 31 = 60 = 1 Jam)',
+        json_encode($bdRound)
+    );
+
+    assertEq(GeoHelper::calculateHybridBreakdown(['mode' => 'auto_land', 'landKm' => 10.0]) === null, 'Non-hybrid mode returns null from calculateHybridBreakdown');
+}
+
 echo "Passed: {$passed}, Failed: {$failed}\n";
 exit($failed === 0 ? 0 : 1);
