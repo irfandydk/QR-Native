@@ -11,7 +11,12 @@
 
   global.QrSarGis = global.QrSarGis || {};
 
+  const EARTH_RADIUS_KM = 6371.0088;
+  const KM_PER_NM = 1.852;
+
   const Geodesy = {
+    EARTH_RADIUS_KM,
+    KM_PER_NM,
     /**
      * Convert decimal latitude and longitude to Basarnas DMS string.
      * @param {number} lat
@@ -121,25 +126,26 @@
 
     /**
      * Compute Great-Circle Haversine distance and initial bearing azimuth between two points.
+     * Uses WGS84/IUGG mean Earth radius (6371.0088 km) and exact IHO 1 NM = 1.852 km.
      * @param {number} lat1
      * @param {number} lon1
      * @param {number} lat2
      * @param {number} lon2
-     * @returns {{ km: number, nm: number, bearing: number, headingName: string }}
+     * @returns {{ km: number, nm: number, kmRaw: number, nmRaw: number, bearing: number, headingName: string }}
      */
     calculateDistanceHaversine(lat1, lon1, lat2, lon2) {
-      const R = 6371; // Earth radius in km
       const dLat = ((lat2 - lat1) * Math.PI) / 180;
       const dLon = ((lon2 - lon1) * Math.PI) / 180;
-      const a =
+      const aRaw =
         Math.sin(dLat / 2) * Math.sin(dLat / 2) +
         Math.cos((lat1 * Math.PI) / 180) *
         Math.cos((lat2 * Math.PI) / 180) *
         Math.sin(dLon / 2) *
         Math.sin(dLon / 2);
+      const a = Math.max(0, Math.min(1, aRaw));
       const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-      const km = R * c;
-      const nm = km * 0.539957;
+      const km = EARTH_RADIUS_KM * c;
+      const nm = km / KM_PER_NM;
 
       const y = Math.sin(dLon) * Math.cos((lat2 * Math.PI) / 180);
       const x =
@@ -149,14 +155,249 @@
       brng = (brng + 360) % 360;
 
       const headings = ['Utara', 'Timur Laut', 'Timur', 'Tenggara', 'Selatan', 'Barat Daya', 'Barat', 'Barat Laut'];
+      const bearing = Math.round(brng) % 360;
       const headingIdx = Math.round(brng / 45) % 8;
 
       return {
         km: Math.round(km * 100) / 100,
         nm: Math.round(nm * 100) / 100,
-        bearing: Math.round(brng),
+        kmRaw: km,
+        nmRaw: nm,
+        bearing,
         headingName: headings[headingIdx]
       };
+    },
+
+    /**
+     * Single Source of Truth route distance (raw unrounded leg sum -> round once)
+     * and direct Start -> End bearing/radial.
+     * @param {Array<{lat:number,lng:number}|[number,number]>} points
+     * @returns {{ totalKmRaw: number, totalNmRaw: number, totalKm: number, totalNm: number, bearing: number, headingName: string }}
+     */
+    calculateRouteMetrics(points) {
+      const valid = [];
+      if (Array.isArray(points)) {
+        for (let i = 0; i < points.length; i++) {
+          const p = points[i];
+          if (!p) continue;
+          const lat = Number(Array.isArray(p) ? p[0] : p.lat);
+          const lng = Number(Array.isArray(p) ? p[1] : p.lng);
+          if (Number.isFinite(lat) && Number.isFinite(lng)) {
+            valid.push({ lat, lng });
+          }
+        }
+      }
+
+      if (valid.length < 2) {
+        return {
+          totalKmRaw: 0,
+          totalNmRaw: 0,
+          totalKm: 0,
+          totalNm: 0,
+          bearing: 0,
+          headingName: 'Utara'
+        };
+      }
+
+      let totalKmRaw = 0;
+      for (let i = 0; i < valid.length - 1; i++) {
+        totalKmRaw += this.calculateDistanceHaversine(
+          valid[i].lat,
+          valid[i].lng,
+          valid[i + 1].lat,
+          valid[i + 1].lng
+        ).kmRaw;
+      }
+
+      const totalNmRaw = totalKmRaw / KM_PER_NM;
+      const direct = this.calculateDistanceHaversine(
+        valid[0].lat,
+        valid[0].lng,
+        valid[valid.length - 1].lat,
+        valid[valid.length - 1].lng
+      );
+
+      return {
+        totalKmRaw,
+        totalNmRaw,
+        totalKm: Math.round(totalKmRaw * 100) / 100,
+        totalNm: Math.round(totalNmRaw * 100) / 100,
+        bearing: direct.bearing,
+        headingName: direct.headingName
+      };
+    },
+
+    /**
+     * Unified ETA calculation supporting single-speed routes (knot/kmh/ms) and Hybrid dual-speed route_meta.
+     * @param {Object} routeOrMetrics
+     * @param {number} [fallbackSpeedKnots=25]
+     * @param {string} [fallbackSpeedUnit='knot']
+     * @returns {number} ETA in minutes
+     */
+    calculateRouteEtaMinutes(routeOrMetrics, fallbackSpeedKnots = 25, fallbackSpeedUnit = 'knot') {
+      if (!routeOrMetrics || typeof routeOrMetrics !== 'object') return 0;
+
+      const meta = routeOrMetrics.route_meta && typeof routeOrMetrics.route_meta === 'object'
+        ? routeOrMetrics.route_meta
+        : null;
+
+      if (meta && meta.mode === 'auto_hybrid') {
+        const landKm = Math.max(0, Number(meta.landKm) || 0);
+        const seaKm = Math.max(0, Number(meta.seaKm) || 0);
+        if (landKm > 0 || seaKm > 0) {
+          const landSpeedKmh = Math.max(0.1, Number(meta.landSpeedKmh) || 50);
+          const seaSpeedKnots = Math.max(
+            0.1,
+            Number(meta.seaSpeedKnots) || Number(routeOrMetrics.vesselSpeedKnots) || Number(fallbackSpeedKnots) || 25
+          );
+          const seaSpeedKmh = seaSpeedKnots * KM_PER_NM;
+          return ((landKm / landSpeedKmh) + (seaKm / seaSpeedKmh)) * 60;
+        }
+      }
+
+      let totalKmRaw = Number(routeOrMetrics.totalKmRaw);
+      let totalNmRaw = Number(routeOrMetrics.totalNmRaw);
+      if (!Number.isFinite(totalKmRaw) || totalKmRaw <= 0) {
+        if (Number.isFinite(Number(routeOrMetrics.totalDistanceKm)) && Number(routeOrMetrics.totalDistanceKm) > 0) {
+          totalKmRaw = Number(routeOrMetrics.totalDistanceKm);
+          totalNmRaw = totalKmRaw / KM_PER_NM;
+        } else {
+          const pathPts = this.getRoutePathPoints(routeOrMetrics);
+          const m = this.calculateRouteMetrics(pathPts);
+          totalKmRaw = m.totalKmRaw;
+          totalNmRaw = m.totalNmRaw;
+        }
+      }
+      if (!Number.isFinite(totalNmRaw) || totalNmRaw <= 0) {
+        totalNmRaw = totalKmRaw / KM_PER_NM;
+      }
+      if (totalKmRaw <= 0) return 0;
+
+      const unit = String(fallbackSpeedUnit || routeOrMetrics.speedUnit || 'knot').toLowerCase();
+      const speedVal = Math.max(0.1, Number(fallbackSpeedKnots) || Number(routeOrMetrics.vesselSpeedKnots) || 25);
+
+      if (unit === 'kmh') {
+        return (totalKmRaw / speedVal) * 60;
+      }
+      if (unit === 'ms') {
+        return (totalKmRaw / (speedVal * 3.6)) * 60;
+      }
+      return (totalNmRaw / speedVal) * 60;
+    },
+
+    /**
+     * Encode coordinates into Google Encoded Polyline format (default precision 5).
+     * @param {Array<{lat:number,lng:number}|[number,number]>} points
+     * @param {number} [precision=5]
+     * @returns {string}
+     */
+    encodePolyline(points, precision = 5) {
+      if (!Array.isArray(points) || points.length === 0) return '';
+      const factor = Math.pow(10, precision);
+      let prevLat = 0;
+      let prevLng = 0;
+      let out = '';
+
+      const encodeSigned = (val) => {
+        let v = val < 0 ? ~(val << 1) : (val << 1);
+        let chunk = '';
+        while (v >= 0x20) {
+          chunk += String.fromCharCode((0x20 | (v & 0x1f)) + 63);
+          v >>= 5;
+        }
+        chunk += String.fromCharCode(v + 63);
+        return chunk;
+      };
+
+      for (let i = 0; i < points.length; i++) {
+        const p = points[i];
+        if (!p) continue;
+        const latF = Number(Array.isArray(p) ? p[0] : p.lat);
+        const lngF = Number(Array.isArray(p) ? p[1] : p.lng);
+        if (!Number.isFinite(latF) || !Number.isFinite(lngF)) continue;
+        const lat = Math.round(latF * factor);
+        const lng = Math.round(lngF * factor);
+        out += encodeSigned(lat - prevLat) + encodeSigned(lng - prevLng);
+        prevLat = lat;
+        prevLng = lng;
+      }
+      return out;
+    },
+
+    /**
+     * Decode Google Encoded Polyline safely into Array<{lat:number,lng:number}>.
+     * Returns [] on empty, truncated, or corrupted input without throwing.
+     * @param {string} encoded
+     * @param {number} [precision=5]
+     * @returns {Array<{lat: number, lng: number}>}
+     */
+    decodePolyline(encoded, precision = 5) {
+      if (typeof encoded !== 'string' || encoded.length === 0) return [];
+      const factor = Math.pow(10, precision);
+      let index = 0;
+      const len = encoded.length;
+      let lat = 0;
+      let lng = 0;
+      const points = [];
+
+      while (index < len) {
+        let shift = 0;
+        let result = 0;
+        let b = 0;
+        do {
+          if (index >= len) return [];
+          b = encoded.charCodeAt(index++) - 63;
+          if (b < 0 || b > 63 || shift > 30) return [];
+          result |= (b & 0x1f) << shift;
+          shift += 5;
+        } while (b >= 0x20);
+        const dLat = (result & 1) ? ~(result >> 1) : (result >> 1);
+        lat += dLat;
+
+        shift = 0;
+        result = 0;
+        do {
+          if (index >= len) return [];
+          b = encoded.charCodeAt(index++) - 63;
+          if (b < 0 || b > 63 || shift > 30) return [];
+          result |= (b & 0x1f) << shift;
+          shift += 5;
+        } while (b >= 0x20);
+        const dLng = (result & 1) ? ~(result >> 1) : (result >> 1);
+        lng += dLng;
+
+        const latF = lat / factor;
+        const lngF = lng / factor;
+        if (latF < -90 || latF > 90 || lngF < -180 || lngF > 180) return [];
+        points.push({ lat: latF, lng: lngF });
+      }
+      return points;
+    },
+
+    /**
+     * Unified helper: prefer decoded route_geometry when valid (>=2 pts), else fallback to route.points.
+     * @param {Object} route
+     * @returns {Array<{lat: number, lng: number}>}
+     */
+    getRoutePathPoints(route) {
+      if (!route || typeof route !== 'object') return [];
+      const geom = route.route_geometry || route.routeGeometry || route.encoded_polyline || '';
+      if (typeof geom === 'string' && geom.length > 0) {
+        const decoded = this.decodePolyline(geom, 5);
+        if (decoded.length >= 2) {
+          return decoded;
+        }
+      }
+      if (Array.isArray(route.points)) {
+        return route.points
+          .map((p) => ({
+            lat: Number(Array.isArray(p) ? p[0] : p.lat),
+            lng: Number(Array.isArray(p) ? p[1] : p.lng),
+            label: p && p.label ? p.label : ''
+          }))
+          .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+      }
+      return [];
     },
 
     /**
@@ -254,9 +495,9 @@
         const lng1 = p1.lng !== undefined ? p1.lng : (Array.isArray(p1) ? p1[1] : 0);
         const lat2 = p2.lat !== undefined ? p2.lat : (Array.isArray(p2) ? p2[0] : 0);
         const lng2 = p2.lng !== undefined ? p2.lng : (Array.isArray(p2) ? p2[1] : 0);
-        perimeterKm += this.calculateDistanceHaversine(lat1, lng1, lat2, lng2).km;
+        perimeterKm += this.calculateDistanceHaversine(lat1, lng1, lat2, lng2).kmRaw;
       }
-      const perimeterNm = perimeterKm * 0.539957;
+      const perimeterNm = perimeterKm / KM_PER_NM;
 
       return {
         sqKm: Math.round(sqKm * 100) / 100,

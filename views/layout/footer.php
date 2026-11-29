@@ -7,6 +7,7 @@
 $flash = getFlash();
 $requiresGis = !empty($useGis) || in_array($currentRoute ?? '', ['gis', 'operasi_detail', 'operasi_form'], true);
 $requiresTacticalGis = $requiresGis && ($currentRoute ?? '') !== 'gis' && ($currentRoute ?? '') !== 'operasi_form';
+$requiresGeodesy = $requiresTacticalGis || ($currentRoute ?? '') === 'operasi_form';
 $requiresQr  = !empty($useQr) || in_array($currentRoute ?? '', ['bra', 'bra_view', 'bra_list', 'bra_form'], true);
 ?>
 </main> <!-- end page-body -->
@@ -38,8 +39,10 @@ $requiresQr  = !empty($useQr) || in_array($currentRoute ?? '', ['bra', 'bra_view
 <?php endif; ?>
 
 <!-- Conditional Feature Scripts -->
-<?php if ($requiresTacticalGis): ?>
+<?php if ($requiresGeodesy): ?>
 <script src="<?= assetUrl('assets/js/gis/geodesy.js') ?>"></script>
+<?php endif; ?>
+<?php if ($requiresTacticalGis): ?>
 <script src="<?= assetUrl('assets/js/gis/markers.js') ?>"></script>
 <script src="<?= assetUrl('assets/js/gis/patterns.js') ?>"></script>
 <script src="<?= assetUrl('assets/js/gis/export.js') ?>"></script>

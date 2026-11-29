@@ -510,6 +510,8 @@ $cancelUrl = $editMode ? (BASE_URL . '/operasi_detail.php?id=' . (int)($operasi[
         <input type="hidden" name="lkp_lat" id="lkp_lat" value="<?= e((string)($existingLkpPoint['lat'] ?? '')) ?>" />
         <input type="hidden" name="lkp_lng" id="lkp_lng" value="<?= e((string)($existingLkpPoint['lng'] ?? '')) ?>" />
         <input type="hidden" name="manual_route_json" id="manual_route_json" value="<?= e(!empty($existingRoute['points']) ? json_encode($existingRoute['points']) : '') ?>" />
+        <input type="hidden" name="route_geometry" id="route_geometry" value="<?= e((string)($existingRoute['route_geometry'] ?? '')) ?>" />
+        <input type="hidden" name="route_meta_json" id="route_meta_json" value="<?= e(!empty($existingRoute['route_meta']) ? json_encode($existingRoute['route_meta']) : '') ?>" />
         <input type="hidden" name="vessel_speed_knots" id="vessel_speed_knots" value="<?= e((string)($existingRoute['vesselSpeedKnots'] ?? '25')) ?>" />
         <input type="hidden" name="origin_lat" id="origin_lat" value="" />
         <input type="hidden" name="origin_lng" id="origin_lng" value="" />
@@ -554,7 +556,7 @@ $cancelUrl = $editMode ? (BASE_URL . '/operasi_detail.php?id=' . (int)($operasi[
               </div>
               <div class="border-l border-orange-500/20 pl-4">
                 <span class="text-[11px] text-slate-500 dark:text-slate-400 block">Jarak Tempuh</span>
-                <strong id="strip-summary-dist" class="font-mono text-slate-800 dark:text-slate-200 font-bold">0.0 NM</strong>
+                <strong id="strip-summary-dist" class="font-mono text-slate-800 dark:text-slate-200 font-bold">0.00 NM</strong>
               </div>
               <div class="border-l border-orange-500/20 pl-4">
                 <span class="text-[11px] text-slate-500 dark:text-slate-400 block">ETA</span>
@@ -584,13 +586,47 @@ $cancelUrl = $editMode ? (BASE_URL . '/operasi_detail.php?id=' . (int)($operasi[
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
               <div class="lg:col-span-5 flex flex-col gap-2">
                 <span class="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Metode Rute</span>
-                <div class="inline-flex p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/80 border border-slate-300/60 dark:border-slate-700">
-                  <button type="button" id="btn-mode-direct" onclick="setRoutingMode('direct')" class="btn-tactile flex-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-all bg-white dark:bg-slate-700 text-orange-600 dark:text-orange-400 shadow-xs cursor-pointer">
+                <div class="inline-flex p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/80 border border-slate-300/60 dark:border-slate-700" role="group" aria-label="Pilihan Metode Rute">
+                  <button type="button" id="btn-mode-direct" aria-pressed="true" onclick="setRoutingMode('direct')" class="btn-tactile flex-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all bg-white dark:bg-slate-700 text-orange-600 dark:text-orange-400 shadow-xs cursor-pointer">
                     Garis Lurus
                   </button>
-                  <button type="button" id="btn-mode-manual" onclick="setRoutingMode('manual')" class="btn-tactile flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-all cursor-pointer">
+                  <button type="button" id="btn-mode-auto" aria-pressed="false" onclick="setRoutingMode('auto')" class="btn-tactile flex-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-all cursor-pointer">
+                    Jalur Otomatis
+                  </button>
+                  <button type="button" id="btn-mode-manual" aria-pressed="false" onclick="setRoutingMode('manual')" class="btn-tactile flex-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-all cursor-pointer">
                     Jalur Manual
                   </button>
+                </div>
+
+                <!-- Kontrol Mode Jalur Otomatis (Darat / Laut / Hybrid) -->
+                <div id="auto-route-controls" class="hidden space-y-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-sky-500/25">
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label for="auto-route-profile" class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Profil Jalur</label>
+                      <select id="auto-route-profile" onchange="handleAutoProfileChange(this.value)" class="control control-sm w-full text-xs font-semibold">
+                        <option value="auto" selected>Otomatis (Disarankan)</option>
+                        <option value="land">Khusus Darat</option>
+                        <option value="sea">Khusus Laut</option>
+                        <option value="hybrid">Hybrid (Darat → Laut)</option>
+                      </select>
+                    </div>
+                    <div id="auto-route-transition-wrap" class="hidden">
+                      <label for="auto-route-transition" class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Titik Alih Moda</label>
+                      <select id="auto-route-transition" onchange="handleAutoTransitionChange(this.value)" class="control control-sm w-full text-xs font-semibold">
+                        <option value="">Otomatis (Dermaga Terdekat)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-2 min-w-0 flex-1">
+                      <span id="auto-route-loading-pill" class="hidden text-[11px] font-mono px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-700 dark:text-sky-300 font-semibold shrink-0">Menghitung jalur...</span>
+                      <span id="auto-route-status-line" class="text-[11px] font-mono text-slate-600 dark:text-slate-300 truncate"></span>
+                    </div>
+                    <button type="button" id="btn-recalc-auto-route" onclick="recalculateAutoRouteNow()" class="btn-tactile px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-sky-600 hover:bg-sky-500 text-white transition cursor-pointer shrink-0">
+                      Hitung Ulang
+                    </button>
+                  </div>
+                  <div id="auto-route-warning-banner" role="status" aria-live="polite" class="hidden text-[11px] px-2.5 py-1.5 rounded-lg bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-500/30 font-medium"></div>
                 </div>
 
                 <div id="manual-route-actions" class="hidden flex items-center gap-1.5">
@@ -607,21 +643,32 @@ $cancelUrl = $editMode ? (BASE_URL . '/operasi_detail.php?id=' . (int)($operasi[
               </div>
 
               <div class="lg:col-span-7 flex flex-col gap-2">
-                <label for="input_vessel_speed_num" class="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Kecepatan Alut</label>
-                <div class="flex items-center gap-2">
-                  <input type="number" inputmode="decimal" step="any" min="0.1" id="input_vessel_speed_num" value="<?= e((string)($existingRoute['vesselSpeedKnots'] ?? '25')) ?>" oninput="handleManualSpeedInput(this.value)" class="control control-sm w-full font-bold text-center font-mono tabular-nums" placeholder="25" />
-                  <select id="select_speed_unit" aria-label="Satuan Kecepatan" onchange="handleSpeedUnitChange(this.value)" class="control control-sm font-semibold shrink-0">
-                    <option value="knots">Kts</option>
-                    <option value="kmh">Km/j</option>
-                  </select>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label for="input_vessel_speed_num" class="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block mb-1">Kecepatan Alut</label>
+                    <div class="flex items-center gap-2">
+                      <input type="number" inputmode="decimal" step="any" min="0.1" id="input_vessel_speed_num" value="<?= e((string)($existingRoute['vesselSpeedKnots'] ?? '25')) ?>" oninput="handleManualSpeedInput(this.value)" class="control control-sm w-full font-bold text-center font-mono tabular-nums" placeholder="25" />
+                      <select id="select_speed_unit" aria-label="Satuan Kecepatan" onchange="handleSpeedUnitChange(this.value)" class="control control-sm font-semibold shrink-0">
+                        <option value="knots">Kts</option>
+                        <option value="kmh">Km/j</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div id="hybrid-land-speed-wrap" class="hidden">
+                    <label for="input_land_speed_kmh" class="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block mb-1">Kecepatan Darat (Hybrid)</label>
+                    <div class="flex items-center gap-2">
+                      <input type="number" inputmode="decimal" step="any" min="1" id="input_land_speed_kmh" value="<?= e((string)($existingRoute['route_meta']['landSpeedKmh'] ?? '50')) ?>" oninput="handleLandSpeedInput(this.value)" class="control control-sm w-full font-bold text-center font-mono tabular-nums" placeholder="50" />
+                      <span class="text-xs font-semibold text-slate-500 dark:text-slate-400 shrink-0 px-1">Km/j</span>
+                    </div>
+                  </div>
                 </div>
 
                 <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-orange-500/10 border border-orange-500/20">
                   <div class="flex items-center gap-3 text-xs flex-wrap tabular-nums">
                     <div>
                       <span class="text-[11px] text-slate-500 dark:text-slate-400 block">Jarak</span>
-                      <strong id="tactical-summary-dist" class="font-mono text-orange-600 dark:text-orange-400 font-bold">0.0 NM</strong>
-                      <span id="tactical-summary-km" class="text-[11px] text-slate-500 dark:text-slate-400 font-mono">(0.0 KM)</span>
+                      <strong id="tactical-summary-dist" class="font-mono text-orange-600 dark:text-orange-400 font-bold">0.00 NM</strong>
+                      <span id="tactical-summary-km" class="text-[11px] text-slate-500 dark:text-slate-400 font-mono">(0.00 KM)</span>
                     </div>
                     <div class="border-l border-orange-500/20 pl-3">
                       <span class="text-[11px] text-slate-500 dark:text-slate-400 block">Radial</span>
@@ -1062,14 +1109,23 @@ $cancelUrl = $editMode ? (BASE_URL . '/operasi_detail.php?id=' . (int)($operasi[
         <div class="p-3 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-white/15 shadow-xl space-y-2 text-white">
           <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-semibold text-orange-400 font-mono">Mode Rute</span>
-            <div class="inline-flex p-0.5 rounded-lg bg-slate-800 border border-slate-700">
-              <button type="button" id="map-modal-btn-mode-direct" onclick="setRoutingMode('direct')" class="btn-tactile px-2.5 py-1 rounded-md text-[11px] font-bold bg-orange-600 text-white cursor-pointer">
+            <div class="inline-flex p-0.5 rounded-lg bg-slate-800 border border-slate-700" role="group" aria-label="Mode Rute Fullscreen">
+              <button type="button" id="map-modal-btn-mode-direct" aria-pressed="true" onclick="setRoutingMode('direct')" class="btn-tactile px-2.5 py-1 rounded-md text-[11px] font-bold bg-orange-600 text-white cursor-pointer">
                 Direct
               </button>
-              <button type="button" id="map-modal-btn-mode-manual" onclick="setRoutingMode('manual')" class="btn-tactile px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer">
+              <button type="button" id="map-modal-btn-mode-auto" aria-pressed="false" onclick="setRoutingMode('auto')" class="btn-tactile px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer">
+                Otomatis
+              </button>
+              <button type="button" id="map-modal-btn-mode-manual" aria-pressed="false" onclick="setRoutingMode('manual')" class="btn-tactile px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer">
                 Manual
               </button>
             </div>
+          </div>
+          <div id="map-modal-auto-actions" class="hidden flex items-center gap-2 pt-1 border-t border-white/10 text-[11px]">
+            <span id="map-modal-auto-status" class="font-mono text-sky-300 truncate flex-1">Siap hitung jalur otomatis</span>
+            <button type="button" onclick="recalculateAutoRouteNow()" class="btn-tactile px-2 py-1 rounded-md bg-sky-600 hover:bg-sky-500 text-white font-semibold cursor-pointer shrink-0">
+              Hitung Ulang
+            </button>
           </div>
           <div id="map-modal-manual-actions" class="hidden flex items-center gap-1.5 pt-1 border-t border-white/10">
             <button type="button" onclick="undoLastWaypoint()" class="btn-tactile px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-white border border-amber-500/30 transition cursor-pointer">
@@ -1088,8 +1144,8 @@ $cancelUrl = $editMode ? (BASE_URL . '/operasi_detail.php?id=' . (int)($operasi[
       <div class="absolute bottom-4 left-4 z-[1000] p-3 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-white/15 shadow-xl text-white flex items-center gap-4 pointer-events-auto tabular-nums">
         <div>
           <span class="text-[11px] text-slate-400 block">Jarak</span>
-          <strong id="map-modal-tactical-dist" class="font-mono text-sm text-orange-400 font-bold">0.0 NM</strong>
-          <span id="map-modal-tactical-km" class="text-[11px] text-slate-400 font-mono">(0.0 KM)</span>
+          <strong id="map-modal-tactical-dist" class="font-mono text-sm text-orange-400 font-bold">0.00 NM</strong>
+          <span id="map-modal-tactical-km" class="text-[11px] text-slate-400 font-mono">(0.00 KM)</span>
         </div>
         <div class="border-l border-white/15 pl-3">
           <span class="text-[11px] text-slate-400 block">Radial</span>

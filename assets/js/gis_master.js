@@ -403,6 +403,8 @@
   let measureModeType = 'straight'; // 'straight' or 'path'
   let measurePoints = [];
   let currentActiveRouteId = null;
+  let currentActiveRouteGeometry = null;
+  let currentActiveRouteMeta = null;
   let activeDistanceUnit = activeGlobalUnit; // 'NM' | 'KM' | 'M'
   let isUndoingRoutePoint = false;
   let autoSaveRouteDebounceTimer = null;
@@ -5388,6 +5390,111 @@
     updateMeasureVisual();
   }
 
+  function getRoutePathPointsSSOT(route) {
+    const geo = window.QrSarGis && window.QrSarGis.Geodesy;
+    if (geo && typeof geo.getRoutePathPoints === 'function') {
+      return geo.getRoutePathPoints(route);
+    }
+    return Array.isArray(route && route.points) ? route.points : [];
+  }
+
+  function calculateRouteMetricsSSOT(points) {
+    const geo = window.QrSarGis && window.QrSarGis.Geodesy;
+    if (geo && typeof geo.calculateRouteMetrics === 'function') {
+      return geo.calculateRouteMetrics(points);
+    }
+    if (!Array.isArray(points) || points.length < 2) {
+      return { totalKmRaw: 0, totalNmRaw: 0, totalKm: 0, totalNm: 0, bearing: 0, headingName: 'Utara' };
+    }
+    let totalKmRaw = 0;
+    for (let i = 0; i < points.length - 1; i++) {
+      const r = calculateDistanceHaversine(points[i].lat, points[i].lng, points[i + 1].lat, points[i + 1].lng);
+      totalKmRaw += (typeof r.kmRaw === 'number' ? r.kmRaw : r.km);
+    }
+    const direct = calculateDistanceHaversine(points[0].lat, points[0].lng, points[points.length - 1].lat, points[points.length - 1].lng);
+    const totalNmRaw = totalKmRaw / 1.852;
+    return {
+      totalKmRaw,
+      totalNmRaw,
+      totalKm: Math.round(totalKmRaw * 100) / 100,
+      totalNm: Math.round(totalNmRaw * 100) / 100,
+      bearing: direct.bearing,
+      headingName: direct.headingName
+    };
+  }
+
+  function buildRouteLayerGroup(pathPoints, routeMeta, strokeColor, strokeWeight, strokeOpacity) {
+    const latlngs = pathPoints.map((p) => [parseFloat(p.lat), parseFloat(p.lng)]);
+    const color = strokeColor || '#059669';
+    const weight = parseFloat(strokeWeight) || 3.5;
+    const opacity = (strokeOpacity !== undefined && strokeOpacity !== null) ? parseFloat(strokeOpacity) : 0.9;
+    const meta = (routeMeta && typeof routeMeta === 'object') ? routeMeta : null;
+
+    if (meta && meta.mode === 'auto_hybrid' && ((Array.isArray(meta.segments) && meta.segments.length >= 2) || typeof meta.splitIndex === 'number')) {
+      const isDefaultOrange = color.toLowerCase() === '#ea580c';
+      const seaColor = isDefaultOrange ? '#0284c7' : color;
+      const segLayers = [];
+      if (Array.isArray(meta.segments) && meta.segments.length >= 2) {
+        meta.segments.forEach((seg) => {
+          const sIdx = Math.max(0, Number(seg.start_index) || 0);
+          const eIdx = Math.min(latlngs.length - 1, Number(seg.end_index) || (latlngs.length - 1));
+          const slice = latlngs.slice(sIdx, eIdx + 1);
+          if (slice.length >= 2) {
+            const isSea = seg.type === 'sea';
+            segLayers.push(L.polyline(slice, {
+              color: isSea ? seaColor : color,
+              weight,
+              opacity,
+              dashArray: isSea ? '8, 6' : null
+            }));
+          }
+        });
+      } else if (typeof meta.splitIndex === 'number' && meta.splitIndex > 0 && meta.splitIndex < latlngs.length - 1) {
+        segLayers.push(L.polyline(latlngs.slice(0, meta.splitIndex + 1), {
+          color,
+          weight,
+          opacity
+        }));
+        segLayers.push(L.polyline(latlngs.slice(meta.splitIndex), {
+          color: seaColor,
+          weight,
+          opacity,
+          dashArray: '8, 6'
+        }));
+      }
+      if (segLayers.length > 0) {
+        return L.featureGroup(segLayers);
+      }
+    }
+
+    return L.polyline(latlngs, {
+      color,
+      weight,
+      opacity,
+      dashArray: (meta && meta.mode === 'auto_sea') ? '8, 6' : null
+    });
+  }
+
+  function detachActiveAutoRouteGeometryIfNeeded() {
+    if (!currentActiveRouteGeometry && !currentActiveRouteMeta) return false;
+    currentActiveRouteGeometry = null;
+    currentActiveRouteMeta = null;
+    if (typeof showToast === 'function') {
+      showToast('Titik rute diubah manual — jalur otomatis beralih ke mode manual.', 'info');
+    }
+    return true;
+  }
+
+  function getActiveMeasurePathPoints(points = measurePoints) {
+    if (currentActiveRouteGeometry) {
+      const decoded = getRoutePathPointsSSOT({ route_geometry: currentActiveRouteGeometry, points });
+      if (decoded.length >= 2) {
+        return decoded;
+      }
+    }
+    return Array.isArray(points) ? points : [];
+  }
+
   function recalcRouteMetrics(points = measurePoints) {
     const elNm = document.getElementById('liveRouteDistNm');
     const elKm = document.getElementById('liveRouteDistKm');
@@ -5418,41 +5525,38 @@
       return { totalKm: 0, totalNm: 0, lastBearing: 0, lastHeading: 'Utara', etaMins: 0 };
     }
 
-    let totalKm = 0;
-    let totalNm = 0;
-    let lastBearing = 0;
-    let lastHeading = 'Utara';
+    const activePath = getActiveMeasurePathPoints(points);
+    const metrics = calculateRouteMetricsSSOT(activePath);
+    const totalKm = metrics.totalKmRaw;
+    const totalNm = metrics.totalNmRaw;
+    // Radial/Bearing selalu langsung dari Titik Awal (A) ke Titik Akhir (B), bukan waypoint terakhir
+    const directBearing = metrics.bearing;
+    const directHeading = metrics.headingName;
 
-    for (let i = 0; i < points.length - 1; i++) {
-      const p1 = points[i];
-      const p2 = points[i + 1];
-      const res = calculateDistanceHaversine(p1.lat, p1.lng, p2.lat, p2.lng);
-      totalKm += res.km;
-      totalNm += res.nm;
-      lastBearing = res.bearing;
-      lastHeading = res.headingName;
-    }
-
-    let etaMins = 0;
     if (currentUnit === 'kmh') {
-      // Perhitungan berbasis Km/Jam
-      const speedKmh = Math.max(0.1, enteredSpeed);
-      vesselSpeedKnots = speedKmh / 1.852;
-      etaMins = (totalKm / speedKmh) * 60;
+      vesselSpeedKnots = Math.max(0.1, enteredSpeed) / 1.852;
     } else if (currentUnit === 'ms') {
-      // Perhitungan berbasis Meter/Detik (m/s)
-      const speedMs = Math.max(0.1, enteredSpeed);
-      const speedKmh = speedMs * 3.6;
-      vesselSpeedKnots = speedKmh / 1.852;
-      etaMins = (totalKm / speedKmh) * 60;
+      vesselSpeedKnots = (Math.max(0.1, enteredSpeed) * 3.6) / 1.852;
     } else {
-      // Perhitungan berbasis Knot (Kts)
-      const speedKts = Math.max(0.1, enteredSpeed);
-      vesselSpeedKnots = speedKts;
-      etaMins = (totalNm / speedKts) * 60;
+      vesselSpeedKnots = Math.max(0.1, enteredSpeed);
     }
 
-    // Dynamic Distance Unit rendering
+    const geo = window.QrSarGis && window.QrSarGis.Geodesy;
+    let etaMins = 0;
+    if (geo && typeof geo.calculateRouteEtaMinutes === 'function') {
+      const liveMeta = currentActiveRouteMeta && typeof currentActiveRouteMeta === 'object'
+        ? { ...currentActiveRouteMeta, seaSpeedKnots: vesselSpeedKnots }
+        : null;
+      etaMins = geo.calculateRouteEtaMinutes(
+        { route_meta: liveMeta, totalKmRaw: totalKm, totalNmRaw: totalNm, vesselSpeedKnots },
+        enteredSpeed,
+        currentUnit
+      );
+    } else {
+      etaMins = (totalNm / Math.max(0.1, vesselSpeedKnots)) * 60;
+    }
+
+    // Dynamic Distance Unit rendering (Seragam 2 Desimal SSOT)
     if (activeDistanceUnit === 'KM') {
       if (elNm) {
         elNm.textContent = `${totalKm.toFixed(2)} km`;
@@ -5483,12 +5587,12 @@
       }
     }
 
-    if (elBrg) elBrg.textContent = `${lastBearing}° (${lastHeading})`;
+    if (elBrg) elBrg.textContent = `${directBearing}° (${directHeading})`;
     if (elEta) elEta.textContent = formatDurationIndonesian(etaMins);
     if (elStartDms) elStartDms.textContent = decimalToDms(points[0].lat, points[0].lng);
     if (elEndDms) elEndDms.textContent = decimalToDms(points[points.length - 1].lat, points[points.length - 1].lng);
 
-    return { totalKm, totalNm, lastBearing, lastHeading, etaMins };
+    return { totalKm, totalNm, lastBearing: directBearing, lastHeading: directHeading, etaMins };
   }
 
   const ROUTE_COLOR_PALETTE = [
@@ -5749,6 +5853,7 @@
       }
       return;
     }
+    detachActiveAutoRouteGeometryIfNeeded();
     measurePoints.pop();
     const counter = document.getElementById('manualPointsCounter');
     if (counter) {
@@ -5785,6 +5890,7 @@
       }
       return;
     }
+    detachActiveAutoRouteGeometryIfNeeded();
     measurePoints.push({ lat, lng });
 
     const counter = document.getElementById('manualPointsCounter');
@@ -5826,57 +5932,93 @@
     measureMarkers.forEach((m) => map.removeLayer(m));
     measureMarkers = [];
 
-    if (measurePoints.length >= 2) {
-      const latlngs = measurePoints.map((p) => [p.lat, p.lng]);
-      measurePolyline = L.polyline(latlngs, {
-        color: routeStrokeColor || '#10b981',
-        weight: routeStrokeWeight || 3.5,
-        opacity: routeStrokeOpacity !== undefined ? routeStrokeOpacity : 0.9
-      }).addTo(map);
+    const activePath = getActiveMeasurePathPoints(measurePoints);
+    if (activePath.length >= 2) {
+      measurePolyline = buildRouteLayerGroup(
+        activePath,
+        currentActiveRouteMeta,
+        routeStrokeColor || '#10b981',
+        routeStrokeWeight || 3.5,
+        routeStrokeOpacity !== undefined ? routeStrokeOpacity : 0.9
+      ).addTo(map);
     }
 
     measurePoints.forEach((p, idx) => {
       const isStart = idx === 0;
       const isEnd = idx === measurePoints.length - 1 && measurePoints.length > 1;
       const bgColor = isStart ? '#16a34a' : (isEnd ? '#dc2626' : '#0ea5e9');
-      const labelText = isStart ? 'A' : (isEnd ? 'B' : `${idx + 1}`);
-      const dmsP = decimalToDms(p.lat, p.lng);
+      const labelText = isStart ? 'A' : (isEnd ? 'B' : '');
+      const dmsP = (isStart || isEnd) ? decimalToDms(p.lat, p.lng) : '';
 
-      const markerIcon = L.divIcon({
-        className: 'custom-measure-waypoint',
-        html: `<div style="
-          width: 22px; height: 22px;
-          border-radius: 50%;
-          background: ${bgColor};
-          border: 2px solid #ffffff;
-          box-shadow: 0 2px 6px rgba(0,0,0,0.4);
-          display: flex; align-items: center; justify-content: center;
-          color: white; font-size: 10px; font-weight: bold; font-family: ui-sans-serif, system-ui;
-          cursor: grab;
-        ">${labelText}</div>`,
-        iconSize: [22, 22],
-        iconAnchor: [11, 11]
-      });
+      const markerIcon = (isStart || isEnd)
+        ? L.divIcon({
+            className: 'custom-measure-waypoint',
+            html: `<div style="
+              width: 22px; height: 22px;
+              border-radius: 50%;
+              background: ${bgColor};
+              border: 2px solid #ffffff;
+              box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+              display: flex; align-items: center; justify-content: center;
+              color: white; font-size: 10px; font-weight: bold; font-family: ui-sans-serif, system-ui;
+              cursor: grab;
+            ">${labelText}</div>`,
+            iconSize: [22, 22],
+            iconAnchor: [11, 11]
+          })
+        : L.divIcon({
+            className: 'custom-measure-waypoint',
+            html: `<div style="
+              width: 14px; height: 14px;
+              border-radius: 50%;
+              background: ${bgColor};
+              border: 2px solid #ffffff;
+              box-shadow: 0 1px 4px rgba(0,0,0,0.35);
+              cursor: grab;
+            "></div>`,
+            iconSize: [14, 14],
+            iconAnchor: [7, 7]
+          });
 
       const marker = L.marker([p.lat, p.lng], {
         draggable: true,
         icon: markerIcon
       }).addTo(map);
 
-      marker.bindTooltip(`WP-${idx + 1} (${dmsP})`, { permanent: true, direction: 'top', offset: [0, -11] });
-      marker.bindPopup(`
-        <div class="p-2 space-y-1 font-sans text-xs">
-          <div class="font-bold text-emerald-600 flex items-center gap-1"><span>📍</span> Waypoint ${idx + 1} (${labelText}) - Dapat Digeser</div>
-          <div class="font-mono text-[11px] text-slate-500 bg-slate-100 p-1 rounded border border-slate-200">DMS: ${dmsP}</div>
-          <div class="text-[11px] text-slate-400 italic">Geser titik ini pada peta untuk menyesuaikan posisi rute.</div>
-        </div>
-      `);
+      // Hanya Titik Awal (A) dan Titik Akhir (B) yang menampilkan koordinat DMS; waypoint perantara bersih tanpa koordinat
+      if (isStart || isEnd) {
+        const titleLabel = isStart ? 'Titik Awal (A)' : 'Titik Akhir (B)';
+        marker.bindTooltip(`${labelText} (${dmsP})`, { permanent: true, direction: 'top', offset: [0, -11] });
+        marker.bindPopup(`
+          <div class="p-2 space-y-1 font-sans text-xs">
+            <div class="font-bold text-emerald-600 flex items-center gap-1"><span>📍</span> ${titleLabel} - Dapat Digeser</div>
+            <div class="font-mono text-[11px] text-slate-500 bg-slate-100 p-1 rounded border border-slate-200">DMS: ${dmsP}</div>
+            <div class="text-[11px] text-slate-400 italic">Geser titik ini pada peta untuk menyesuaikan posisi rute.</div>
+          </div>
+        `);
+      } else {
+        marker.bindPopup(`
+          <div class="p-2 space-y-1 font-sans text-xs">
+            <div class="font-bold text-sky-600">Titik Belok #${idx}</div>
+            <div class="text-[11px] text-slate-500 italic">Geser titik ini pada peta untuk menyesuaikan jalur.</div>
+          </div>
+        `);
+      }
 
       marker.on('drag', (e) => {
         const newLatLng = e.target.getLatLng();
         p.lat = newLatLng.lat;
         p.lng = newLatLng.lng;
-        if (measurePolyline) {
+        if (detachActiveAutoRouteGeometryIfNeeded()) {
+          if (measurePolyline) {
+            map.removeLayer(measurePolyline);
+          }
+          measurePolyline = L.polyline(measurePoints.map(pt => [pt.lat, pt.lng]), {
+            color: routeStrokeColor || '#10b981',
+            weight: routeStrokeWeight || 3.5,
+            opacity: routeStrokeOpacity !== undefined ? routeStrokeOpacity : 0.9
+          }).addTo(map);
+        } else if (measurePolyline && typeof measurePolyline.setLatLngs === 'function') {
           measurePolyline.setLatLngs(measurePoints.map(pt => [pt.lat, pt.lng]));
         }
         recalcRouteMetrics(measurePoints);
@@ -5886,8 +6028,10 @@
         const newLatLng = e.target.getLatLng();
         p.lat = newLatLng.lat;
         p.lng = newLatLng.lng;
-        const newDms = decimalToDms(p.lat, p.lng);
-        marker.setTooltipContent(`WP-${idx + 1} (${newDms})`);
+        if (isStart || isEnd) {
+          const newDms = decimalToDms(p.lat, p.lng);
+          marker.setTooltipContent(`${labelText} (${newDms})`);
+        }
         recalcRouteMetrics(measurePoints);
         if (measurePoints.length >= 2) {
           const badge = document.getElementById('routeRealtimeStatusBadge');
@@ -5904,6 +6048,7 @@
 
   // Reset titik garis tanpa menutup kartu & tanpa melepas rute yang sedang disunting.
   function resetMeasureLine() {
+    detachActiveAutoRouteGeometryIfNeeded();
     measurePoints = [];
     const counter = document.getElementById('manualPointsCounter');
     if (counter) counter.textContent = '0 Titik';
@@ -5915,6 +6060,8 @@
   function clearMeasureVisual() {
     measurePoints = [];
     currentActiveRouteId = null;
+    currentActiveRouteGeometry = null;
+    currentActiveRouteMeta = null;
     routeStrokeColor = '#10b981';
     routeStrokeWeight = 3.5;
     routeStrokeOpacity = 0.9;
@@ -6006,16 +6153,24 @@
       ? currentOperasiId
       : (currentActiveRouteId ? (rawAllRoutes.find(r => String(r.id) === String(currentActiveRouteId))?.id_operasi || null) : null);
 
+    const metaToSave = currentActiveRouteMeta && typeof currentActiveRouteMeta === 'object'
+      ? { ...currentActiveRouteMeta, seaSpeedKnots: vesselSpeedKnots }
+      : null;
+
     const payload = {
       id: currentActiveRouteId,
       id_operasi: targetOpId,
       name: routeName,
       polygonId: routePolygonId || null,
       points: measurePoints.map(p => ({ lat: p.lat, lng: p.lng, label: p.label || '' })),
+      route_geometry: currentActiveRouteGeometry || null,
+      route_meta: metaToSave,
       vesselSpeedKnots: vesselSpeedKnots,
       speedUnit: speedUnit || 'knot',
       distanceNm: metrics.totalNm,
       distanceKm: metrics.totalKm,
+      totalDistanceNm: Math.round(metrics.totalNm * 100) / 100,
+      totalDistanceKm: Math.round(metrics.totalKm * 100) / 100,
       bearing: metrics.lastBearing,
       heading: metrics.lastHeading,
       etaText: formatDurationIndonesian(metrics.etaMins),
@@ -6118,6 +6273,8 @@
 
     isMeasureModeActive = true;
     currentActiveRouteId = rt.id;
+    currentActiveRouteGeometry = rt.route_geometry || null;
+    currentActiveRouteMeta = (rt.route_meta && typeof rt.route_meta === 'object') ? { ...rt.route_meta } : null;
     measurePoints = Array.isArray(rt.points)
       ? rt.points.map((p) => ({ lat: parseFloat(p.lat), lng: parseFloat(p.lng), label: p.label || '' }))
       : [];
@@ -6131,7 +6288,7 @@
 
     const speedInput = document.getElementById('measureVesselSpeed');
     const speedUnitSel = document.getElementById('measureSpeedUnit');
-    const rUnit = rt.speedUnit || 'knot';
+    const rUnit = rt.speedUnit || (currentActiveRouteMeta && currentActiveRouteMeta.mode === 'auto_land' ? 'kmh' : 'knot');
     if (speedUnitSel) {
       speedUnitSel.value = rUnit;
       speedUnit = rUnit;
@@ -6168,8 +6325,9 @@
     setMeasureMode(measureModeType);
     updateMeasureVisual();
 
-    if (measurePoints.length >= 2 && map) {
-      const bounds = L.latLngBounds(measurePoints.map((p) => [p.lat, p.lng]));
+    const fitPts = getRoutePathPointsSSOT(rt);
+    if (fitPts.length >= 2 && map) {
+      const bounds = L.latLngBounds(fitPts.map((p) => [p.lat, p.lng]));
       map.fitBounds(bounds, { padding: [60, 60] });
     }
   }
@@ -6181,14 +6339,16 @@
 
     savedRoutes.forEach((route) => {
       if (isIdHidden(hiddenRouteIds, route.id)) return;
-      if (!route.points || route.points.length < 2) return;
+      const pathPts = getRoutePathPointsSSOT(route);
+      if (pathPts.length < 2) return;
 
-      const latlngs = route.points.map((p) => [p.lat, p.lng]);
-      const pl = L.polyline(latlngs, {
-        color: route.strokeColor || '#059669',
-        weight: route.strokeWeight || 3.5,
-        opacity: route.strokeOpacity || 0.9
-      }).addTo(map);
+      const pl = buildRouteLayerGroup(
+        pathPts,
+        route.route_meta,
+        route.strokeColor || '#059669',
+        route.strokeWeight || 3.5,
+        route.strokeOpacity !== undefined ? route.strokeOpacity : 0.9
+      ).addTo(map);
 
       savedRoutePolylinesMap.set(route.id, pl);
     });
@@ -6211,14 +6371,13 @@
       const safeId = escapeHtml(rt.id);
       const safeName = escapeHtml(rt.name);
 
-      let distNm = 0;
-      for (let i = 0; i < (rt.points ? rt.points.length - 1 : 0); i++) {
-        distNm += calculateDistanceHaversine(rt.points[i].lat, rt.points[i].lng, rt.points[i + 1].lat, rt.points[i + 1].lng).nm;
-      }
+      const pathPts = getRoutePathPointsSSOT(rt);
+      const routeMetrics = calculateRouteMetricsSSOT(pathPts);
 
       const startDms = rt.points && rt.points[0] ? decimalToDms(rt.points[0].lat, rt.points[0].lng) : '-';
       const endDms = rt.points && rt.points.length > 1 ? decimalToDms(rt.points[rt.points.length - 1].lat, rt.points[rt.points.length - 1].lng) : '-';
-      const speedDisplay = rt.speedUnit === 'kmh'
+      const isLandOnly = rt.route_meta && rt.route_meta.mode === 'auto_land';
+      const speedDisplay = (rt.speedUnit === 'kmh' || isLandOnly)
         ? `${((parseFloat(rt.vesselSpeedKnots) || 25) * 1.852).toFixed(1)} km/jam`
         : `${rt.vesselSpeedKnots || 25} Knot`;
 
@@ -6235,7 +6394,7 @@
                 ${getOperasiBadgeHtml(rt.id_operasi)}
               </div>
               <div class="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">
-                ${formatDynamicDistance(distNm, distNm * 1.852)} • @ ${escapeHtml(speedDisplay)}
+                ${formatDynamicDistance(routeMetrics.totalNmRaw, routeMetrics.totalKmRaw)} • @ ${escapeHtml(speedDisplay)}
               </div>
               <div class="text-[11px] font-mono text-slate-400 mt-1 flex flex-col gap-0.5">
                 <span class="truncate"><b class="text-emerald-400">A:</b> ${escapeHtml(startDms)}</span>
@@ -7662,8 +7821,9 @@
 
     focusRoute: (id) => {
       const rt = savedRoutes.find((r) => String(r.id) === String(id));
-      if (rt && rt.points.length >= 2 && map) {
-        const bounds = L.latLngBounds(rt.points.map((p) => [p.lat, p.lng]));
+      const fitPts = rt ? getRoutePathPointsSSOT(rt) : [];
+      if (fitPts.length >= 2 && map) {
+        const bounds = L.latLngBounds(fitPts.map((p) => [p.lat, p.lng]));
         map.fitBounds(bounds, { padding: [50, 50] });
       }
     },
@@ -8124,37 +8284,20 @@
 
       allCandidateRoutes.forEach((rt) => {
         if (rt.id !== 'active-live-route' && isIdHidden(hiddenRouteIds, rt.id)) return;
-        const rPts = Array.isArray(rt.points) ? rt.points : [];
+        const rPts = getRoutePathPointsSSOT(rt);
         if (rPts.length < 2) return;
         const rBounds = L.latLngBounds(rPts.map(p => [parseFloat(p.lat), parseFloat(p.lng)]));
         if (!captureLatLngBounds.intersects(rBounds)) return;
 
-        let totalNm = 0;
-        let totalKm = 0;
-        for (let i = 0; i < rPts.length - 1; i++) {
-          const seg = calculateDistanceHaversine(
-            parseFloat(rPts[i].lat),
-            parseFloat(rPts[i].lng),
-            parseFloat(rPts[i + 1].lat),
-            parseFloat(rPts[i + 1].lng)
-          );
-          totalNm += seg.nm;
-          totalKm += seg.km;
-        }
+        const rMetrics = calculateRouteMetricsSSOT(rPts);
         const firstPt = rPts[0];
         const lastPt = rPts[rPts.length - 1];
-        const directSeg = calculateDistanceHaversine(
-          parseFloat(firstPt.lat),
-          parseFloat(firstPt.lng),
-          parseFloat(lastPt.lat),
-          parseFloat(lastPt.lng)
-        );
 
         detectedRoutes.push({
           id: rt.id,
           name: rt.name || 'RUTE 1',
-          distance_text: formatDynamicDistance(totalNm, totalKm),
-          bearing_text: `${directSeg.bearing}° (${directSeg.headingName})`,
+          distance_text: formatDynamicDistance(rMetrics.totalNmRaw, rMetrics.totalKmRaw),
+          bearing_text: `${rMetrics.bearing}° (${rMetrics.headingName})`,
           speed_text: formatDynamicSpeed(parseFloat(rt.vesselSpeedKnots) || 25),
           waypoints_summary: `Titik A (${decimalToDms(parseFloat(firstPt.lat), parseFloat(firstPt.lng))}) → Titik B (${decimalToDms(parseFloat(lastPt.lat), parseFloat(lastPt.lng))})`,
           start_point: {
@@ -8170,6 +8313,7 @@
             dms: decimalToDms(parseFloat(lastPt.lat), parseFloat(lastPt.lng))
           },
           strokeColor: rt.strokeColor || '#10b981',
+          route_meta: rt.route_meta || null,
           points: rPts.map((p, idx) => ({
             lat: parseFloat(p.lat),
             lng: parseFloat(p.lng),
@@ -8350,8 +8494,13 @@
         }
       });
       (savedRoutes || []).forEach(rt => {
-        if (!isIdHidden(hiddenRouteIds, rt.id) && Array.isArray(rt.points)) {
-          rt.points.forEach(pt => coords.push([parseFloat(pt.lat), parseFloat(pt.lng)]));
+        if (!isIdHidden(hiddenRouteIds, rt.id)) {
+          const pathPts = getRoutePathPointsSSOT(rt);
+          pathPts.forEach(pt => {
+            const lat = parseFloat(pt.lat);
+            const lng = parseFloat(pt.lng);
+            if (!isNaN(lat) && !isNaN(lng)) coords.push([lat, lng]);
+          });
         }
       });
 
@@ -8668,16 +8817,43 @@
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
         ctx.stroke();
 
-        ctx.beginPath();
-        ctx.setLineDash([10, 6]);
-        cPts.forEach((pt, idx) => {
-          if (idx === 0) ctx.moveTo(pt.x, pt.y);
-          else ctx.lineTo(pt.x, pt.y);
-        });
-        ctx.lineWidth = 3.5;
-        ctx.strokeStyle = rColor;
-        ctx.stroke();
-        ctx.setLineDash([]);
+        const meta = (rt.route_meta && typeof rt.route_meta === 'object') ? rt.route_meta : null;
+        if (meta && meta.mode === 'auto_hybrid' && ((Array.isArray(meta.segments) && meta.segments.length >= 2) || typeof meta.splitIndex === 'number')) {
+          const seaColor = rColor.toLowerCase() === '#ea580c' ? '#0284c7' : rColor;
+          const segList = (Array.isArray(meta.segments) && meta.segments.length >= 2)
+            ? meta.segments
+            : [
+                { type: 'land', start_index: 0, end_index: meta.splitIndex },
+                { type: 'sea', start_index: meta.splitIndex, end_index: cPts.length - 1 }
+              ];
+          segList.forEach((seg) => {
+            const sIdx = Math.max(0, Number(seg.start_index) || 0);
+            const eIdx = Math.min(cPts.length - 1, Number(seg.end_index) || (cPts.length - 1));
+            if (eIdx <= sIdx) return;
+            const isSea = seg.type === 'sea';
+            ctx.beginPath();
+            ctx.setLineDash(isSea ? [8, 6] : []);
+            for (let k = sIdx; k <= eIdx; k++) {
+              if (k === sIdx) ctx.moveTo(cPts[k].x, cPts[k].y);
+              else ctx.lineTo(cPts[k].x, cPts[k].y);
+            }
+            ctx.lineWidth = 3.5;
+            ctx.strokeStyle = isSea ? seaColor : rColor;
+            ctx.stroke();
+          });
+          ctx.setLineDash([]);
+        } else {
+          ctx.beginPath();
+          ctx.setLineDash(meta && meta.mode === 'auto_land' ? [] : [10, 6]);
+          cPts.forEach((pt, idx) => {
+            if (idx === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+          });
+          ctx.lineWidth = 3.5;
+          ctx.strokeStyle = rColor;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
 
         // Requirement 7: Titik A ke B pada Jalur Manual (hanya Titik Awal A dan Titik Akhir B, bukan titik keseluruhan jalur)
         const startPt = cPts[0];

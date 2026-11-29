@@ -1523,7 +1523,7 @@ function describeAreaForSru(item) {
   let tugas = `Sektor: ${name}${area ? ` (${area})` : ''}`;
   if (item.route) {
     const r = item.route;
-    const nm = r.totalDistanceNm || RenopsImport.routeLengthNm(r.points || []);
+    const nm = r.totalDistanceNm || RenopsImport.routeLengthNm(r);
     const dist = nm > 0 ? formatRenopsDistanceShort(nm) : '-';
     const speed = r.vesselSpeedKnots ? formatRenopsSpeed(r.vesselSpeedKnots) : '-';
     // Sebelum "Batas Koordinat": baris sesudahnya dibaca BRA sebagai koordinat.

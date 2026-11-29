@@ -75,6 +75,24 @@ class GisApiController extends BaseApiController {
             return true;
         }
 
+        // 7b. Hybrid Land + Sea Auto-Route (Laporan Awal)
+        if ($path === '/gis/auto-route' && $method === 'POST') {
+            self::requireAuth();
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+            try {
+                $result = AutoRouteService::calculate($input);
+                self::json($result, 200);
+            } catch (InvalidArgumentException $e) {
+                self::error($e->getMessage(), 400, 'INVALID_COORDINATES');
+            } catch (Throwable $e) {
+                error_log('QR-SAR AutoRoute Error: ' . $e->getMessage());
+                self::error('Gagal menghitung jalur otomatis.', 500, 'AUTO_ROUTE_FAILED');
+            }
+            return true;
+        }
+
         // 8. Document Map Snapshots (Capture 16:9 for Official Printouts)
         if (self::handleSnapshotsRoute($path, $method, $input)) {
             return true;
