@@ -20,23 +20,36 @@ $envFallbacks = is_array($aiConfig['env_fallbacks'] ?? null) ? $aiConfig['env_fa
 
 <div class="space-y-5">
   <!-- Section 1: Ringkasan Default Aktif & Auto-Fallback -->
-  <section class="bento-card-v1 rounded-2xl p-5 sm:p-6 space-y-4">
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-slate-100 dark:border-slate-800">
-      <div>
-        <h2 class="text-sm font-bold text-slate-900 dark:text-white">Pengaturan Default Asisten AI</h2>
-        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Menentukan API Key dan model utama untuk proses teks AI pada Laporan Awal dan LAPBANG.</p>
+  <section class="adm-panel rounded-2xl p-5 sm:p-6 space-y-5">
+    <div class="flex flex-col md:flex-row md:items-center justify-between gap-3.5 pb-4 border-b border-slate-200/80 dark:border-slate-800">
+      <div class="flex items-start gap-3 min-w-0">
+        <span class="adm-sec-icon" aria-hidden="true">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>
+        </span>
+        <div class="min-w-0">
+          <h2 class="text-sm font-bold text-slate-900 dark:text-white">Pengaturan Default Asisten AI</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Menentukan API Key dan model utama untuk penyusunan teks otomatis Laporan Awal dan LAPBANG.</p>
+        </div>
       </div>
-      <?php if (is_array($activeDefault)): ?>
-        <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs">
-          <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
-          <span class="font-bold text-emerald-700 dark:text-emerald-300"><?= e((string)$activeDefault['provider_label']) ?></span>
-          <span class="font-mono text-[11px] text-slate-600 dark:text-slate-300"><?= e((string)$activeDefault['model']) ?></span>
-        </div>
-      <?php else: ?>
-        <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-700 dark:text-amber-300 font-semibold">
-          <span><?= !empty($envFallbacks) ? 'Memakai Cadangan ' . e(implode(', ', $envFallbacks)) : 'Belum Ada API Key Aktif' ?></span>
-        </div>
-      <?php endif; ?>
+
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <?php if (is_array($activeDefault)): ?>
+          <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs">
+            <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0" aria-hidden="true"></span>
+            <span class="font-bold text-emerald-700 dark:text-emerald-300"><?= e((string)$activeDefault['provider_label']) ?></span>
+            <span class="font-mono text-[11px] text-slate-600 dark:text-slate-300"><?= e((string)$activeDefault['model']) ?></span>
+          </div>
+        <?php else: ?>
+          <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-700 dark:text-amber-300 font-semibold">
+            <span class="w-2 h-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true"></span>
+            <span><?= !empty($envFallbacks) ? 'Memakai Cadangan ' . e(implode(', ', $envFallbacks)) : 'Belum Ada API Key Aktif' ?></span>
+          </div>
+        <?php endif; ?>
+        <span class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 text-[10.5px] font-mono font-semibold text-slate-600 dark:text-slate-300" title="Seluruh API Key dienkripsi di database menggunakan AES-256-GCM">
+          <svg class="w-3 h-3 text-emerald-500" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          AES-256-GCM
+        </span>
+      </div>
     </div>
 
     <form action="<?= BASE_URL ?>/admin.php?tab=ai&action=save_ai_preferences" method="POST" class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
@@ -56,40 +69,64 @@ $envFallbacks = is_array($aiConfig['env_fallbacks'] ?? null) ? $aiConfig['env_fa
         </select>
       </div>
 
-      <div class="lg:col-span-4 flex items-center h-9">
-        <label class="inline-flex items-center gap-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
-          <input type="checkbox" id="chkAiAutoFallback" name="auto_fallback" value="1" <?= $autoFallback ? 'checked' : '' ?> class="w-4 h-4 rounded border-slate-300 dark:border-slate-700 accent-orange-600 cursor-pointer" />
-          <span>Auto-Fallback ke API Key cadangan jika gagal</span>
+      <div class="lg:col-span-4">
+        <label class="adm-subcard rounded-xl px-3.5 h-9 inline-flex items-center gap-2.5 w-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+          <input type="checkbox" id="chkAiAutoFallback" name="auto_fallback" value="1" <?= $autoFallback ? 'checked' : '' ?> class="w-4 h-4 rounded border-slate-300 dark:border-slate-700 accent-orange-600 cursor-pointer shrink-0" />
+          <span class="truncate">Auto-Fallback ke cadangan jika gagal</span>
         </label>
       </div>
 
       <div class="lg:col-span-2 flex justify-end">
-        <button type="submit" id="btnSaveAiPrefs" class="adm-accent-btn w-full sm:w-auto inline-flex items-center justify-center h-9 px-4 rounded-xl font-bold text-xs transition cursor-pointer">
-          Simpan Default
+        <button type="submit" id="btnSaveAiPrefs" class="adm-accent-btn w-full inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-xl font-bold text-xs transition cursor-pointer">
+          <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+          <span>Simpan Default</span>
         </button>
       </div>
     </form>
   </section>
 
   <!-- Section 2: Daftar API Key Tersimpan -->
-  <section class="bento-card-v1 rounded-2xl p-5 sm:p-6 space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-slate-100 dark:border-slate-800">
-      <div>
-        <h2 class="text-sm font-bold text-slate-900 dark:text-white">Daftar API Key Tersimpan</h2>
-        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Simpan lebih dari satu kunci (Google Gemini dan DeepSeek). Kunci dienkripsi aman di basis data.</p>
+  <section class="adm-panel rounded-2xl p-5 sm:p-6 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200/80 dark:border-slate-800">
+      <div class="flex items-start gap-3 min-w-0">
+        <span class="adm-sec-icon adm-sec-icon--sky" aria-hidden="true">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+        </span>
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="text-sm font-bold text-slate-900 dark:text-white">Daftar API Key Tersimpan</h2>
+            <span class="font-mono adm-num text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700/70">
+              <?= count($aiKeys) ?> Profil
+            </span>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Simpan lebih dari satu kunci (Google Gemini dan DeepSeek) untuk ketahanan operasional.</p>
+        </div>
       </div>
-      <button type="button" id="btnResetAiKeyForm" class="adm-ghost-btn inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold transition cursor-pointer">
-        <span>+ Tambah API Key Baru</span>
+
+      <button type="button" id="btnResetAiKeyForm" class="adm-accent-btn btn-open-add-ai-key inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0">
+        <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Tambah API Key Baru</span>
       </button>
     </div>
 
     <?php if (empty($aiKeys)): ?>
-      <div class="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center space-y-1">
-        <p class="text-xs font-bold text-slate-700 dark:text-slate-200">Belum ada profil API Key tersimpan</p>
-        <p class="text-[11px] text-slate-500 dark:text-slate-400">Gunakan formulir di bawah untuk menambahkan API Key Google Gemini atau DeepSeek Anda.</p>
+      <div class="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/30 p-8 text-center space-y-3">
+        <div class="w-11 h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 mx-auto flex items-center justify-center" aria-hidden="true">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+        </div>
+        <div class="space-y-1">
+          <p class="text-xs font-bold text-slate-700 dark:text-slate-200">Belum ada profil API Key tersimpan</p>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 max-w-md mx-auto">Tambahkan API Key Google Gemini atau DeepSeek Anda untuk mengaktifkan penyusunan narasi otomatis.</p>
+        </div>
+        <div>
+          <button type="button" class="adm-accent-soft btn-open-add-ai-key inline-flex items-center gap-1.5 h-9 px-4 rounded-xl text-xs font-bold transition cursor-pointer">
+            <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            <span>Tambah API Key Pertama</span>
+          </button>
+        </div>
       </div>
     <?php else: ?>
-      <div id="aiKeyListContainer" class="space-y-2.5">
+      <div id="aiKeyListContainer" class="space-y-3">
         <?php foreach ($aiKeys as $k):
           $isDef = !empty($k['is_default']);
           $isOn = !empty($k['enabled']);
@@ -97,21 +134,30 @@ $envFallbacks = is_array($aiConfig['env_fallbacks'] ?? null) ? $aiConfig['env_fa
             ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30'
             : 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30';
         ?>
-          <div class="rounded-xl border <?= $isDef ? 'border-orange-500/60 bg-orange-500/[0.04]' : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40' ?> p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3" data-ai-key-card="<?= e((string)$k['id']) ?>">
-            <div class="min-w-0 space-y-1">
-              <div class="flex flex-wrap items-center gap-1.5">
+          <div class="rounded-xl border transition-colors <?= $isDef ? 'border-orange-500/55 bg-orange-500/[0.045] ring-1 ring-orange-500/15' : 'border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-900/40 hover:border-slate-300 dark:hover:border-slate-700' ?> p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5" data-ai-key-card="<?= e((string)$k['id']) ?>">
+            <div class="min-w-0 space-y-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <span class="px-2 py-0.5 rounded-md border text-[10px] font-mono font-bold <?= $provBadgeCls ?>"><?= e((string)$k['provider_badge']) ?></span>
-                <span class="text-xs font-bold text-slate-900 dark:text-white"><?= e((string)$k['label']) ?></span>
+                <span class="text-xs sm:text-[13px] font-bold text-slate-900 dark:text-white"><?= e((string)$k['label']) ?></span>
                 <?php if ($isDef): ?>
-                  <span class="px-2 py-0.5 rounded-md bg-orange-600 text-white text-[10px] font-bold tracking-wide">DEFAULT</span>
+                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-600 text-white text-[10px] font-bold tracking-wide">
+                    <span class="w-1.5 h-1.5 rounded-full bg-white/90" aria-hidden="true"></span>
+                    DEFAULT
+                  </span>
                 <?php endif; ?>
                 <?php if (!$isOn): ?>
                   <span class="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-[10px] font-bold">NONAKTIF</span>
                 <?php endif; ?>
               </div>
-              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                <span>Model: <strong class="text-slate-700 dark:text-slate-200"><?= e((string)$k['model']) ?></strong></span>
-                <span>Kunci: <strong class="text-slate-700 dark:text-slate-200"><?= e((string)$k['masked_key']) ?></strong></span>
+              <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-700/80">
+                  <span class="text-slate-400">Model:</span>
+                  <strong class="text-slate-800 dark:text-slate-100"><?= e((string)$k['model']) ?></strong>
+                </span>
+                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-700/80">
+                  <span class="text-slate-400">Kunci:</span>
+                  <strong class="text-slate-800 dark:text-slate-100"><?= e((string)$k['masked_key']) ?></strong>
+                </span>
                 <span class="ai-test-status text-[11px] font-sans" data-test-status-for="<?= e((string)$k['id']) ?>"></span>
               </div>
             </div>
@@ -128,13 +174,13 @@ $envFallbacks = is_array($aiConfig['env_fallbacks'] ?? null) ? $aiConfig['env_fa
               <?php endif; ?>
 
               <button type="button"
-                class="adm-ghost-btn h-8 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer btn-test-saved-ai-key"
+                class="adm-ghost-btn inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer btn-test-saved-ai-key"
                 data-key-id="<?= e((string)$k['id']) ?>">
                 Uji Koneksi
               </button>
 
               <button type="button"
-                class="adm-ghost-btn h-8 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer btn-edit-ai-key"
+                class="adm-ghost-btn inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer btn-edit-ai-key"
                 data-key-json="<?= e(json_encode([
                   'id' => $k['id'],
                   'label' => $k['label'],
@@ -150,7 +196,7 @@ $envFallbacks = is_array($aiConfig['env_fallbacks'] ?? null) ? $aiConfig['env_fa
               <form action="<?= BASE_URL ?>/admin.php?tab=ai&action=delete_ai_key" method="POST" class="inline form-delete-ai-key" data-delete-label="<?= e((string)$k['label']) ?>">
                 <?= csrfInput() ?>
                 <input type="hidden" name="ai_key_id" value="<?= e((string)$k['id']) ?>" />
-                <button type="submit" class="h-8 px-2.5 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-[11px] font-semibold transition cursor-pointer">
+                <button type="submit" class="h-8 px-2.5 rounded-lg border border-rose-300/90 dark:border-rose-800/90 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-[11px] font-semibold transition cursor-pointer">
                   Hapus
                 </button>
               </form>
@@ -160,88 +206,114 @@ $envFallbacks = is_array($aiConfig['env_fallbacks'] ?? null) ? $aiConfig['env_fa
       </div>
     <?php endif; ?>
   </section>
+</div>
 
-  <!-- Section 3: Formulir Tambah / Edit API Key -->
-  <section id="aiKeyFormSection" class="bento-card-v1 rounded-2xl p-5 sm:p-6 space-y-4">
-    <div class="flex items-center justify-between gap-2 pb-3.5 border-b border-slate-100 dark:border-slate-800">
-      <h2 id="aiFormHeading" class="text-sm font-bold text-slate-900 dark:text-white">Tambah API Key AI</h2>
-      <button type="button" id="btnCancelEditAiKey" class="hidden h-7 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
-        Batal Edit
+<!-- ========================================================================= -->
+<!-- NATIVE MODAL: TAMBAH / EDIT API KEY ASISTEN AI                            -->
+<!-- ========================================================================= -->
+<dialog id="aiKeyFormModal" class="adm-dialog adm-dialog--md" closedby="any" aria-labelledby="aiFormHeading">
+  <div id="aiKeyFormSection" class="flex flex-col max-h-[min(90dvh,760px)] overflow-hidden">
+    <!-- Modal Header -->
+    <div class="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+      <div class="flex items-center gap-3 min-w-0">
+        <span class="adm-sec-icon adm-sec-icon--emerald" aria-hidden="true">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4Z"/></svg>
+        </span>
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 id="aiFormHeading" class="text-sm font-bold text-slate-900 dark:text-white truncate">Tambah API Key AI</h1>
+            <span id="aiFormModeBadge" class="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-500/25">MODE TAMBAH</span>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Uji koneksi terlebih dahulu untuk memastikan model aktif dan kuota tersedia.</p>
+        </div>
+      </div>
+
+      <button type="button" id="btnCloseAiKeyModal" class="adm-dialog-close" aria-label="Tutup jendela tambah atau edit API Key AI">
+        <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
       </button>
     </div>
 
-    <form id="formSaveAiKey" action="<?= BASE_URL ?>/admin.php?tab=ai&action=save_ai_key" method="POST" class="space-y-4">
+    <form id="formSaveAiKey" action="<?= BASE_URL ?>/admin.php?tab=ai&action=save_ai_key" method="POST" class="flex flex-col flex-1 min-h-0 overflow-hidden">
       <?= csrfInput() ?>
       <input type="hidden" id="inputAiKeyId" name="ai_key_id" value="" />
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div class="space-y-1.5">
-          <label for="inputAiLabel" class="block text-xs font-semibold text-slate-700 dark:text-slate-300">Nama / Label Profil <span class="text-rose-500">*</span></label>
-          <input id="inputAiLabel" type="text" name="ai_label" required maxlength="80" placeholder="Contoh: DeepSeek Utama atau Gemini KPP" class="control control-sm w-full font-semibold" />
-        </div>
-
-        <div class="space-y-1.5">
-          <label for="selectAiProvider" class="block text-xs font-semibold text-slate-700 dark:text-slate-300">Provider AI <span class="text-rose-500">*</span></label>
-          <select id="selectAiProvider" name="ai_provider" class="control control-sm w-full font-semibold cursor-pointer">
-            <?php foreach ($aiProviders as $pKey => $pMeta): ?>
-              <option value="<?= e($pKey) ?>"><?= e((string)$pMeta['label']) ?></option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-
-        <div class="space-y-1.5">
-          <div class="flex items-center justify-between gap-2">
-            <label for="selectAiModelPreset" class="block text-xs font-semibold text-slate-700 dark:text-slate-300">Model AI <span class="text-rose-500">*</span></label>
-            <span id="aiModelsLiveBadge" class="hidden text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"></span>
+      <div class="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="space-y-1.5">
+            <label for="inputAiLabel" class="block text-xs font-semibold text-slate-700 dark:text-slate-300">Nama / Label Profil <span class="text-rose-500">*</span></label>
+            <input id="inputAiLabel" type="text" name="ai_label" required maxlength="80" placeholder="Contoh: DeepSeek Utama atau Gemini KPP" class="control control-sm w-full font-semibold" />
           </div>
-          <div class="flex items-center gap-2">
-            <select id="selectAiModelPreset" name="ai_model_preset" class="control control-sm flex-1 min-w-0 font-mono text-xs font-semibold cursor-pointer"></select>
-            <button type="button" id="btnFetchAiModels" class="adm-ghost-btn h-9 px-2.5 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer" title="Ambil seluruh daftar model langsung dari API Key Anda">
-              Muat Model API
-            </button>
+
+          <div class="space-y-1.5">
+            <label for="selectAiProvider" class="block text-xs font-semibold text-slate-700 dark:text-slate-300">Provider AI <span class="text-rose-500">*</span></label>
+            <select id="selectAiProvider" name="ai_provider" class="control control-sm w-full font-semibold cursor-pointer">
+              <?php foreach ($aiProviders as $pKey => $pMeta): ?>
+                <option value="<?= e($pKey) ?>"><?= e((string)$pMeta['label']) ?></option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+
+          <div class="sm:col-span-2 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <label for="selectAiModelPreset" class="block text-xs font-semibold text-slate-700 dark:text-slate-300">Model AI <span class="text-rose-500">*</span></label>
+              <span id="aiModelsLiveBadge" class="hidden text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"></span>
+            </div>
+            <div class="flex items-center gap-2">
+              <select id="selectAiModelPreset" name="ai_model_preset" class="control control-sm flex-1 min-w-0 font-mono text-xs font-semibold cursor-pointer"></select>
+              <button type="button" id="btnFetchAiModels" class="adm-ghost-btn h-9 px-3 rounded-xl text-[11px] font-semibold shrink-0 cursor-pointer" title="Ambil seluruh daftar model langsung dari API Key Anda">
+                Muat Model API
+              </button>
+            </div>
+          </div>
+
+          <div id="wrapAiModelCustom" class="sm:col-span-2 space-y-1.5 hidden">
+            <label for="inputAiModelCustom" class="block text-xs font-semibold text-slate-700 dark:text-slate-300">ID Model Kustom <span class="text-rose-500">*</span></label>
+            <input id="inputAiModelCustom" type="text" name="ai_model_custom" maxlength="80" placeholder="Contoh: gemini-3.8-flash / deepseek-chat" class="control control-sm w-full font-mono text-xs" />
+          </div>
+
+          <div class="sm:col-span-2 space-y-1.5">
+            <label for="inputAiApiKey" class="block text-xs font-semibold text-slate-700 dark:text-slate-300">API Key <span id="aiKeyRequiredMark" class="text-rose-500">*</span></label>
+            <div class="flex items-center gap-2">
+              <input id="inputAiApiKey" type="password" name="ai_api_key" autocomplete="new-password" placeholder="AIzaSy..." class="control control-sm flex-1 font-mono text-xs" />
+              <button type="button" id="btnToggleAiKeyVis" class="adm-ghost-btn h-9 px-3.5 rounded-xl text-xs font-semibold shrink-0 cursor-pointer">Lihat</button>
+            </div>
+            <p id="aiKeyEditHint" class="hidden text-[11px] text-slate-500 dark:text-slate-400 mt-1">Kosongkan bila tidak ingin mengganti API Key yang tersimpan.</p>
           </div>
         </div>
 
-        <div id="wrapAiModelCustom" class="space-y-1.5 hidden">
-          <label for="inputAiModelCustom" class="block text-xs font-semibold text-slate-700 dark:text-slate-300">ID Model Kustom <span class="text-rose-500">*</span></label>
-          <input id="inputAiModelCustom" type="text" name="ai_model_custom" maxlength="80" placeholder="Contoh: gemini-3.8-flash / deepseek-chat" class="control control-sm w-full font-mono text-xs" />
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          <label class="adm-subcard rounded-xl px-3.5 py-2.5 inline-flex items-center gap-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+            <input type="checkbox" id="chkAiSetDefault" name="ai_set_default" value="1" <?= empty($aiKeys) ? 'checked' : '' ?> class="w-4 h-4 rounded border-slate-300 dark:border-slate-700 accent-orange-600 cursor-pointer shrink-0" />
+            <span>Jadikan API Key Default</span>
+          </label>
+
+          <label class="adm-subcard rounded-xl px-3.5 py-2.5 inline-flex items-center gap-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+            <input type="checkbox" id="chkAiEnabled" name="ai_enabled" value="1" checked class="w-4 h-4 rounded border-slate-300 dark:border-slate-700 accent-orange-600 cursor-pointer shrink-0" />
+            <span>Aktif (default / cadangan)</span>
+          </label>
         </div>
 
-        <div class="sm:col-span-2 space-y-1.5">
-          <label for="inputAiApiKey" class="block text-xs font-semibold text-slate-700 dark:text-slate-300">API Key <span id="aiKeyRequiredMark" class="text-rose-500">*</span></label>
-          <div class="flex items-center gap-2">
-            <input id="inputAiApiKey" type="password" name="ai_api_key" autocomplete="new-password" placeholder="AIzaSy..." class="control control-sm flex-1 font-mono text-xs" />
-            <button type="button" id="btnToggleAiKeyVis" class="adm-ghost-btn h-9 px-3 rounded-lg text-xs font-semibold shrink-0 cursor-pointer">Lihat</button>
-          </div>
-          <p id="aiKeyEditHint" class="hidden text-[11px] text-slate-500 dark:text-slate-400 mt-1">Kosongkan bila tidak ingin mengganti API Key yang tersimpan.</p>
-        </div>
+        <div id="aiFormTestResult" class="hidden rounded-xl px-3.5 py-2.5 text-xs font-semibold"></div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-5 pt-1">
-        <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
-          <input type="checkbox" id="chkAiSetDefault" name="ai_set_default" value="1" <?= empty($aiKeys) ? 'checked' : '' ?> class="w-4 h-4 rounded border-slate-300 dark:border-slate-700 accent-orange-600 cursor-pointer" />
-          <span>Jadikan API Key Default</span>
-        </label>
-
-        <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
-          <input type="checkbox" id="chkAiEnabled" name="ai_enabled" value="1" checked class="w-4 h-4 rounded border-slate-300 dark:border-slate-700 accent-orange-600 cursor-pointer" />
-          <span>Aktif (tersedia untuk default / cadangan)</span>
-        </label>
-      </div>
-
-      <div id="aiFormTestResult" class="hidden rounded-xl px-3.5 py-2.5 text-xs font-semibold"></div>
-
-      <div class="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2">
-        <button type="button" id="btnTestFormAiKey" class="adm-ghost-btn inline-flex items-center justify-center h-9 px-4 rounded-xl text-xs font-semibold transition cursor-pointer">
+      <!-- Modal Footer -->
+      <div class="px-5 py-3.5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <button type="button" id="btnTestFormAiKey" class="adm-ghost-btn inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-semibold transition cursor-pointer">
           Uji Koneksi
         </button>
-        <button type="submit" id="btnSubmitAiKey" class="adm-accent-btn inline-flex items-center justify-center h-9 px-5 rounded-xl font-bold text-xs transition cursor-pointer">
-          Simpan API Key
-        </button>
+
+        <div class="flex items-center gap-2">
+          <button type="button" id="btnCancelEditAiKey" class="adm-ghost-btn inline-flex items-center justify-center h-9 px-4 rounded-xl text-xs font-semibold transition cursor-pointer">
+            Batal
+          </button>
+          <button type="submit" id="btnSubmitAiKey" class="adm-accent-btn inline-flex items-center justify-center gap-1.5 h-9 px-5 rounded-xl font-bold text-xs transition cursor-pointer">
+            Simpan API Key
+          </button>
+        </div>
       </div>
     </form>
-  </section>
-</div>
+  </div>
+</dialog>
 
 <script>
 (function() {
@@ -249,9 +321,11 @@ $envFallbacks = is_array($aiConfig['env_fallbacks'] ?? null) ? $aiConfig['env_fa
   const TEST_ENDPOINT = <?= jsonSafe(BASE_URL . '/api/index.php?path=/ai/test-key') ?>;
   const LIST_MODELS_ENDPOINT = <?= jsonSafe(BASE_URL . '/api/index.php?path=/ai/list-models') ?>;
 
+  const aiKeyModal = document.getElementById('aiKeyFormModal');
   const formHeading = document.getElementById('aiFormHeading');
+  const formModeBadge = document.getElementById('aiFormModeBadge');
+  const btnCloseModal = document.getElementById('btnCloseAiKeyModal');
   const btnCancelEdit = document.getElementById('btnCancelEditAiKey');
-  const btnResetNew = document.getElementById('btnResetAiKeyForm');
   const inputId = document.getElementById('inputAiKeyId');
   const inputLabel = document.getElementById('inputAiLabel');
   const selectProvider = document.getElementById('selectAiProvider');
@@ -269,6 +343,35 @@ $envFallbacks = is_array($aiConfig['env_fallbacks'] ?? null) ? $aiConfig['env_fa
   const btnSubmit = document.getElementById('btnSubmitAiKey');
   const btnTestForm = document.getElementById('btnTestFormAiKey');
   const formTestResult = document.getElementById('aiFormTestResult');
+
+  // Progressive light-dismiss fallback for browsers without native dialog[closedby="any"] (e.g. Safari)
+  if (aiKeyModal && !('closedBy' in HTMLDialogElement.prototype)) {
+    let pressedOutside = false;
+    const isOutside = function(e) {
+      const r = aiKeyModal.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    aiKeyModal.addEventListener('pointerdown', function(e) { pressedOutside = isOutside(e); });
+    aiKeyModal.addEventListener('pointerup', function(e) { if (pressedOutside && isOutside(e)) aiKeyModal.close(); });
+  }
+
+  function openAiModal() {
+    if (!aiKeyModal) return;
+    if (typeof aiKeyModal.showModal === 'function') {
+      if (!aiKeyModal.open) aiKeyModal.showModal();
+    } else {
+      aiKeyModal.setAttribute('open', '');
+    }
+  }
+
+  function closeAiModal() {
+    if (!aiKeyModal || !aiKeyModal.open) return;
+    if (typeof aiKeyModal.close === 'function') {
+      aiKeyModal.close();
+    } else {
+      aiKeyModal.removeAttribute('open');
+    }
+  }
 
   function getCsrfToken() {
     const inp = document.querySelector('#formSaveAiKey input[name="csrf_token"]');
@@ -409,8 +512,11 @@ $envFallbacks = is_array($aiConfig['env_fallbacks'] ?? null) ? $aiConfig['env_fa
     chkEnabled.checked = true;
     chkDefault.checked = <?= empty($aiKeys) ? 'true' : 'false' ?>;
     formHeading.textContent = 'Tambah API Key AI';
+    if (formModeBadge) {
+      formModeBadge.textContent = 'MODE TAMBAH';
+      formModeBadge.className = 'px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-500/25';
+    }
     btnSubmit.textContent = 'Simpan API Key';
-    btnCancelEdit.classList.add('hidden');
     formTestResult.classList.add('hidden');
   }
 
@@ -420,16 +526,21 @@ $envFallbacks = is_array($aiConfig['env_fallbacks'] ?? null) ? $aiConfig['env_fa
     selectProvider.value = item.provider || 'gemini';
     populateModels(selectProvider.value, item.model || '');
     inputApiKey.value = '';
+    inputApiKey.type = 'password';
+    if (btnToggleVis) btnToggleVis.textContent = 'Lihat';
     inputApiKey.placeholder = 'Tersimpan: ' + (item.masked_key || '******') + ' (kosongkan jika tetap)';
     keyReqMark.classList.add('hidden');
     keyEditHint.classList.remove('hidden');
     chkDefault.checked = !!item.is_default;
     chkEnabled.checked = !!item.enabled;
     formHeading.textContent = 'Edit API Key: ' + (item.label || '');
+    if (formModeBadge) {
+      formModeBadge.textContent = 'MODE EDIT';
+      formModeBadge.className = 'px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30';
+    }
     btnSubmit.textContent = 'Simpan Perubahan';
-    btnCancelEdit.classList.remove('hidden');
     formTestResult.classList.add('hidden');
-    document.getElementById('aiKeyFormSection').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    openAiModal();
     inputLabel.focus();
     // Muat seluruh daftar model live dari akun API Key tersimpan secara otomatis
     fetchLiveModelsForForm(true);
@@ -470,11 +581,21 @@ $envFallbacks = is_array($aiConfig['env_fallbacks'] ?? null) ? $aiConfig['env_fa
     });
   }
 
-  if (btnCancelEdit) btnCancelEdit.addEventListener('click', resetFormToAdd);
-  if (btnResetNew) btnResetNew.addEventListener('click', function() {
-    resetFormToAdd();
-    document.getElementById('aiKeyFormSection').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    inputLabel.focus();
+  if (btnCloseModal) btnCloseModal.addEventListener('click', closeAiModal);
+  if (btnCancelEdit) btnCancelEdit.addEventListener('click', closeAiModal);
+
+  if (aiKeyModal) {
+    aiKeyModal.addEventListener('close', function() {
+      aiKeyModal.returnValue = '';
+    });
+  }
+
+  document.querySelectorAll('.btn-open-add-ai-key').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      resetFormToAdd();
+      openAiModal();
+      inputLabel.focus();
+    });
   });
 
   document.querySelectorAll('.btn-edit-ai-key').forEach(function(btn) {

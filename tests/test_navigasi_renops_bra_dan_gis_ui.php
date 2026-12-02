@@ -227,9 +227,9 @@ assertCheck(
         && !str_contains($gisViewSrc, 'id="btnStartNewRoute" class="w-full py-2.5')
 );
 
-// 3f. gis_master.js manages floating controls, roving tabindex fallback, Capture Mode dock hiding, and centralized sidebar collapse
+// 3f. gis_master.js manages floating controls, roving tabindex fallback, Capture Mode dock accessibility, and centralized sidebar collapse
 assertCheck(
-    'gis_master.js mengimplementasikan initFloatingMapControls(), setSidebarVisibility(), sinkronisasi #floatingUnitBadge, dan menyembunyikan dock saat Capture Mode',
+    'gis_master.js mengimplementasikan initFloatingMapControls(), setSidebarVisibility(), sinkronisasi #floatingUnitBadge, dan mempertahankan #gisFloatingMapDock aktif saat Capture Mode',
     str_contains($gisJsSrc, 'function initFloatingMapControls()')
         && str_contains($gisJsSrc, 'function setSidebarVisibility(')
         && str_contains($gisJsSrc, 'gis-sidebar-collapsed')
@@ -237,6 +237,29 @@ assertCheck(
         && str_contains($gisJsSrc, 'floatingUnitBadge')
         && str_contains($gisJsSrc, 'gisFloatingMapDock')
         && str_contains($gisJsSrc, "'focusGroup' in HTMLElement.prototype")
+);
+
+// 3g. Floating Capture Studio Card (collapsible, draggable, non-obstructing) & Contextual Floating Bulk Bar (only when checked)
+assertCheck(
+    'views/gis.php menyediakan floating Capture Card yang dapat dilipat/digeser (#btnMinimizeCapturePanel, #captureCompactBar, #capturePanelDragHandle), backdrop & pemilih misi mobile, serta #gisFloatingBulkBar',
+    str_contains($gisViewSrc, 'id="btnMinimizeCapturePanel"')
+        && str_contains($gisViewSrc, 'id="captureCompactBar"')
+        && str_contains($gisViewSrc, 'id="capturePanelDragHandle"')
+        && str_contains($gisViewSrc, 'id="gisFloatingBulkBar"')
+        && str_contains($gisViewSrc, 'id="btnFloatingBulkToggleVis"')
+        && str_contains($gisViewSrc, 'id="btnFloatingBulkDelete"')
+        && str_contains($gisViewSrc, 'id="gisSidebarBackdrop"')
+        && str_contains($gisViewSrc, 'id="selectGisOperasiMobile"')
+        && str_contains($gisViewSrc, 'z-[465]')
+);
+
+assertCheck(
+    'gis_master.js menampilkan floating Hide & Bulk Delete hanya saat ada item/folder dicentang dan menjaga dock Pencarian/Basemap/Unit tidak tersembunyi saat Capture Mode',
+    str_contains($gisJsSrc, 'function updateFloatingBulkActionBar(')
+        && str_contains($gisJsSrc, 'gis-has-floating-bulk')
+        && str_contains($gisJsSrc, 'function setCapturePanelCollapsed(')
+        && str_contains($gisJsSrc, 'is-capture-custom-pos')
+        && !str_contains($gisJsSrc, "if (floatingDock) floatingDock.classList.add('hidden')")
 );
 
 echo "\n=== RINGKASAN: {$passCount} PASS, {$failCount} FAIL ===\n";

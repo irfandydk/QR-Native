@@ -199,6 +199,13 @@ if (!defined('APP_NAME')) {
 function filterTable(inputId, tableId) {
   const input = document.getElementById(inputId);
   if (!input) return;
+  if (window.SaasDataTable) {
+    const inst = window.SaasDataTable.getInstance(tableId);
+    if (inst) {
+      inst.applyFilter(input.value);
+      return;
+    }
+  }
   const filter = input.value.toLowerCase();
   const table = document.getElementById(tableId);
   if (!table) return;

@@ -81,5 +81,25 @@ assertCondition(
     'JS: re-paginasi lembar kertas A4 saat inisialisasi dan setelah penyuntingan bagian'
 );
 
+// Redesign UI/UX responsif & aksesibilitas editor draf RENOPS (tanpa mengubah struktur/logika dokumen SMEAC)
+assertCondition(
+    str_contains($view, 'role="toolbar"')
+    && str_contains($view, 'focusgroup="toolbar wrap"')
+    && str_contains($view, 'id="renopsTocDrawer"')
+    && str_contains($view, '<dialog ')
+    && str_contains($view, 'id="btnMobileTocOpen"')
+    && str_contains($view, 'id="btnDesktopTocToggle"')
+    && str_contains($view, 'id="badgeUnsaved"'),
+    'UI/UX responsif: toolbar aksesibel (role=toolbar + focusgroup), drawer <dialog> mobile, toggle TOC desktop, dan indikator belum disimpan'
+);
+assertCondition(
+    str_contains($js, "'focusGroup' in HTMLElement.prototype")
+    && str_contains($js, 'IntersectionObserver')
+    && str_contains($js, "setAttribute('aria-current', 'true')")
+    && str_contains($js, 'tocDrawer.showModal()')
+    && str_contains($js, 'is-toc-collapsed'),
+    'JS responsif: fallback roving-tabindex, scrollspy aria-current, drawer mobile swipe-to-dismiss, dan collapse TOC desktop'
+);
+
 echo "\nHasil: {$ok}/{$total} lulus.\n";
 exit($ok === $total ? 0 : 1);

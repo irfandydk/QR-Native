@@ -20,9 +20,10 @@
 
   function msg(text, bad) {
     const m = $('#renopsMsg');
+    if (!m) return;
     m.textContent = text;
-    m.className = 'no-print rounded-xl border px-4 py-2 text-xs font-semibold ' +
-      (bad ? 'border-rose-300 bg-rose-50 text-rose-800' : 'border-emerald-300 bg-emerald-50 text-emerald-800');
+    m.className = 'no-print rounded-xl border px-4 py-2.5 text-xs font-semibold ' +
+      (bad ? 'rdoc-msg-err' : 'rdoc-msg-ok');
   }
 
   async function api(method, path, body) {
@@ -130,7 +131,11 @@
     }
   }
 
-  const mark = (sec) => { dirty.add(sec.dataset.sec); };
+  const badgeUnsaved = $('#badgeUnsaved');
+  const syncUnsavedUi = () => {
+    if (badgeUnsaved) badgeUnsaved.classList.toggle('hidden', dirty.size === 0);
+  };
+  const mark = (sec) => { dirty.add(sec.dataset.sec); syncUnsavedUi(); };
   app.addEventListener('input', (ev) => { const s = ev.target.closest && ev.target.closest('[data-sec]'); if (s) mark(s); });
   // Hanya sel/butir yang bisa disunting: tombol "hapus … terpilih" berada di dalam bagian yang sama, dan fokus ke
   // tombol itu tidak boleh menimpa baris/butir terpilih (dulu membuat hapus tidak berfungsi).
@@ -226,6 +231,7 @@
     if (!Number.isInteger(res.rev)) throw new Error('Respons server tidak valid; suntingan belum tentu tersimpan. Muat ulang halaman.');
     rev = res.rev;
     dirty.clear();
+    syncUnsavedUi();
   }
 
   async function reset(key) {
@@ -585,18 +591,181 @@
     });
   });
 
-  // ---- daftar isi ----
-  $$('#renopsToc [data-goto]').forEach((a) => a.addEventListener('click', (ev) => {
+  // ---- daftar isi, scrollspy, drawer mobile, toolbar keyboard, & pintasan ----
+  const prefersReducedMotion = () =>
+    typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const allTocLinks = $$('#renopsToc [data-goto], #renopsMobileToc [data-goto]');
+  const setActiveTocKey = (key) => {
+    allTocLinks.forEach((link) => {
+      const isCurrent = link.dataset.goto === key;
+      if (isCurrent) link.setAttribute('aria-current', 'true');
+      else link.removeAttribute('aria-current');
+    });
+  };
+
+  // Mobile/Tablet <dialog> Navigation Drawer (scroll-snap swipe-to-dismiss + fallbacks)
+  const tocDrawer = $('#renopsTocDrawer');
+  const btnMobileTocOpen = $('#btnMobileTocOpen');
+  const btnMobileTocClose = $('#btnMobileTocClose');
+  let closeTocDrawer = () => {};
+
+  if (tocDrawer && btnMobileTocOpen && typeof tocDrawer.showModal === 'function') {
+    const scroller = $('.rdoc-drawer-scroller', tocDrawer);
+    const sheet = $('.rdoc-drawer-sheet', tocDrawer);
+    if (scroller && sheet) {
+      let drawerOpening = false;
+      const openDrawer = async () => {
+        drawerOpening = true;
+        if (!tocDrawer.open) tocDrawer.showModal();
+        if (!CSS.supports('scroll-initial-target', 'nearest')) {
+          scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'instant' });
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        }
+        scroller.scrollTo({ left: 0, behavior: 'auto' });
+        setTimeout(() => { drawerOpening = false; }, 350);
+      };
+      closeTocDrawer = () => {
+        drawerOpening = false;
+        if (!tocDrawer.open) return;
+        scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'auto' });
+      };
+
+      const visibleThreshold = 1 / Math.max(window.innerWidth || 375, 1);
+      if (typeof IntersectionObserver !== 'undefined') {
+        const drawerObserver = new IntersectionObserver((entries) => {
+          const entry = entries[entries.length - 1];
+          if (!entry) return;
+          if (entry.intersectionRatio < visibleThreshold && tocDrawer.open && !drawerOpening) {
+            tocDrawer.close();
+            btnMobileTocOpen.setAttribute('aria-expanded', 'false');
+          } else if (entry.intersectionRatio >= 0.99) {
+            drawerOpening = false;
+            btnMobileTocOpen.setAttribute('aria-expanded', 'true');
+          }
+        }, { root: tocDrawer, threshold: [visibleThreshold, 1] });
+        drawerObserver.observe(sheet);
+      }
+
+      if (!CSS.supports('animation-timeline: scroll()')) {
+        scroller.addEventListener('scroll', () => {
+          const w = sheet.offsetWidth || 1;
+          const ratio = Math.max(0, Math.min(1, 1 - scroller.scrollLeft / w));
+          tocDrawer.style.setProperty('--drawer-backdrop', String(ratio));
+        }, { passive: true });
+      }
+
+      btnMobileTocOpen.addEventListener('click', openDrawer);
+      if (btnMobileTocClose) btnMobileTocClose.addEventListener('click', closeTocDrawer);
+      tocDrawer.addEventListener('click', (ev) => {
+        if (!sheet.contains(ev.target)) closeTocDrawer();
+      });
+      tocDrawer.addEventListener('cancel', (ev) => {
+        if (ev.cancelable) {
+          ev.preventDefault();
+          closeTocDrawer();
+        }
+      });
+    }
+  }
+
+  let flashTimer = null;
+  allTocLinks.forEach((a) => a.addEventListener('click', (ev) => {
     ev.preventDefault();
-    const t = $(`[data-sec="${a.dataset.goto}"]`, app);
-    if (t) t.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const key = a.dataset.goto;
+    const t = $(`[data-sec="${key}"]`, app);
+    if (a.closest('#renopsMobileToc')) closeTocDrawer();
+    if (!t) return;
+    if (!t.hasAttribute('tabindex')) t.setAttribute('tabindex', '-1');
+    setActiveTocKey(key);
+    t.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
+    $$('.rdoc-jump-flash', app).forEach((el) => el.classList.remove('rdoc-jump-flash'));
+    t.classList.add('rdoc-jump-flash');
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => t.classList.remove('rdoc-jump-flash'), 1100);
   }));
+
+  // Scrollspy otomatis untuk Daftar Isi SMEAC (IntersectionObserver)
+  const tocKeys = Array.from(new Set(allTocLinks.map((a) => a.dataset.goto).filter(Boolean)));
+  if (tocKeys.length) setActiveTocKey(tocKeys[0]);
+  if (typeof IntersectionObserver !== 'undefined' && tocKeys.length) {
+    const trackedSecs = tocKeys.map((k) => $(`[data-sec="${k}"]`, app)).filter(Boolean);
+    if (trackedSecs.length) {
+      const tocObserver = new IntersectionObserver((entries) => {
+        const visible = entries.filter((en) => en.isIntersecting);
+        if (!visible.length) return;
+        visible.sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        const topSec = visible[0].target;
+        if (topSec && topSec.dataset && topSec.dataset.sec) {
+          setActiveTocKey(topSec.dataset.sec);
+        }
+      }, { rootMargin: '-25% 0px -60% 0px', threshold: 0 });
+      trackedSecs.forEach((el) => tocObserver.observe(el));
+    }
+  }
+
+  // Fallback roving-tabindex hanya saat native focusgroup belum didukung browser
+  const actionToolbar = $('#renopsActionToolbar');
+  if (actionToolbar && !('focusGroup' in HTMLElement.prototype)) {
+    const items = $$('button, a[href]', actionToolbar);
+    if (items.length) {
+      items.forEach((el, idx) => { el.tabIndex = idx === 0 ? 0 : -1; });
+      actionToolbar.addEventListener('focusin', (ev) => {
+        const target = ev.target && ev.target.closest ? ev.target.closest('button, a[href]') : null;
+        if (target && items.includes(target)) {
+          items.forEach((el) => { el.tabIndex = el === target ? 0 : -1; });
+        }
+      });
+      actionToolbar.addEventListener('keydown', (ev) => {
+        const rtl = getComputedStyle(actionToolbar).direction === 'rtl';
+        const steps = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 };
+        const current = document.activeElement;
+        const idx = items.indexOf(current);
+        if (idx === -1) return;
+        let nextIdx = -1;
+        if (ev.key in steps) nextIdx = (idx + steps[ev.key] + items.length) % items.length;
+        else if (ev.key === 'Home') nextIdx = 0;
+        else if (ev.key === 'End') nextIdx = items.length - 1;
+        if (nextIdx !== -1) {
+          ev.preventDefault();
+          items.forEach((el, i) => { el.tabIndex = i === nextIdx ? 0 : -1; });
+          items[nextIdx].focus();
+        }
+      });
+    }
+  }
+
+  // Sinkronkan tinggi sticky command bar agar rail Daftar Isi desktop tidak pernah tertindih
+  const cmdBar = $('#renopsCommandBar');
+  if (cmdBar) {
+    const syncBarHeight = () => {
+      app.style.setProperty('--rdoc-bar-h', `${Math.ceil(cmdBar.getBoundingClientRect().height)}px`);
+    };
+    syncBarHeight();
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(syncBarHeight).observe(cmdBar);
+    } else {
+      window.addEventListener('resize', syncBarHeight);
+    }
+  }
+
+  // Pintasan Ctrl+S / Cmd+S untuk menyimpan draf langsung
+  document.addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && String(ev.key || '').toLowerCase() === 's') {
+      const saveBtn = $('#btnSimpanDraf');
+      if (saveBtn && !saveBtn.disabled) {
+        ev.preventDefault();
+        saveBtn.click();
+      }
+    }
+  });
 
   secs().forEach(setup);
   if (typeof window.paginateRenopsSheets === 'function') window.paginateRenopsSheets();
 
   // ---- muat pas lebar: layar saja (@media print & exporter PDF memakai zoom 1); 72px kanan untuk lencana/Reset ----
   const paper = $('#renopsPaper');
+  const zoomPctEl = $('#renopsZoomPct');
   let sheets = paper ? $$('.page-sheet.renops-smeac', paper) : [];
   let widths = [];
   const measureSheets = () => {
@@ -609,11 +778,38 @@
       return w;
     });
   };
-  const fit = () => sheets.forEach((sh, i) => { sh.style.zoom = String(Math.min(1, (paper.clientWidth - 72) / widths[i])); });
+  const fit = () => {
+    sheets.forEach((sh, i) => { sh.style.zoom = String(Math.min(1, (paper.clientWidth - 72) / widths[i])); });
+    if (zoomPctEl && sheets.length && widths[0]) {
+      const pct = Math.round(Math.min(1, (paper.clientWidth - 72) / widths[0]) * 100);
+      zoomPctEl.textContent = `${Math.max(10, pct)}%`;
+    }
+  };
   if (sheets.length) {
     measureSheets();
     fit();
     window.addEventListener('resize', fit);
+  }
+
+  // Toggle collapse panel Daftar Isi di layar desktop (otomatis hitung ulang skala kertas A4)
+  const workspaceEl = $('#renopsWorkspace');
+  const btnDesktopTocToggle = $('#btnDesktopTocToggle');
+  if (workspaceEl && btnDesktopTocToggle) {
+    const applyTocState = (collapsed) => {
+      workspaceEl.classList.toggle('is-toc-collapsed', collapsed);
+      btnDesktopTocToggle.setAttribute('aria-pressed', collapsed ? 'false' : 'true');
+      if (sheets.length) requestAnimationFrame(fit);
+    };
+    try {
+      if (localStorage.getItem('qrsar_renops_toc_collapsed') === '1') {
+        applyTocState(true);
+      }
+    } catch (_) {}
+    btnDesktopTocToggle.addEventListener('click', () => {
+      const next = !workspaceEl.classList.contains('is-toc-collapsed');
+      applyTocState(next);
+      try { localStorage.setItem('qrsar_renops_toc_collapsed', next ? '1' : '0'); } catch (_) {}
+    });
   }
   if (paper && typeof window.paginateRenopsSheets === 'function') {
     const refreshPages = () => setTimeout(() => {

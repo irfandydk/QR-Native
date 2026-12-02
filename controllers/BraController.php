@@ -85,6 +85,12 @@ class BraController extends BaseController {
             return;
         }
 
+        // 5b. Action: Bulk Download PDF Bundle (ZIP / Single PDF, POST + CSRF)
+        if ($action === 'bulk_pdf') {
+            $this->bulkPdf();
+            return;
+        }
+
         // 6. Action: Create or Edit Form
         if ($action === 'create' || $action === 'edit') {
             $this->showForm($action);
@@ -190,9 +196,19 @@ class BraController extends BaseController {
     }
 
     /**
-     * Render dokumen BRA resmi ke stream PDF vektor via Chrome Headless.
+     * Susun nama berkas PDF resmi yang aman dari nomor BRA.
      */
-    protected function outputBraPdf(array $bra, ?string $rawToken = null): void {
+    protected function buildBraPdfFilename(array $bra): string {
+        $rawNo = (string)($bra['no_bra'] ?? 'BRA_SAR');
+        $safeNo = preg_replace('/[^a-zA-Z0-9_\-.]+/', '_', $rawNo);
+        $cleanNo = trim((string)$safeNo, '_');
+        return 'BRA-SAR-' . ($cleanNo !== '' ? $cleanNo : ('DOKUMEN_' . (int)($bra['id_bra'] ?? 0)));
+    }
+
+    /**
+     * Render byte PDF vektor untuk satu dokumen BRA resmi.
+     */
+    protected function renderBraPdfBytes(array $bra, ?string $rawToken = null): ?string {
         $verifyUrl = BraModel::generateVerifyUrl($bra);
         $pdfDownloadUrl = $rawToken !== null
             ? BraModel::generatePublicDocUrl($bra, $rawToken) . '&format=pdf'
@@ -202,12 +218,16 @@ class BraController extends BaseController {
         require VIEWS_DIR . '/bra/public_print.php';
         $html = (string)ob_get_clean();
 
-        $pdfBytes = BraPdfService::renderHtmlToPdf($html);
+        return BraPdfService::renderHtmlToPdf($html);
+    }
+
+    /**
+     * Render dokumen BRA resmi ke stream PDF vektor via Chrome Headless.
+     */
+    protected function outputBraPdf(array $bra, ?string $rawToken = null): void {
+        $pdfBytes = $this->renderBraPdfBytes($bra, $rawToken);
         if ($pdfBytes !== null) {
-            $rawNo = (string)($bra['no_bra'] ?? 'BRA_SAR');
-            $safeNo = preg_replace('/[^a-zA-Z0-9_\-.]+/', '_', $rawNo);
-            $cleanNo = trim((string)$safeNo, '_');
-            $safeName = 'BRA-SAR-' . ($cleanNo !== '' ? $cleanNo : 'DOKUMEN');
+            $safeName = $this->buildBraPdfFilename($bra);
             if (!headers_sent()) {
                 header('Content-Type: application/pdf');
                 header('Content-Disposition: attachment; filename="' . $safeName . '.pdf"');
@@ -224,6 +244,152 @@ class BraController extends BaseController {
         }
         echo json_encode(['success' => false, 'message' => 'ENGINE_UNAVAILABLE']);
         exit;
+    }
+
+    /**
+     * Unduh massal dokumen BRA SAR sebagai PDF tunggal (1 terpilih) atau arsip ZIP (>= 2 terpilih).
+     */
+    protected function bulkPdf(): void {
+        $this->requireLogin();
+
+        $sendJsonError = static function (int $status, string $message): void {
+            http_response_code($status);
+            if (!headers_sent()) {
+                header('Content-Type: application/json; charset=utf-8');
+                header('Cache-Control: no-store');
+            }
+            echo json_encode(['success' => false, 'message' => $message], JSON_UNESCAPED_UNICODE);
+            exit;
+        };
+
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+            $sendJsonError(405, 'Metode tidak diizinkan: unduh massal BRA wajib menggunakan POST.');
+        }
+
+        $csrfToken = $_POST['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null);
+        if (!$this->validateCsrf(is_string($csrfToken) ? $csrfToken : null)) {
+            $sendJsonError(403, 'Token keamanan CSRF tidak valid atau sesi kedaluwarsa.');
+        }
+
+        $rawIds = $_POST['ids'] ?? [];
+        if (is_string($rawIds)) {
+            $rawIds = array_filter(array_map('trim', explode(',', $rawIds)), static fn(string $v): bool => $v !== '');
+        }
+        if (!is_array($rawIds)) {
+            $rawIds = [];
+        }
+
+        $ids = [];
+        foreach ($rawIds as $v) {
+            $id = (int)$v;
+            if ($id > 0 && !in_array($id, $ids, true)) {
+                $ids[] = $id;
+            }
+            if (count($ids) >= 30) {
+                break;
+            }
+        }
+
+        if (empty($ids)) {
+            $sendJsonError(400, 'Pilih minimal 1 dokumen BRA SAR untuk diunduh.');
+        }
+
+        $docs = [];
+        foreach ($ids as $id) {
+            $bra = BraModel::getById($id);
+            if ($bra) {
+                $docs[] = $bra;
+            }
+        }
+
+        if (empty($docs)) {
+            $sendJsonError(404, 'Dokumen BRA SAR yang dipilih tidak ditemukan.');
+        }
+
+        // Lepaskan session lock sebelum rendering Chrome Headless agar tab lain tetap responsif
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+
+        // Jika hanya 1 dokumen terpilih, langsung kirim PDF tanpa membungkus ZIP
+        if (count($docs) === 1) {
+            $single = $docs[0];
+            $pdfBytes = $this->renderBraPdfBytes($single, null);
+            if ($pdfBytes === null) {
+                $sendJsonError(503, 'Mesin pembuat PDF sedang sibuk atau tidak tersedia. Coba beberapa saat lagi.');
+            }
+            $safeName = $this->buildBraPdfFilename($single);
+            if (!headers_sent()) {
+                header('Content-Type: application/pdf');
+                header('Content-Disposition: attachment; filename="' . $safeName . '.pdf"');
+                header('Content-Length: ' . (string)strlen($pdfBytes));
+                header('X-QRSAR-Pdf-Count: 1');
+                header('X-QRSAR-Pdf-Skipped: 0');
+                header('Cache-Control: no-store, no-cache, must-revalidate');
+            }
+            echo $pdfBytes;
+            exit;
+        }
+
+        if (!class_exists('ZipArchive')) {
+            $sendJsonError(503, 'Ekstensi ZipArchive tidak tersedia pada server untuk mengemas arsip ZIP.');
+        }
+
+        $tmpZip = tempnam(sys_get_temp_dir(), 'qrsar_bra_zip_');
+        if ($tmpZip === false) {
+            $sendJsonError(500, 'Gagal menyiapkan berkas sementara untuk arsip ZIP.');
+        }
+
+        $rendered = 0;
+        $skipped = 0;
+        $usedNames = [];
+
+        try {
+            $zip = new ZipArchive();
+            if ($zip->open($tmpZip, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+                $sendJsonError(500, 'Gagal membuat arsip ZIP untuk dokumen BRA SAR.');
+            }
+
+            foreach ($docs as $bra) {
+                $pdfBytes = $this->renderBraPdfBytes($bra, null);
+                if ($pdfBytes === null) {
+                    $skipped++;
+                    continue;
+                }
+                $baseName = $this->buildBraPdfFilename($bra);
+                $entryName = $baseName . '.pdf';
+                $seq = 2;
+                while (isset($usedNames[$entryName])) {
+                    $entryName = $baseName . '_' . $seq . '.pdf';
+                    $seq++;
+                }
+                $usedNames[$entryName] = true;
+                $zip->addFromString($entryName, $pdfBytes);
+                $rendered++;
+            }
+
+            $zip->close();
+
+            if ($rendered === 0 || !is_file($tmpZip) || filesize($tmpZip) === 0) {
+                $sendJsonError(503, 'Mesin pembuat PDF sedang sibuk atau tidak tersedia. Coba beberapa saat lagi.');
+            }
+
+            $zipFilename = 'BRA-SAR-BATCH-' . date('Ymd_His') . '.zip';
+            if (!headers_sent()) {
+                header('Content-Type: application/zip');
+                header('Content-Disposition: attachment; filename="' . $zipFilename . '"');
+                header('Content-Length: ' . (string)filesize($tmpZip));
+                header('X-QRSAR-Pdf-Count: ' . (string)$rendered);
+                header('X-QRSAR-Pdf-Skipped: ' . (string)$skipped);
+                header('Cache-Control: no-store, no-cache, must-revalidate');
+            }
+            readfile($tmpZip);
+            exit;
+        } finally {
+            if (is_file($tmpZip)) {
+                @unlink($tmpZip);
+            }
+        }
     }
 
     /**

@@ -9,6 +9,7 @@ $requiresGis = !empty($useGis) || in_array($currentRoute ?? '', ['gis', 'operasi
 $requiresTacticalGis = $requiresGis && ($currentRoute ?? '') !== 'gis' && ($currentRoute ?? '') !== 'operasi_form';
 $requiresGeodesy = $requiresTacticalGis || ($currentRoute ?? '') === 'operasi_form';
 $requiresQr  = !empty($useQr) || in_array($currentRoute ?? '', ['bra', 'bra_view', 'bra_list', 'bra_form'], true);
+$requiresSaasTable = !empty($useSaasTable) || in_array($currentRoute ?? '', ['bra', 'bra_list', 'master', 'operasi_detail'], true);
 ?>
 </main> <!-- end page-body -->
 
@@ -34,6 +35,9 @@ $requiresQr  = !empty($useQr) || in_array($currentRoute ?? '', ['bra', 'bra_view
 <!-- Core App Scripts -->
 <script src="<?= assetUrl('assets/js/utils/common.js') ?>"></script>
 <script src="<?= assetUrl('assets/js/app.js') ?>"></script>
+<?php if ($requiresSaasTable): ?>
+<script src="<?= assetUrl('assets/js/saas_datatable.js') ?>"></script>
+<?php endif; ?>
 <?php if (($uiTheme ?? ((SettingsModel::getSettings()['ui_theme'] ?? 'klasik'))) === 'minimal'): ?>
 <script src="<?= assetUrl('assets/js/theme-minimal.js') ?>"></script>
 <?php endif; ?>

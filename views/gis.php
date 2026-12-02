@@ -397,6 +397,86 @@ if ($filterMode === 'basemap' || $filterMode === 'dasar') {
     position: absolute;
     right: calc(100% + 0.5rem);
     top: 0;
+    max-width: calc(100dvw - 5rem);
+  }
+
+  /* Sidebar Mobile Backdrop & Contextual Floating Bulk Action Bar */
+  #gisSidebarBackdrop {
+    transition: opacity 200ms ease;
+  }
+  .gis-tab-pane.gis-has-floating-bulk {
+    padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+    scroll-padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  }
+  #gisFloatingBulkBar {
+    position: absolute;
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+    z-index: 30;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    #gisFloatingBulkBar {
+      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+    }
+  }
+
+  /* Floating Capture Control Card (Non-obstructing, Collapsible & Draggable) */
+  #captureControlPanel {
+    position: absolute;
+    z-index: 450;
+    bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+    right: 0.75rem;
+    left: 0.75rem;
+    width: auto;
+    max-width: 26rem;
+    margin-inline: auto;
+  }
+  @media (min-width: 1024px) {
+    #captureControlPanel {
+      left: auto;
+      right: 0.75rem;
+      bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+      width: 21.5rem;
+      max-width: calc(100% - 1.5rem);
+      margin-inline: 0;
+    }
+  }
+  #captureControlPanel.is-capture-custom-pos {
+    margin-inline: 0;
+    right: auto;
+    bottom: auto;
+    width: min(21.5rem, calc(100% - 1.5rem));
+  }
+  #captureControlPanel.is-capture-collapsed #captureControlBody {
+    display: none;
+  }
+  #captureControlPanel:not(.is-capture-collapsed) #captureCompactBar {
+    display: none;
+  }
+  #captureControlPanel .gis-capture-drag-handle {
+    cursor: grab;
+    touch-action: none;
+  }
+  #captureControlPanel .gis-capture-drag-handle:active {
+    cursor: grabbing;
+  }
+  #captureControlBody {
+    max-height: min(52dvh, 430px);
+  }
+  @media (min-width: 1024px) {
+    #captureControlBody {
+      max-height: min(calc(100dvh - 15rem), 520px);
+    }
+  }
+  #gisCoordHud {
+    bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+  }
+  @media (max-width: 1023px) {
+    #gisMapWrapper.is-capture-active #gisCoordHud {
+      opacity: 0;
+      pointer-events: none;
+    }
   }
 </style>
 
@@ -545,11 +625,15 @@ if ($filterMode === 'basemap' || $filterMode === 'dasar') {
   <!-- ========================================== -->
   <div class="flex-1 min-h-0 flex overflow-hidden relative">
 
+    <!-- Mobile Sidebar Dismiss Backdrop (< 768px) -->
+    <div id="gisSidebarBackdrop" class="hidden md:hidden absolute inset-0 z-[415] bg-slate-950/45 backdrop-blur-[1px]" aria-hidden="true"></div>
+
     <!-- LEFT TOOLS PLOTTING PANEL (COLLAPSIBLE & COMPACT) -->
     <div id="gisSidebarPanel" class="gis-sidebar-panel bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-r border-slate-200 dark:border-slate-800 flex flex-col z-10 shadow-lg relative select-none shrink-0">
       
       <!-- Dynamic Operasi / Mode Banner -->
-      <div id="gisSidebarOperasiBanner">
+      <div class="flex items-stretch border-b border-slate-200/80 dark:border-slate-800">
+        <div id="gisSidebarOperasiBanner" class="flex-1 min-w-0">
         <?php if ($filterMode === 'basemap' || $filterMode === 'dasar'): ?>
           <div class="px-3.5 py-2 bg-sky-500/10 border-b border-sky-500/20 flex items-center justify-between text-[11px]">
             <div class="flex items-center gap-2 min-w-0">
@@ -583,6 +667,37 @@ if ($filterMode === 'basemap' || $filterMode === 'dasar') {
             </div>
           </div>
         <?php endif; ?>
+        </div>
+        <button type="button" id="btnCloseSidebarMobile" class="md:hidden shrink-0 inline-flex items-center justify-center w-10 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 cursor-pointer" title="Tutup Panel Tools" aria-label="Tutup Panel Tools Plotting">
+          <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <!-- Mobile Mission Operasi Selector (< 640px, tersinkron 2-arah dengan #selectGisOperasi) -->
+      <div class="sm:hidden px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 flex items-center gap-2">
+        <select
+          id="selectGisOperasiMobile"
+          class="flex-1 min-w-0 h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/80 text-xs font-semibold text-slate-800 dark:text-slate-100 truncate focus:border-orange-500 focus:outline-none cursor-pointer"
+          aria-label="Pilih Misi Operasi SAR (Mobile)"
+        >
+          <option value="basemap" <?= ($filterMode === 'basemap' || $filterMode === 'dasar') ? 'selected' : '' ?>>1. Base Map</option>
+          <option value="all" <?= $filterMode === 'all' ? 'selected' : '' ?>>2. Semua Komponen</option>
+          <optgroup label="3. Operasi Aktif">
+            <?php if (empty($activeOperasiList)): ?>
+              <option value="" disabled>(Tidak ada operasi SAR aktif)</option>
+            <?php else: ?>
+              <?php foreach ($activeOperasiList as $ops): ?>
+                <option value="<?= (int)$ops['id_operasi'] ?>" <?= ($filterMode === 'operasi' && $selectedOperasiId === (int)$ops['id_operasi']) ? 'selected' : '' ?>>
+                  Ops #<?= $ops['id_operasi'] ?> - <?= e(mb_strimwidth($ops['nama_operasi'], 0, 24, '...')) ?>
+                </option>
+              <?php endforeach; ?>
+            <?php endif; ?>
+          </optgroup>
+        </select>
+        <label id="wrapperIncludeBaseMobile" class="items-center gap-1 h-9 px-2.5 rounded-xl border border-orange-500/25 bg-orange-500/10 text-[11px] font-semibold text-orange-700 dark:text-orange-400 select-none cursor-pointer shrink-0 <?= $filterMode === 'operasi' ? 'flex' : 'hidden' ?>">
+          <input type="checkbox" id="checkIncludeBaseMobile" class="rounded border-slate-300 dark:border-slate-600 text-orange-500 focus:ring-orange-500 cursor-pointer" <?= $includeBase ? 'checked' : '' ?>>
+          <span>+Base</span>
+        </label>
       </div>
 
       <!-- 4 Tabs Header (Stable Vertical Rhythm Matching JS Switcher) -->
@@ -1401,14 +1516,36 @@ if ($filterMode === 'basemap' || $filterMode === 'dasar') {
         </div>
       </div>
 
+      <!-- Contextual Floating Bulk Action Bar (Muncul Hanya Saat Titik / Folder / Item Dicentang) -->
+      <div id="gisFloatingBulkBar" role="toolbar" aria-label="Aksi massal item terpilih" aria-live="polite" class="hidden rounded-2xl bg-slate-900/95 dark:bg-slate-800/95 text-white border border-slate-700/80 shadow-2xl backdrop-blur-md px-2.5 py-2">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span id="floatingBulkCount" class="inline-flex items-center px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-300 border border-orange-500/35 font-mono text-[11px] font-bold tabular-nums whitespace-nowrap">0 dipilih</span>
+            <button type="button" id="btnFloatingBulkClear" class="inline-flex items-center justify-center w-6 h-6 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0" title="Batalkan semua centang" aria-label="Batalkan semua centang">
+              <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" id="btnFloatingBulkToggleVis" class="btn-tactile inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-100 border border-slate-600/80 text-[11px] font-bold transition cursor-pointer whitespace-nowrap" title="Sembunyikan atau tampilkan item terpilih">
+              <span id="floatingBulkVisIcon" class="inline-flex items-center" aria-hidden="true"></span>
+              <span id="floatingBulkVisLabel">Sembunyikan</span>
+            </button>
+            <button type="button" id="btnFloatingBulkDelete" class="btn-tactile inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white border border-red-500/40 text-[11px] font-bold transition cursor-pointer whitespace-nowrap" title="Hapus massal item yang dicentang">
+              <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+              <span id="floatingBulkDeleteLabel">Hapus</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
     </div>
 
     <!-- MAP CANVAS (LEAFLET INTERACTIVE FULL VIEWPORT) -->
     <div class="flex-1 h-full relative" id="gisMapWrapper" style="height: 100%; flex: 1;">
-      <div id="gisLeafletMap" class="w-full h-full z-0" style="width: 100%; height: 100%;"></div>
+      <div id="gisLeafletMap" role="region" aria-label="Peta interaktif plotting taktis SAR" class="w-full h-full z-0" style="width: 100%; height: 100%;"></div>
 
-      <!-- Floating Circular Map Controls Dock (Top-Right Vertical Toolbar: Search, Basemap, Unit) -->
-      <div id="gisFloatingMapDock" role="toolbar" aria-orientation="vertical" aria-label="Kontrol Peta Taktis" aria-controls="gisLeafletMap" focusgroup="toolbar wrap block" class="absolute top-3 right-3 z-[405] flex flex-col items-end gap-2">
+      <!-- Floating Circular Map Controls Dock (Top-Right Vertical Toolbar: Search, Basemap, Unit — Tetap Aktif & Bebas Halangan) -->
+      <div id="gisFloatingMapDock" role="toolbar" aria-orientation="vertical" aria-label="Kontrol Peta Taktis" aria-controls="gisLeafletMap" focusgroup="toolbar wrap block" class="absolute top-3 right-3 z-[465] flex flex-col items-end gap-2">
         <!-- 1. Floating Search Control -->
         <div class="relative flex items-center" data-fab-group="search">
           <button
@@ -1633,26 +1770,47 @@ if ($filterMode === 'basemap' || $filterMode === 'dasar') {
         </div>
       </div>
 
-      <!-- Floating Capture Control Panel -->
-      <div id="captureControlPanel" class="absolute top-3 right-3 z-[450] hidden w-[350px] max-w-[92vw] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-emerald-500/40 rounded-2xl shadow-2xl text-slate-800 dark:text-slate-100 overflow-hidden">
-        <!-- Header -->
-        <div class="px-4 py-3 bg-emerald-600 text-white flex items-center justify-between">
-          <div class="flex items-center gap-2.5 min-w-0">
+      <!-- Floating Capture Control Card (Collapsible, Draggable, Bebas Halangan dari Dock Kanan Atas & Layar Kecil) -->
+      <div id="captureControlPanel" class="hidden bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-emerald-500/45 rounded-2xl shadow-2xl text-slate-800 dark:text-slate-100 overflow-hidden">
+        <!-- Header (Draggable Handle + Collapse/Expand + Close) -->
+        <div id="capturePanelDragHandle" class="gis-capture-drag-handle px-3.5 py-2.5 bg-emerald-600 text-white flex items-center justify-between gap-2 select-none" title="Seret untuk memindahkan posisi kartu Capture">
+          <div class="flex items-center gap-2 min-w-0">
             <span class="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
               <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
             </span>
             <div class="min-w-0">
-              <div class="text-xs font-bold uppercase tracking-wider truncate">Capture Peta Dokumen (16:9)</div>
-              <div class="text-[11px] text-emerald-100 font-medium truncate">Otomatis mendeteksi komponen di kotak 16:9</div>
+              <div class="text-xs font-bold uppercase tracking-wider truncate">Capture Peta 16:9</div>
+              <div id="captureHeaderSubtitle" class="text-[10.5px] text-emerald-100 font-medium truncate">Seret kartu atau lipat agar peta leluasa</div>
             </div>
           </div>
-          <button type="button" id="btnCloseCaptureMode" class="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition cursor-pointer shrink-0" title="Tutup Mode Capture" aria-label="Tutup Mode Capture">
-            <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
-          </button>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" id="btnMinimizeCapturePanel" class="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white transition cursor-pointer shrink-0" title="Lipat / Buka Panel Capture" aria-label="Lipat atau buka detail panel Capture" aria-expanded="true" aria-controls="captureControlBody">
+              <svg id="iconCaptureCollapse" class="w-4 h-4 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <button type="button" id="btnCloseCaptureMode" class="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white transition cursor-pointer shrink-0" title="Tutup Mode Capture" aria-label="Tutup Mode Capture">
+              <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Compact Floating Strip (Saat Panel Dilipat — Ringkas di Layar Kecil) -->
+        <div id="captureCompactBar" class="px-3 py-2 flex items-center justify-between gap-2 bg-slate-50/95 dark:bg-slate-900/95 text-xs">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0" aria-hidden="true"></span>
+            <span id="captureCompactSummary" class="font-semibold text-slate-700 dark:text-slate-200 truncate">0 komponen di bingkai</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" id="btnFitCaptureComponentsCompact" class="px-2.5 py-1.5 rounded-lg border border-orange-500/35 bg-orange-500/10 hover:bg-orange-500/20 text-orange-700 dark:text-orange-400 text-[11px] font-bold transition cursor-pointer whitespace-nowrap">
+              Paskan
+            </button>
+            <button type="button" id="btnQuickCaptureSave" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition shadow-xs cursor-pointer whitespace-nowrap">
+              Simpan
+            </button>
+          </div>
         </div>
 
         <!-- Body -->
-        <div class="p-3.5 space-y-3 text-xs max-h-[78vh] overflow-y-auto gis-scrollbar">
+        <div id="captureControlBody" class="p-3.5 space-y-3 text-xs overflow-y-auto gis-scrollbar">
           <!-- 1. Pilih Operasi SAR -->
           <div>
             <div class="field">
@@ -1743,7 +1901,7 @@ if ($filterMode === 'basemap' || $filterMode === 'dasar') {
       </div>
 
       <!-- Bottom Crosshair Coordinate HUD Bar -->
-      <div class="bg-white/95 dark:bg-slate-900/95 text-slate-800 dark:text-slate-100 backdrop-blur-md absolute bottom-3 left-3 z-[400] px-3.5 py-2 rounded-xl border border-slate-200/90 dark:border-slate-700/80 text-[11px] font-mono tabular-nums shadow-lg flex items-center gap-2.5 sm:gap-3 select-none max-w-[calc(100%-1.5rem)]">
+      <div id="gisCoordHud" class="bg-white/95 dark:bg-slate-900/95 text-slate-800 dark:text-slate-100 backdrop-blur-md absolute left-3 z-[400] px-3.5 py-2 rounded-xl border border-slate-200/90 dark:border-slate-700/80 text-[11px] font-mono tabular-nums shadow-lg flex items-center gap-2.5 sm:gap-3 select-none max-w-[calc(100%-1.5rem)] transition-opacity duration-200">
         <div class="flex items-center gap-1.5 min-w-0">
           <span class="text-orange-600 dark:text-orange-400 font-bold shrink-0">Lat/Lng:</span>
           <span id="hudCoordsDecimal" class="truncate">-4.037664, 122.486662</span>

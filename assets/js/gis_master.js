@@ -2440,11 +2440,41 @@
     return null;
   }
 
-  function renderBulkActionToolbarHtml(entityType, items) {
-    const cfg = getBulkEntityConfig(entityType);
-    if (!cfg || !Array.isArray(items) || items.length === 0) return '';
+  function getActiveEntityTypeForTab(tabId = activeTab) {
+    if (tabId === 'tab-points') return 'points';
+    if (tabId === 'tab-polygon') return 'polygons';
+    if (tabId === 'tab-pattern') return 'patterns';
+    if (tabId === 'tab-measure') return 'routes';
+    return 'points';
+  }
+
+  function updateFloatingBulkActionBar(forcedEntityType = null) {
+    const bar = document.getElementById('gisFloatingBulkBar');
+    if (!bar) return;
+
+    const activeEntityType = getActiveEntityTypeForTab(activeTab);
+    if (forcedEntityType && forcedEntityType !== activeEntityType) {
+      return;
+    }
+
+    const cfg = getBulkEntityConfig(activeEntityType);
+    const panes = document.querySelectorAll('#gisSidebarPanel .gis-tab-pane');
+    if (!cfg) {
+      bar.classList.add('hidden');
+      panes.forEach((p) => p.classList.remove('gis-has-floating-bulk'));
+      return;
+    }
+
+    const items = cfg.getItems() || [];
     const selectedItems = items.filter((it) => isIdHidden(cfg.selectedSet, it.id));
     const selCount = selectedItems.length;
+
+    if (selCount === 0) {
+      bar.classList.add('hidden');
+      panes.forEach((p) => p.classList.remove('gis-has-floating-bulk'));
+      return;
+    }
+
     const isAdminUser = !!(initialData && initialData.isAdmin);
     const deletableSelCount = isAdminUser
       ? selCount
@@ -2454,35 +2484,73 @@
           if (cfg.type === 'points' && isPointDeleteLockedForUser(it)) return false;
           return true;
         }).length;
+    const allTargetHidden = selectedItems.every((it) => isIdHidden(cfg.hiddenSet, it.id));
+
+    const countEl = document.getElementById('floatingBulkCount');
+    const clearBtn = document.getElementById('btnFloatingBulkClear');
+    const visBtn = document.getElementById('btnFloatingBulkToggleVis');
+    const visIcon = document.getElementById('floatingBulkVisIcon');
+    const visLabel = document.getElementById('floatingBulkVisLabel');
+    const delBtn = document.getElementById('btnFloatingBulkDelete');
+    const delLabel = document.getElementById('floatingBulkDeleteLabel');
+
+    if (countEl) countEl.textContent = `${selCount} dipilih`;
+    if (visIcon) visIcon.innerHTML = allTargetHidden ? GIS_ICON.eye : GIS_ICON.eyeOff;
+    if (visLabel) visLabel.textContent = allTargetHidden ? 'Tampilkan' : 'Sembunyikan';
+    if (visBtn) {
+      visBtn.title = `${allTargetHidden ? 'Tampilkan' : 'Sembunyikan'} ${selCount} ${cfg.label} terpilih`;
+      visBtn.onclick = () => bulkToggleVisibility(cfg.type);
+    }
+    if (delLabel) {
+      delLabel.textContent = deletableSelCount > 0 ? `Hapus (${deletableSelCount})` : 'Hapus';
+    }
+    if (delBtn) {
+      delBtn.title = `Hapus ${cfg.label} yang dicentang`;
+      delBtn.onclick = () => bulkDeleteSelected(cfg.type);
+      delBtn.className = deletableSelCount > 0
+        ? 'btn-tactile inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white border border-red-500/40 text-[11px] font-bold transition cursor-pointer whitespace-nowrap'
+        : 'btn-tactile inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 border border-slate-700 text-[11px] font-bold transition cursor-pointer whitespace-nowrap';
+    }
+    if (clearBtn) {
+      clearBtn.onclick = () => toggleSelectAll(cfg.type, false);
+    }
+
+    bar.classList.remove('hidden');
+    panes.forEach((p) => {
+      p.classList.toggle('gis-has-floating-bulk', p.id === activeTab);
+    });
+  }
+
+  function renderBulkActionToolbarHtml(entityType, items) {
+    const cfg = getBulkEntityConfig(entityType);
+    if (!cfg || !Array.isArray(items) || items.length === 0) {
+      updateFloatingBulkActionBar(entityType);
+      return '';
+    }
+    const selectedItems = items.filter((it) => isIdHidden(cfg.selectedSet, it.id));
+    const selCount = selectedItems.length;
     const allChecked = selCount > 0 && selCount === items.length;
-    const targetItems = selCount > 0 ? selectedItems : items;
-    const allTargetHidden = targetItems.length > 0 && targetItems.every((it) => isIdHidden(cfg.hiddenSet, it.id));
+
+    updateFloatingBulkActionBar(cfg.type);
 
     return `
-      <div class="flex items-center justify-between gap-1 px-2 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 text-[11px]">
-        <label class="inline-flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200 cursor-pointer select-none whitespace-nowrap" title="Pilih Semua">
+      <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border ${selCount > 0 ? 'border-orange-500/40 bg-orange-500/[0.07] dark:bg-orange-500/10' : 'border-slate-200/90 dark:border-slate-800 bg-white/85 dark:bg-slate-900/80'} text-[11px] transition-colors">
+        <label class="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none whitespace-nowrap" title="Pilih semua ${escapeHtml(cfg.label)}">
           <input type="checkbox" class="rounded border-slate-300 dark:border-slate-700 text-orange-600 focus:ring-orange-500 cursor-pointer"
             ${allChecked ? 'checked' : ''}
             onchange="window.SAR_GIS.toggleSelectAll('${cfg.type}', this.checked)">
-          <span>Semua</span>
-          <span class="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">${selCount}/${items.length}</span>
+          <span>Pilih Semua</span>
+          <span class="font-mono text-[10px] px-1.5 py-0.5 rounded-full ${selCount > 0 ? 'bg-orange-500 text-white font-bold' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'} tabular-nums">${selCount > 0 ? `${selCount}/${items.length}` : items.length}</span>
         </label>
-        <div class="flex items-center gap-1 shrink-0">
+        ${selCount > 0 ? `
           <button type="button"
-            onclick="window.SAR_GIS.bulkToggleVisibility('${cfg.type}')"
-            class="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
-            title="${allTargetHidden ? 'Tampilkan' : 'Sembunyikan'} ${selCount > 0 ? selCount + ' item terpilih' : 'semua item'}">
-            ${allTargetHidden ? GIS_ICON.eye : GIS_ICON.eyeOff}
-            <span>${allTargetHidden ? 'Tampilkan' : 'Sembunyikan'}${selCount > 0 ? ` (${selCount})` : ''}</span>
+            onclick="window.SAR_GIS.toggleSelectAll('${cfg.type}', false)"
+            class="text-[11px] font-semibold text-orange-600 dark:text-orange-400 hover:underline cursor-pointer whitespace-nowrap">
+            Batalkan
           </button>
-          <button type="button"
-            onclick="window.SAR_GIS.bulkDeleteSelected('${cfg.type}')"
-            class="px-2 py-1 rounded-lg border ${deletableSelCount > 0 ? 'border-red-500/40 bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400' : 'border-slate-200 dark:border-slate-800 bg-slate-100/60 dark:bg-slate-900/40 text-slate-400'} font-bold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
-            title="Hapus ${cfg.label} yang dicentang">
-            ${GIS_ICON.trash}
-            <span>Hapus${deletableSelCount > 0 ? ` (${deletableSelCount})` : ''}</span>
-          </button>
-        </div>
+        ` : `
+          <span class="text-[10.5px] text-slate-400 dark:text-slate-500 truncate">Centang untuk sembunyikan / hapus</span>
+        `}
       </div>`;
   }
 
@@ -2490,12 +2558,14 @@
     const cfg = getBulkEntityConfig(entityType);
     const items = g.items || g.points || [];
     const safeKey = escapeHtml(g.key);
-    const allSelected = items.length > 0 && items.every((it) => isIdHidden(cfg.selectedSet, it.id));
+    const selInGroup = items.filter((it) => isIdHidden(cfg.selectedSet, it.id)).length;
+    const allSelected = items.length > 0 && selInGroup === items.length;
+    const partialSelected = selInGroup > 0 && selInGroup < items.length;
     const allHidden = items.length > 0 && items.every((it) => isIdHidden(cfg.hiddenSet, it.id));
     const safeImpGrp = g.isImportGroup ? escapeHtml(g.importGroup || g.label) : '';
 
     return `
-      <div class="w-full flex items-center justify-between gap-1.5 px-2.5 py-2">
+      <div class="w-full flex items-center justify-between gap-1.5 px-2.5 py-2 ${selInGroup > 0 ? 'bg-orange-500/[0.06] dark:bg-orange-500/10 rounded-t-2xl' : ''}">
         <div class="flex items-center gap-2 min-w-0 flex-1">
           <input type="checkbox"
             class="rounded border-slate-300 dark:border-slate-700 text-orange-600 focus:ring-orange-500 shrink-0 cursor-pointer"
@@ -2508,6 +2578,7 @@
             class="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
             aria-expanded="${open}">
             <span class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate">${escapeHtml(g.label)}</span>
+            ${partialSelected ? `<span class="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full bg-orange-500/15 text-orange-600 dark:text-orange-400 shrink-0">${selInGroup}/${items.length}</span>` : ''}
             ${g.isImportGroup ? '<span class="text-[10px] font-bold px-1.5 py-0.2 rounded bg-orange-500/15 text-orange-600 dark:text-orange-400 border border-orange-500/30 shrink-0">KML/KMZ</span>' : ''}
           </button>
         </div>
@@ -2822,6 +2893,7 @@
 
     if (savedPoints.length === 0) {
       listContainer.innerHTML = `<div class="p-4 text-center text-slate-500 text-xs italic">Belum ada titik SAR tersimpan.</div>`;
+      updateFloatingBulkActionBar('points');
       return;
     }
 
@@ -2831,6 +2903,7 @@
 
     if (filteredPoints.length === 0) {
       listContainer.innerHTML = `<div class="p-4 text-center text-slate-500 text-xs italic">Tidak ada titik dalam kategori "${escapeHtml(selectedCat)}".</div>`;
+      updateFloatingBulkActionBar('points');
       return;
     }
 
@@ -2857,7 +2930,7 @@
       // Info tambahan (kategori, operasi, jarak/arah dari Kansar) di tooltip agar kartu cukup satu baris.
       const tip = `${category}${pt.id_operasi ? ` • OPS #${pt.id_operasi}` : ' • Base Map'} • ${dist.nm} NM (${dist.bearing}° ${dist.headingName}) dari Kansar`;
       return `
-        <div class="flex items-center gap-2 px-2 py-1.5 rounded-xl border ${isHidden ? 'opacity-60 bg-slate-100/50 dark:bg-slate-950/40 border-slate-200 dark:border-slate-800/60' : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-orange-500/40'} transition" title="${escapeHtml(tip)}">
+        <div class="flex items-center gap-2 px-2 py-1.5 rounded-xl border ${isSelected ? 'border-orange-500/60 bg-orange-500/[0.06] dark:bg-orange-500/10' : (isHidden ? 'opacity-60 bg-slate-100/50 dark:bg-slate-950/40 border-slate-200 dark:border-slate-800/60' : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-orange-500/40')} transition" title="${escapeHtml(tip)}">
           <input type="checkbox" class="rounded border-slate-300 dark:border-slate-700 text-orange-600 focus:ring-orange-500 shrink-0 cursor-pointer"
             ${isSelected ? 'checked' : ''}
             onclick="event.stopPropagation()"
@@ -3813,6 +3886,7 @@
 
     if (savedPolygons.length === 0) {
       container.innerHTML = `<div class="p-4 text-center text-slate-500 text-xs italic">Belum ada poligon area tersimpan.</div>`;
+      updateFloatingBulkActionBar('polygons');
       return;
     }
 
@@ -5161,6 +5235,7 @@
 
     if (savedPatterns.length === 0) {
       container.innerHTML = `<div class="p-4 text-center text-slate-500 text-xs italic">Belum ada pola pencarian tersimpan.</div>`;
+      updateFloatingBulkActionBar('patterns');
       return;
     }
 
@@ -6362,6 +6437,7 @@
 
     if (savedRoutes.length === 0) {
       container.innerHTML = `<div class="p-4 text-center text-slate-500 text-xs italic">Belum ada rute terukur tersimpan.</div>`;
+      updateFloatingBulkActionBar('routes');
       return;
     }
 
@@ -6626,11 +6702,16 @@
       const btnNewPoly = document.getElementById('btnStartNewPolygon');
       if (btnNewPoly) btnNewPoly.classList.remove('hidden');
     }
+
+    // 6. Sinkronkan floating bulk action bar dengan tab aktif
+    updateFloatingBulkActionBar();
   }
 
   function setSidebarVisibility(visible, invalidate = true) {
     const sidebar = document.getElementById('gisSidebarPanel');
+    const backdrop = document.getElementById('gisSidebarBackdrop');
     const floatingBtn = document.getElementById('btnFloatingOpenSidebar');
+    const btnToggle = document.getElementById('btnToggleGisSidebar');
     const iconClose = document.getElementById('iconSidebarClose');
     const iconOpen = document.getElementById('iconSidebarOpen');
     const label = document.getElementById('labelSidebarToggle');
@@ -6641,21 +6722,28 @@
 
     if (isSidebarVisible) {
       sidebar.classList.remove('gis-sidebar-collapsed');
+      if (backdrop) backdrop.classList.remove('hidden');
       if (floatingBtn) floatingBtn.classList.add('hidden');
       if (iconClose) iconClose.classList.remove('hidden');
       if (iconOpen) iconOpen.classList.add('hidden');
       if (label) label.textContent = 'Sembunyikan Tools';
+      if (btnToggle) btnToggle.setAttribute('aria-expanded', 'true');
     } else {
       sidebar.classList.add('gis-sidebar-collapsed');
+      if (backdrop) backdrop.classList.add('hidden');
       if (floatingBtn) floatingBtn.classList.remove('hidden');
       if (iconClose) iconClose.classList.add('hidden');
       if (iconOpen) iconOpen.classList.remove('hidden');
       if (label) label.textContent = 'Buka Tools Plotting';
+      if (btnToggle) btnToggle.setAttribute('aria-expanded', 'false');
     }
 
     if (invalidate && wasVisible !== isSidebarVisible) {
       setTimeout(() => {
         if (map) map.invalidateSize();
+        if (isCaptureModeActive) {
+          window.dispatchEvent(new Event('resize'));
+        }
       }, 280);
     }
   }
@@ -6663,6 +6751,8 @@
   function initSidebarToggle() {
     const btnToggle = document.getElementById('btnToggleGisSidebar');
     const floatingBtn = document.getElementById('btnFloatingOpenSidebar');
+    const backdrop = document.getElementById('gisSidebarBackdrop');
+    const btnCloseMobile = document.getElementById('btnCloseSidebarMobile');
 
     function toggle() {
       setSidebarVisibility(!isSidebarVisible);
@@ -6670,6 +6760,13 @@
 
     if (btnToggle) btnToggle.addEventListener('click', toggle);
     if (floatingBtn) floatingBtn.addEventListener('click', toggle);
+    if (backdrop) backdrop.addEventListener('click', () => setSidebarVisibility(false));
+    if (btnCloseMobile) btnCloseMobile.addEventListener('click', () => setSidebarVisibility(false));
+
+    // Pada ponsel (< 768px), mulai dalam mode peta penuh agar kanvas langsung lega
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setSidebarVisibility(false, false);
+    }
   }
 
   function closeAllFloatingMapPopovers(restoreFocus = false) {
@@ -7663,7 +7760,9 @@
     focusPoint: (id) => {
       const pt = savedPoints.find((p) => String(p.id) === String(id));
       if (pt && map) {
-        map.flyTo([pt.lat, pt.lng], 14, { duration: 1 });
+        const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduced) map.setView([pt.lat, pt.lng], 14);
+        else map.flyTo([pt.lat, pt.lng], 14, { duration: 1 });
         const marker = pointMarkersMap.get(pt.id) || pointMarkersMap.get(id);
         if (marker) marker.openPopup();
       }
@@ -7867,23 +7966,26 @@
 
   function initOperasiSelector() {
     const sel = document.getElementById('selectGisOperasi');
+    const selMobile = document.getElementById('selectGisOperasiMobile');
     const checkIncludeBase = document.getElementById('checkIncludeBase');
+    const checkIncludeBaseMobile = document.getElementById('checkIncludeBaseMobile');
     const wrapperIncludeBase = document.getElementById('wrapperIncludeBase');
+    const wrapperIncludeBaseMobile = document.getElementById('wrapperIncludeBaseMobile');
     const btnReset = document.getElementById('btnResetGisOperasi');
 
     function updateSelectorUI() {
-      if (wrapperIncludeBase) {
+      [wrapperIncludeBase, wrapperIncludeBaseMobile].forEach((wrap) => {
+        if (!wrap) return;
         if (filterMode === 'operasi') {
-          wrapperIncludeBase.classList.remove('hidden');
-          wrapperIncludeBase.classList.add('flex');
+          wrap.classList.remove('hidden');
+          wrap.classList.add('flex');
         } else {
-          wrapperIncludeBase.classList.remove('flex');
-          wrapperIncludeBase.classList.add('hidden');
+          wrap.classList.remove('flex');
+          wrap.classList.add('hidden');
         }
-      }
-      if (checkIncludeBase) {
-        checkIncludeBase.checked = includeBaseInActive;
-      }
+      });
+      if (checkIncludeBase) checkIncludeBase.checked = includeBaseInActive;
+      if (checkIncludeBaseMobile) checkIncludeBaseMobile.checked = includeBaseInActive;
       if (btnReset) {
         if (filterMode === 'operasi' || filterMode === 'basemap' || filterMode === 'dasar') {
           btnReset.classList.remove('hidden');
@@ -7891,15 +7993,24 @@
           btnReset.classList.add('hidden');
         }
       }
-      if (sel) {
-        if (filterMode === 'basemap' || filterMode === 'dasar') {
-          sel.value = 'basemap';
-        } else if (filterMode === 'all') {
-          sel.value = 'all';
-        } else if (filterMode === 'operasi' && currentOperasiId) {
-          sel.value = String(currentOperasiId);
-        }
-      }
+      const nextVal = (filterMode === 'basemap' || filterMode === 'dasar')
+        ? 'basemap'
+        : (filterMode === 'all' ? 'all' : (filterMode === 'operasi' && currentOperasiId ? String(currentOperasiId) : ''));
+      if (sel && nextVal) sel.value = nextVal;
+      if (selMobile && nextVal) selMobile.value = nextVal;
+    }
+
+    if (selMobile && sel) {
+      selMobile.addEventListener('change', (e) => {
+        sel.value = e.target.value;
+        sel.dispatchEvent(new Event('change'));
+      });
+    }
+    if (checkIncludeBaseMobile && checkIncludeBase) {
+      checkIncludeBaseMobile.addEventListener('change', (e) => {
+        checkIncludeBase.checked = !!e.target.checked;
+        checkIncludeBase.dispatchEvent(new Event('change'));
+      });
     }
 
     if (sel) {
@@ -8020,6 +8131,9 @@
   function initDocumentCaptureUI() {
     const btnToggle = document.getElementById('btnToggleCaptureMode');
     const btnClose = document.getElementById('btnCloseCaptureMode');
+    const btnMinimize = document.getElementById('btnMinimizeCapturePanel');
+    const iconCollapse = document.getElementById('iconCaptureCollapse');
+    const dragHandle = document.getElementById('capturePanelDragHandle');
     const overlay = document.getElementById('captureFrameOverlay');
     const frameBox = document.getElementById('captureFrameBox');
     const panel = document.getElementById('captureControlPanel');
@@ -8028,23 +8142,123 @@
     const refWrapper = document.getElementById('captureReferensiWrapper');
     const selRef = document.getElementById('captureSelectReferensi');
     const btnFit = document.getElementById('btnFitCaptureComponents');
+    const btnFitCompact = document.getElementById('btnFitCaptureComponentsCompact');
     const btnSave = document.getElementById('btnExecuteCaptureSave');
+    const btnQuickSave = document.getElementById('btnQuickCaptureSave');
 
     if (!btnToggle || !overlay || !frameBox || !panel) return;
     // Dokumen RENOPS: Peta Lokasi LKP (RENOPS) 1x per operasi; Peta Rencana Operasi (RENOPS_RENCANA) per hari (id_referensi = id_renops).
     const isPerHari = (j) => j === 'RENOPS_RENCANA';
+    let isCapturePanelCollapsed = false;
+    let hasCustomPanelPos = false;
+
+    function setCapturePanelCollapsed(collapsed, recalc = true) {
+      isCapturePanelCollapsed = !!collapsed;
+      panel.classList.toggle('is-capture-collapsed', isCapturePanelCollapsed);
+      if (btnMinimize) {
+        btnMinimize.setAttribute('aria-expanded', isCapturePanelCollapsed ? 'false' : 'true');
+        btnMinimize.title = isCapturePanelCollapsed ? 'Buka Detail Panel Capture' : 'Lipat Panel Capture';
+      }
+      if (iconCollapse) {
+        iconCollapse.style.transform = isCapturePanelCollapsed ? 'rotate(180deg)' : '';
+      }
+      if (recalc && isCaptureModeActive) {
+        computeCaptureFrameGeometry();
+        detectComponentsInCaptureBox();
+      }
+    }
+
+    function resetCapturePanelPosition() {
+      hasCustomPanelPos = false;
+      panel.classList.remove('is-capture-custom-pos');
+      panel.style.left = '';
+      panel.style.top = '';
+    }
+
+    if (btnMinimize) {
+      btnMinimize.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setCapturePanelCollapsed(!isCapturePanelCollapsed, true);
+      });
+    }
+    if (btnFitCompact) {
+      btnFitCompact.addEventListener('click', () => fitComponentsIntoCaptureBox());
+    }
+    if (btnQuickSave && btnSave) {
+      btnQuickSave.addEventListener('click', () => btnSave.click());
+    }
+
+    // Drag-to-reposition floating capture card (terbatas aman di dalam #gisMapWrapper)
+    if (dragHandle) {
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let initLeft = 0;
+      let initTop = 0;
+      dragHandle.addEventListener('pointerdown', (e) => {
+        if (e.target && e.target.closest && e.target.closest('button')) return;
+        const wrapper = document.getElementById('gisMapWrapper');
+        if (!wrapper) return;
+        const wRect = wrapper.getBoundingClientRect();
+        const pRect = panel.getBoundingClientRect();
+        dragging = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        initLeft = pRect.left - wRect.left;
+        initTop = pRect.top - wRect.top;
+        hasCustomPanelPos = true;
+        panel.classList.add('is-capture-custom-pos');
+        panel.style.left = `${initLeft}px`;
+        panel.style.top = `${initTop}px`;
+        if (typeof dragHandle.setPointerCapture === 'function') {
+          try { dragHandle.setPointerCapture(e.pointerId); } catch (_) {}
+        }
+      });
+      dragHandle.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const wrapper = document.getElementById('gisMapWrapper');
+        if (!wrapper) return;
+        const wRect = wrapper.getBoundingClientRect();
+        const pRect = panel.getBoundingClientRect();
+        const maxLeft = Math.max(8, wRect.width - pRect.width - 8);
+        const maxTop = Math.max(8, wRect.height - pRect.height - 8);
+        const nextLeft = Math.max(8, Math.min(maxLeft, initLeft + (e.clientX - startX)));
+        const nextTop = Math.max(8, Math.min(maxTop, initTop + (e.clientY - startY)));
+        panel.style.left = `${Math.round(nextLeft)}px`;
+        panel.style.top = `${Math.round(nextTop)}px`;
+      });
+      const stopDrag = () => {
+        if (!dragging) return;
+        dragging = false;
+        if (isCaptureModeActive) {
+          computeCaptureFrameGeometry();
+          detectComponentsInCaptureBox();
+        }
+      };
+      dragHandle.addEventListener('pointerup', stopDrag);
+      dragHandle.addEventListener('pointercancel', stopDrag);
+    }
 
     function computeCaptureFrameGeometry() {
       const wrapper = document.getElementById('gisMapWrapper');
       if (!wrapper) return;
       const wRect = wrapper.getBoundingClientRect();
-      const totalW = Math.max(320, wRect.width);
+      const totalW = Math.max(300, wRect.width);
       const totalH = Math.max(240, wRect.height);
 
-      // Reserve space on the right for the control panel on desktop screens
-      const panelWidthReserve = totalW >= 900 ? 370 : 24;
-      const availW = Math.max(260, totalW - panelWidthReserve - 40);
-      const availH = Math.max(180, totalH - 88);
+      // Sisakan ruang bebas untuk dock kanan atas (64px) dan kartu floating capture (saat diperluas & tidak digeser)
+      const isDesktopWide = totalW >= 1024;
+      const reserveRight = isDesktopWide
+        ? ((!isCapturePanelCollapsed && !hasCustomPanelPos) ? 364 : 68)
+        : 64;
+      const reserveBottom = isDesktopWide
+        ? (isCapturePanelCollapsed ? 72 : 34)
+        : (isCapturePanelCollapsed ? 96 : Math.min(260, Math.round(totalH * 0.44)));
+      const reserveTop = 44;
+      const reserveLeft = totalW >= 640 ? 52 : 16;
+
+      const availW = Math.max(200, totalW - reserveRight - reserveLeft - 16);
+      const availH = Math.max(130, totalH - reserveTop - reserveBottom - 16);
 
       // Enforce exact 16:9 aspect ratio
       let boxW = availW;
@@ -8054,8 +8268,10 @@
         boxW = Math.round((boxH * 16) / 9);
       }
 
-      const boxX = Math.max(16, Math.round((totalW - (totalW >= 900 ? 356 : 0) - boxW) / 2));
-      const boxY = Math.max(34, Math.round((totalH - boxH) / 2));
+      const usableW = Math.max(boxW, totalW - reserveRight - reserveLeft);
+      const usableH = Math.max(boxH, totalH - reserveTop - reserveBottom);
+      const boxX = Math.max(reserveLeft, Math.round(reserveLeft + (usableW - boxW) / 2));
+      const boxY = Math.max(reserveTop, Math.round(reserveTop + (usableH - boxH) / 2));
 
       captureBoxRect = { x: boxX, y: boxY, width: boxW, height: boxH };
 
@@ -8340,6 +8556,13 @@
       if (elPolys) elPolys.textContent = String(detectedPolygons.length);
       if (elPats) elPats.textContent = String(detectedPatterns.length);
       if (elRts) elRts.textContent = String(detectedRoutes.length);
+      const compactSummary = document.getElementById('captureCompactSummary');
+      if (compactSummary) {
+        const totalDetected = detectedPoints.length + detectedPolygons.length + detectedPatterns.length + detectedRoutes.length;
+        compactSummary.textContent = totalDetected > 0
+          ? `${totalDetected} komp. (${detectedPoints.length}T • ${detectedPolygons.length}A • ${detectedPatterns.length}P • ${detectedRoutes.length}R)`
+          : '0 komponen di bingkai 16:9';
+      }
 
       const listEl = document.getElementById('captureDetectedList');
       if (listEl) {
@@ -8513,9 +8736,11 @@
         map.setView(coords[0], 13);
       } else if (coords.length > 1) {
         const bounds = L.latLngBounds(coords);
+        const padRight = (window.innerWidth >= 1024 && !isCapturePanelCollapsed && !hasCustomPanelPos) ? 390 : 84;
+        const padBottom = window.innerWidth >= 1024 ? 72 : (isCapturePanelCollapsed ? 112 : 240);
         map.fitBounds(bounds, {
           paddingTopLeft: [60, 60],
-          paddingBottomRight: [window.innerWidth >= 900 ? 410 : 60, 60],
+          paddingBottomRight: [padRight, padBottom],
           maxZoom: 15
         });
       }
@@ -8525,8 +8750,17 @@
     function openCaptureMode(docType = null, refId = null) {
       isCaptureModeActive = true;
       closeAllFloatingMapPopovers(false);
+      // Pertahankan #gisFloatingMapDock (Pencarian, Jenis Peta, Satuan) tetap aktif & dapat diakses saat Capture Mode
       const floatingDock = document.getElementById('gisFloatingMapDock');
-      if (floatingDock) floatingDock.classList.add('hidden');
+      if (floatingDock) floatingDock.classList.remove('hidden');
+      const mapWrap = document.getElementById('gisMapWrapper');
+      if (mapWrap) mapWrap.classList.add('is-capture-active');
+      if (window.innerWidth < 768) {
+        setSidebarVisibility(false, false);
+      }
+      resetCapturePanelPosition();
+      // Pada layar kecil (< 768px), mulai dalam mode ringkas agar bingkai 16:9 & peta tidak terhalang
+      setCapturePanelCollapsed(window.innerWidth < 768, false);
       overlay.classList.remove('hidden');
       panel.classList.remove('hidden');
       btnToggle.classList.remove('bg-emerald-600');
@@ -8557,6 +8791,9 @@
       isCaptureModeActive = false;
       overlay.classList.add('hidden');
       panel.classList.add('hidden');
+      resetCapturePanelPosition();
+      const mapWrap = document.getElementById('gisMapWrapper');
+      if (mapWrap) mapWrap.classList.remove('is-capture-active');
       const floatingDock = document.getElementById('gisFloatingMapDock');
       if (floatingDock) floatingDock.classList.remove('hidden');
       btnToggle.classList.remove('bg-amber-600', 'ring-2', 'ring-amber-300');
@@ -9266,6 +9503,7 @@
     }
     window.addEventListener('resize', () => {
       if (isCaptureModeActive) {
+        if (hasCustomPanelPos) resetCapturePanelPosition();
         detectComponentsInCaptureBox();
       }
     });

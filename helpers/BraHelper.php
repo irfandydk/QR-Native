@@ -438,4 +438,76 @@ class BraHelper {
         $words = preg_split('/\s+/', trim($combined), -1, PREG_SPLIT_NO_EMPTY);
         return is_array($words) ? count($words) : 0;
     }
+
+    /**
+     * Format tanggal ringkas BRA SAR untuk kolom tabel (contoh: "20 Nov 2026")
+     * beserta sort timestamp kronologis yang akurat.
+     *
+     * @return array{label:string, timestamp:int}
+     */
+    public static function formatShortDate(?string $tanggalWaktu, ?string $createdAt = null): array {
+        static $shortMonths = [
+            1 => 'Jan', 2 => 'Feb', 3 => 'Mar', 4 => 'Apr', 5 => 'Mei', 6 => 'Jun',
+            7 => 'Jul', 8 => 'Agu', 9 => 'Sep', 10 => 'Okt', 11 => 'Nov', 12 => 'Des',
+        ];
+        static $monthLookup = [
+            'januari' => 1, 'january' => 1, 'jan' => 1,
+            'februari' => 2, 'february' => 2, 'feb' => 2, 'pebruari' => 2,
+            'maret' => 3, 'march' => 3, 'mar' => 3, 'mrt' => 3,
+            'april' => 4, 'apr' => 4,
+            'mei' => 5, 'may' => 5,
+            'juni' => 6, 'june' => 6, 'jun' => 6,
+            'juli' => 7, 'july' => 7, 'jul' => 7,
+            'agustus' => 8, 'august' => 8, 'agu' => 8, 'agt' => 8, 'agust' => 8, 'aug' => 8,
+            'september' => 9, 'sep' => 9, 'sept' => 9,
+            'oktober' => 10, 'october' => 10, 'okt' => 10, 'oct' => 10,
+            'november' => 11, 'nopember' => 11, 'nov' => 11, 'nop' => 11,
+            'desember' => 12, 'december' => 12, 'des' => 12, 'dec' => 12,
+        ];
+
+        $createdTs = ($createdAt !== null && trim($createdAt) !== '') ? strtotime($createdAt) : false;
+        $timeSuffix = $createdTs !== false ? date('H:i:s', $createdTs) : '00:00:00';
+        $raw = trim((string)$tanggalWaktu);
+
+        if ($raw !== '') {
+            // Pola umum: "Jumat, 20 November 2026" atau "20 Nov 2026"
+            if (preg_match('/(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})/u', $raw, $m)) {
+                $day = (int)$m[1];
+                $mKey = strtolower($m[2]);
+                $year = (int)$m[3];
+                if (isset($monthLookup[$mKey]) && checkdate($monthLookup[$mKey], $day, $year)) {
+                    $mNum = $monthLookup[$mKey];
+                    $iso = sprintf('%04d-%02d-%02d %s', $year, $mNum, $day, $timeSuffix);
+                    return [
+                        'label' => $day . ' ' . $shortMonths[$mNum] . ' ' . $year,
+                        'timestamp' => (int)(strtotime($iso) ?: 0),
+                    ];
+                }
+            }
+            // Fallback ISO / tanggal standar PHP
+            $parsedTs = strtotime($raw);
+            if ($parsedTs !== false) {
+                $mNum = (int)date('n', $parsedTs);
+                $day = (int)date('j', $parsedTs);
+                $year = (int)date('Y', $parsedTs);
+                $iso = sprintf('%04d-%02d-%02d %s', $year, $mNum, $day, $timeSuffix);
+                return [
+                    'label' => $day . ' ' . $shortMonths[$mNum] . ' ' . $year,
+                    'timestamp' => (int)(strtotime($iso) ?: $parsedTs),
+                ];
+            }
+        }
+
+        if ($createdTs !== false) {
+            $mNum = (int)date('n', $createdTs);
+            $day = (int)date('j', $createdTs);
+            $year = (int)date('Y', $createdTs);
+            return [
+                'label' => $day . ' ' . $shortMonths[$mNum] . ' ' . $year,
+                'timestamp' => (int)$createdTs,
+            ];
+        }
+
+        return ['label' => '-', 'timestamp' => 0];
+    }
 }
