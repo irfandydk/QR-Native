@@ -86,7 +86,12 @@ class AuthController extends BaseController {
 
             $res = AuthHelper::login($username, $password);
             if ($res['success']) {
-                unset($_SESSION['login_old_username'], $_SESSION['login_error_shake']);
+                unset(
+                    $_SESSION['login_old_username'],
+                    $_SESSION['login_error_shake'],
+                    $_SESSION['login_last_locked_username'],
+                    $_SESSION['login_idle_timeout']
+                );
                 $rawRedirect = $_SESSION['redirect_url'] ?? (BASE_URL . '/index.php');
                 unset($_SESSION['redirect_url']);
 
@@ -111,15 +116,31 @@ class AuthController extends BaseController {
                 exit;
             } else {
                 $errMsg = (string)($res['error'] ?? $res['message'] ?? 'Password-nya belum cocok, coba lagi atau hubungi admin.');
+                $isLocked = !empty($res['locked']) && (int)($res['retry_after'] ?? 0) > 0;
+                $retryAfter = $isLocked ? (int)$res['retry_after'] : 0;
+                $lockScope = $isLocked ? (string)($res['lock_scope'] ?? 'account') : 'none';
+                $lockedUsername = $isLocked ? (string)($res['locked_username'] ?? '') : '';
+
+                if ($isLocked && $lockScope === 'account' && $lockedUsername !== '') {
+                    $_SESSION['login_last_locked_username'] = $lockedUsername;
+                }
+
                 if ($isJson) {
                     $challenge = AuthHelper::getAdminResetChallenge();
+                    if ($isLocked && !headers_sent()) {
+                        header('Retry-After: ' . $retryAfter);
+                    }
                     $this->sendJson([
                         'success' => false,
                         'error' => $errMsg,
+                        'locked' => $isLocked,
+                        'retry_after' => $retryAfter,
+                        'lock_scope' => $lockScope,
+                        'locked_username' => $lockedUsername,
                         'admin_reset_required' => !empty($res['admin_reset_required']),
                         'admin_reset_username' => $challenge ? (string)($challenge['username'] ?? '') : null,
                         'csrf_token' => csrfToken(),
-                    ], 401);
+                    ], $isLocked ? 429 : 401);
                 }
 
                 $_SESSION['login_old_username'] = $username;
@@ -129,15 +150,27 @@ class AuthController extends BaseController {
             }
         }
 
-        // GET: render login view (termasuk state tantangan secret word Admin & username terakhir bila gagal)
+        // GET: render login view (termasuk state tantangan secret word Admin, username terakhir & kunci throttle aktif)
         $oldUsername = (string)($_SESSION['login_old_username'] ?? '');
         $loginErrorShake = !empty($_SESSION['login_error_shake']);
+        $lastLockedUsername = (string)($_SESSION['login_last_locked_username'] ?? '');
         unset($_SESSION['login_old_username'], $_SESSION['login_error_shake']);
+
+        $throttleHint = $oldUsername !== '' ? $oldUsername : $lastLockedUsername;
+        $throttleState = AuthHelper::getLoginPageThrottleState($throttleHint);
+        if (!empty($throttleState['locked'])) {
+            if (($throttleState['scope'] ?? '') === 'account' && $oldUsername === '' && !empty($throttleState['username'])) {
+                $oldUsername = (string)$throttleState['username'];
+            }
+        } else {
+            unset($_SESSION['login_last_locked_username']);
+        }
 
         $this->render('auth/login', [
             'adminResetChallenge' => AuthHelper::getAdminResetChallenge(),
             'oldUsername' => $oldUsername,
             'loginErrorShake' => $loginErrorShake,
+            'throttleState' => $throttleState,
         ], ['layout' => 'none']);
     }
 

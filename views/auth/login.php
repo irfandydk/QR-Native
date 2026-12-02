@@ -17,12 +17,37 @@ if (!defined('APP_NAME')) {
 }
 
 $error = getFlash('error');
+$notice = getFlash('info') ?: getFlash('warning');
 $success = getFlash('success');
+$isIdleTimeout = !empty($_SESSION['login_idle_timeout']) || isset($_GET['timeout']);
+unset($_SESSION['login_idle_timeout']);
+
+if (empty($notice) && $isIdleTimeout) {
+    $notice = 'Demi keamanan, sesi Anda berakhir otomatis karena tidak ada aktivitas selama 2 jam. Silakan masuk kembali untuk melanjutkan.';
+}
 if (empty($success) && isset($_GET['logout'])) {
     $success = 'Anda telah berhasil keluar dari sesi sistem.';
 }
+
 $oldUsername = isset($oldUsername) && is_string($oldUsername) ? $oldUsername : '';
-$loginErrorShake = !empty($loginErrorShake) || !empty($error);
+// Efek getar & sorotan merah sandi HANYA untuk kegagalan autentikasi nyata, bukan redirect timeout/belum login
+$loginErrorShake = !empty($loginErrorShake);
+
+if (!$loginErrorShake && $error === 'Sesi login diperlukan untuk mengakses sistem ini.') {
+    if (empty($notice)) {
+        $notice = 'Silakan masuk terlebih dahulu untuk melanjutkan ke halaman yang Anda tuju.';
+    }
+    $error = null;
+}
+
+$throttleState = (isset($throttleState) && is_array($throttleState))
+    ? $throttleState
+    : ['locked' => false, 'retry_after' => 0, 'unlock_at' => 0, 'scope' => 'none', 'username' => '', 'message' => null];
+$isInitiallyLocked = !empty($throttleState['locked']) && (int)($throttleState['retry_after'] ?? 0) > 0;
+$initialLockRetry = $isInitiallyLocked ? max(1, (int)$throttleState['retry_after']) : 0;
+$initialLockScope = $isInitiallyLocked ? (string)($throttleState['scope'] ?? 'account') : 'none';
+$initialLockUser = $isInitiallyLocked ? (string)($throttleState['username'] ?? '') : '';
+$initialLockMmSs = sprintf('%02d:%02d', intdiv($initialLockRetry, 60), $initialLockRetry % 60);
 
 $appSettings = SettingsModel::getSettings();
 $uiTheme = (($appSettings['ui_theme'] ?? 'klasik') === 'minimal') ? 'minimal' : 'klasik';
@@ -34,6 +59,8 @@ $dashHeroUrl = assetUrl('assets/images/dashboard/hero-sar-ops.jpg');
 $adminResetChallenge = isset($adminResetChallenge) && is_array($adminResetChallenge)
     ? $adminResetChallenge
     : AuthHelper::getAdminResetChallenge();
+
+$shouldMarkPasswordInvalid = $loginErrorShake && !$isInitiallyLocked && $oldUsername !== '' && empty($adminResetChallenge);
 
 $hourNow = (int)date('G');
 $timeGreeting = match (true) {
@@ -251,8 +278,12 @@ $timeGreeting = match (true) {
       color: var(--text-muted);
       opacity: 0.68;
     }
-    .login-input:hover {
+    .login-input:hover:not(:disabled) {
       border-color: color-mix(in srgb, var(--primary) 42%, var(--login-input-border));
+    }
+    .login-input:disabled {
+      opacity: 0.62;
+      cursor: not-allowed;
     }
     .login-input:focus-visible {
       outline: 2px solid var(--primary);
@@ -313,6 +344,18 @@ $timeGreeting = match (true) {
       box-shadow: 0 2px 10px rgba(5, 150, 105, 0.32), 0 14px 28px -10px rgba(5, 150, 105, 0.55) !important;
       cursor: default;
     }
+    .login-submit-btn[data-state="locked"] {
+      background-color: #64748b !important;
+      color: #f8fafc !important;
+      opacity: 0.9;
+      box-shadow: none !important;
+      cursor: not-allowed;
+    }
+    html.dark .login-submit-btn[data-state="locked"] {
+      background-color: #334155 !important;
+      color: #cbd5e1 !important;
+      border-color: rgba(148, 163, 184, 0.25);
+    }
     .login-submit-btn .btn-state-layer {
       display: inline-flex;
       align-items: center;
@@ -321,10 +364,16 @@ $timeGreeting = match (true) {
     }
     .login-submit-btn[data-state="idle"] .btn-state-loading,
     .login-submit-btn[data-state="idle"] .btn-state-success,
+    .login-submit-btn[data-state="idle"] .btn-state-locked,
     .login-submit-btn[data-state="loading"] .btn-state-idle,
     .login-submit-btn[data-state="loading"] .btn-state-success,
+    .login-submit-btn[data-state="loading"] .btn-state-locked,
     .login-submit-btn[data-state="success"] .btn-state-idle,
-    .login-submit-btn[data-state="success"] .btn-state-loading {
+    .login-submit-btn[data-state="success"] .btn-state-loading,
+    .login-submit-btn[data-state="success"] .btn-state-locked,
+    .login-submit-btn[data-state="locked"] .btn-state-idle,
+    .login-submit-btn[data-state="locked"] .btn-state-loading,
+    .login-submit-btn[data-state="locked"] .btn-state-success {
       display: none;
     }
 
@@ -685,12 +734,50 @@ $timeGreeting = match (true) {
               </p>
             </div>
 
+            <!-- Polite Informational Notice Banner (Session Idle 2h / Login Prompt — No Shake, No Red Ring) -->
+            <div
+              id="loginNoticeBanner"
+              role="status"
+              aria-live="polite"
+              class="<?= ($notice && !$isInitiallyLocked) ? 'flex' : 'hidden' ?> mb-5 items-start gap-2.5 rounded-xl border border-amber-200/90 bg-amber-50/90 px-3.5 py-3 text-xs sm:text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/12 dark:text-amber-200"
+            >
+              <svg class="w-4 h-4 mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <span id="loginNoticeText" class="leading-relaxed"><?= $notice ? htmlspecialchars($notice, ENT_QUOTES, 'UTF-8') : '' ?></span>
+            </div>
+
+            <!-- Realtime Security Cooldown / Lockout Banner (Prevents Repeated Attempts While Counting Down) -->
+            <div
+              id="loginLockoutBanner"
+              role="status"
+              class="<?= $isInitiallyLocked ? 'flex' : 'hidden' ?> mb-5 items-start gap-3 rounded-xl border border-amber-300/90 bg-amber-50 px-3.5 py-3 text-xs sm:text-sm text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-100"
+            >
+              <svg class="w-4 h-4 mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <div class="min-w-0 flex-1 space-y-1">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <p id="loginLockoutTitle" class="font-semibold text-amber-950 dark:text-amber-100">
+                    Percobaan masuk dibatasi sementara
+                  </p>
+                  <span
+                    id="loginLockoutTimer"
+                    aria-live="off"
+                    class="inline-flex items-center rounded-lg bg-amber-200/80 dark:bg-amber-500/25 px-2 py-0.5 text-xs font-bold tabular-nums text-amber-950 dark:text-amber-100"
+                  ><?= e($initialLockMmSs) ?></span>
+                </div>
+                <p id="loginLockoutText" class="text-xs leading-relaxed text-amber-900/90 dark:text-amber-200/90">
+                  <?= $isInitiallyLocked ? htmlspecialchars((string)($throttleState['message'] ?? ''), ENT_QUOTES, 'UTF-8') : '' ?>
+                </p>
+                <p id="loginLockoutHint" class="<?= ($isInitiallyLocked && $initialLockScope === 'account') ? '' : 'hidden ' ?>text-[11px] text-amber-800/85 dark:text-amber-300/85">
+                  Menggunakan akun lain? Anda tetap dapat mengganti nama pengguna di bawah.
+                </p>
+              </div>
+            </div>
+
             <!-- Inline Human-Friendly Error Alert (Never resets username) -->
             <div
               id="loginErrorBanner"
               role="alert"
               aria-live="assertive"
-              class="<?= $error ? 'flex' : 'hidden' ?> mb-5 items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-xs sm:text-sm text-red-700 dark:border-red-500/35 dark:bg-red-500/12 dark:text-red-300"
+              class="<?= ($error && !$isInitiallyLocked) ? 'flex' : 'hidden' ?> mb-5 items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-xs sm:text-sm text-red-700 dark:border-red-500/35 dark:bg-red-500/12 dark:text-red-300"
             >
               <svg class="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
               <span id="loginErrorText"><?= $error ? htmlspecialchars($error, ENT_QUOTES, 'UTF-8') : '' ?></span>
@@ -724,7 +811,8 @@ $timeGreeting = match (true) {
                     class="login-input"
                     placeholder="Masukkan nama pengguna"
                     required
-                    <?= $oldUsername === '' ? 'autofocus' : '' ?>
+                    <?= ($oldUsername === '' && !($isInitiallyLocked && $initialLockScope === 'ip') && empty($adminResetChallenge)) ? 'autofocus' : '' ?>
+                    <?= ($isInitiallyLocked && $initialLockScope === 'ip') ? 'disabled' : '' ?>
                     autocomplete="username"
                     spellcheck="false"
                     autocorrect="off"
@@ -755,20 +843,22 @@ $timeGreeting = match (true) {
                     type="password"
                     name="password"
                     id="passwordInput"
-                    class="login-input !pr-11<?= $loginErrorShake ? ' login-input-auth-error' : '' ?>"
+                    class="login-input !pr-11<?= $shouldMarkPasswordInvalid ? ' login-input-auth-error' : '' ?>"
                     placeholder="Masukkan kata sandi"
                     required
-                    <?= $oldUsername !== '' ? 'autofocus' : '' ?>
+                    <?= ($oldUsername !== '' && !$isInitiallyLocked && empty($adminResetChallenge)) ? 'autofocus' : '' ?>
+                    <?= $isInitiallyLocked ? 'disabled' : '' ?>
                     autocomplete="current-password"
                     enterkeyhint="done"
-                    aria-invalid="<?= $loginErrorShake ? 'true' : 'false' ?>"
+                    aria-invalid="<?= $shouldMarkPasswordInvalid ? 'true' : 'false' ?>"
                     data-error="password-error"
                   >
                   <button
                     type="button"
                     onclick="togglePassVisibility()"
                     id="btnTogglePassword"
-                    class="login-pass-toggle absolute inset-y-0 right-0 flex items-center justify-center w-10 rounded-r-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                    <?= $isInitiallyLocked ? 'disabled' : '' ?>
+                    class="login-pass-toggle absolute inset-y-0 right-0 flex items-center justify-center w-10 rounded-r-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     title="Tampilkan / Sembunyikan Kata Sandi"
                     aria-label="Tampilkan kata sandi"
                     aria-pressed="false"
@@ -788,13 +878,14 @@ $timeGreeting = match (true) {
                 </p>
               </div>
 
-              <!-- 3-State Submit CTA: Idle -> Loading -> Checkmark Success -->
+              <!-- 4-State Submit CTA: Idle -> Loading -> Checkmark Success / Locked Cooldown -->
               <div class="pt-1.5">
                 <button
                   type="submit"
                   id="btnLoginSubmit"
-                  data-state="idle"
+                  data-state="<?= $isInitiallyLocked ? 'locked' : 'idle' ?>"
                   aria-busy="false"
+                  <?= $isInitiallyLocked ? 'disabled aria-disabled="true"' : '' ?>
                   class="login-submit-btn w-full inline-flex items-center justify-center rounded-xl py-3 px-4 text-sm font-semibold tracking-wide cursor-pointer"
                 >
                   <span class="btn-state-layer btn-state-idle">
@@ -808,6 +899,10 @@ $timeGreeting = match (true) {
                   <span class="btn-state-layer btn-state-success">
                     <svg class="login-check-icon w-5 h-5 text-white shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path class="login-check-path" d="M5 12.5 9.8 17.3 19 8"/></svg>
                     <span>Berhasil masuk</span>
+                  </span>
+                  <span class="btn-state-layer btn-state-locked">
+                    <svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                    <span>Tunggu <span id="btnLockCountdown" class="tabular-nums font-bold"><?= e($initialLockMmSs) ?></span></span>
                   </span>
                 </button>
               </div>
@@ -1000,7 +1095,16 @@ $timeGreeting = match (true) {
       const formCard = document.getElementById('loginFormCard');
       const usernameInput = document.getElementById('usernameInput');
       const passwordInput = document.getElementById('passwordInput');
+      const btnTogglePassword = document.getElementById('btnTogglePassword');
       const btnSubmit = document.getElementById('btnLoginSubmit');
+      const btnLockCountdown = document.getElementById('btnLockCountdown');
+      const noticeBanner = document.getElementById('loginNoticeBanner');
+      const noticeText = document.getElementById('loginNoticeText');
+      const lockoutBanner = document.getElementById('loginLockoutBanner');
+      const lockoutTitle = document.getElementById('loginLockoutTitle');
+      const lockoutTimerEl = document.getElementById('loginLockoutTimer');
+      const lockoutTextEl = document.getElementById('loginLockoutText');
+      const lockoutHintEl = document.getElementById('loginLockoutHint');
       const errorBanner = document.getElementById('loginErrorBanner');
       const errorText = document.getElementById('loginErrorText');
       const successBanner = document.getElementById('loginSuccessBanner');
@@ -1014,10 +1118,91 @@ $timeGreeting = match (true) {
       const dashHeroPreloadUrl = <?= jsonSafe($dashHeroUrl) ?>;
       const defaultErrorMsg = 'Password-nya belum cocok, coba lagi atau hubungi admin.';
       const timeGreeting = <?= jsonSafe($timeGreeting) ?>;
+      const initialThrottleState = <?= jsonSafe([
+        'locked' => $isInitiallyLocked,
+        'retry_after' => $initialLockRetry,
+        'scope' => $initialLockScope,
+        'username' => $initialLockUser,
+        'message' => $isInitiallyLocked ? (string)($throttleState['message'] ?? '') : '',
+      ]) ?>;
+      const initialLoginErrorShake = <?= $loginErrorShake ? 'true' : 'false' ?>;
+      const initialIsIdleTimeout = <?= $isIdleTimeout ? 'true' : 'false' ?>;
       let isSubmitting = false;
+
+      // Single polite live-region announcer (avoids per-second screen-reader spam)
+      const statusAnnouncer = document.createElement('div');
+      statusAnnouncer.setAttribute('aria-live', 'polite');
+      statusAnnouncer.setAttribute('aria-atomic', 'true');
+      statusAnnouncer.className = 'visually-hidden';
+      document.body.appendChild(statusAnnouncer);
+      let statusAnnounceTimer = null;
+
+      function announceStatusOnce(message) {
+        if (!message) return;
+        clearTimeout(statusAnnounceTimer);
+        statusAnnouncer.textContent = '';
+        statusAnnounceTimer = setTimeout(function() {
+          statusAnnouncer.textContent = String(message);
+        }, 120);
+      }
 
       function prefersReducedMotion() {
         return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      }
+
+      function formatCountdownMmSs(totalSec) {
+        const safe = Math.max(0, Math.floor(Number(totalSec) || 0));
+        const mins = Math.floor(safe / 60);
+        const secs = safe % 60;
+        return String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+      }
+
+      function formatCountdownVerbose(totalSec) {
+        const safe = Math.max(0, Math.floor(Number(totalSec) || 0));
+        const mins = Math.floor(safe / 60);
+        const secs = safe % 60;
+        if (mins > 0 && secs > 0) {
+          return mins + ' menit ' + secs + ' detik';
+        }
+        if (mins > 0) {
+          return mins + ' menit';
+        }
+        return secs + ' detik';
+      }
+
+      function showNoticeBanner(message) {
+        if (!noticeBanner || !noticeText || !message) return;
+        noticeText.textContent = String(message);
+        noticeBanner.classList.remove('hidden');
+        noticeBanner.classList.add('flex');
+      }
+
+      function hideNoticeBanner() {
+        if (!noticeBanner) return;
+        noticeBanner.classList.add('hidden');
+        noticeBanner.classList.remove('flex');
+      }
+
+      function hideErrorBanner() {
+        if (!errorBanner) return;
+        errorBanner.classList.add('hidden');
+        errorBanner.classList.remove('flex');
+      }
+
+      function shakeLoginCard() {
+        if (!formCard) return;
+        formCard.classList.remove('is-shaking');
+        void formCard.offsetWidth;
+        formCard.classList.add('is-shaking');
+        var clearShake = function() {
+          formCard.classList.remove('is-shaking');
+        };
+        var anims = typeof formCard.getAnimations === 'function' ? formCard.getAnimations() : [];
+        if (anims.length > 0 && !prefersReducedMotion()) {
+          formCard.addEventListener('animationend', clearShake, { once: true });
+        } else {
+          setTimeout(clearShake, 480);
+        }
       }
 
       // 1. Password Visibility Toggle (keyboard accessible with aria-pressed sync)
@@ -1177,61 +1362,250 @@ $timeGreeting = match (true) {
         }, true);
       }
 
-      // 5. Button 3-State Controller (idle | loading | success)
+      // 5. Button 4-State Controller (idle | loading | success | locked)
       function setButtonState(state) {
         if (!btnSubmit) return;
         btnSubmit.setAttribute('data-state', state);
         if (state === 'loading') {
           btnSubmit.disabled = true;
           btnSubmit.setAttribute('aria-busy', 'true');
+          btnSubmit.removeAttribute('aria-disabled');
         } else if (state === 'success') {
           btnSubmit.disabled = true;
           btnSubmit.setAttribute('aria-busy', 'false');
+          btnSubmit.removeAttribute('aria-disabled');
+        } else if (state === 'locked') {
+          btnSubmit.disabled = true;
+          btnSubmit.setAttribute('aria-busy', 'false');
+          btnSubmit.setAttribute('aria-disabled', 'true');
         } else {
           btnSubmit.disabled = false;
           btnSubmit.setAttribute('aria-busy', 'false');
+          btnSubmit.removeAttribute('aria-disabled');
         }
       }
 
-      // 6. Error Micro-Interaction: Subtle Shake + Focus & Select Password (Keep Username)
+      // 5b. Realtime Login Throttle Lockout Engine (Drift-free countdown + submit lock + Posko multi-account support)
+      const lockoutState = {
+        active: false,
+        scope: 'none',
+        username: '',
+        unlockAtMs: 0,
+        lastSec: -1,
+        timerId: null,
+        hasAdminResetNote: false
+      };
+
+      function getRemainingLockoutSeconds() {
+        if (!lockoutState.active) return 0;
+        return Math.max(0, Math.ceil((lockoutState.unlockAtMs - Date.now()) / 1000));
+      }
+
+      function isCurrentlyLockedForInput() {
+        if (!lockoutState.active || getRemainingLockoutSeconds() <= 0) {
+          return false;
+        }
+        if (lockoutState.scope === 'ip') {
+          return true;
+        }
+        const currentUser = usernameInput ? usernameInput.value.trim().toLowerCase() : '';
+        if (!lockoutState.username) {
+          return true;
+        }
+        return currentUser === lockoutState.username;
+      }
+
+      function buildLockoutDescription(remSec) {
+        const readable = formatCountdownVerbose(remSec);
+        const prefix = lockoutState.scope === 'ip'
+          ? 'Terlalu banyak percobaan masuk gagal dari jaringan Anda.'
+          : 'Terlalu banyak percobaan masuk gagal untuk akun ini.';
+        let msg = prefix + ' Demi keamanan, silakan tunggu ' + readable + ' sebelum mencoba kembali.';
+        if (lockoutState.hasAdminResetNote) {
+          msg += ' Anda tetap dapat mereset kata sandi administrator melalui panel kata rahasia di bawah.';
+        }
+        return msg;
+      }
+
+      function applyLockControls(lockedNow, lockUsernameToo) {
+        if (usernameInput) {
+          usernameInput.disabled = !!lockUsernameToo;
+        }
+        if (passwordInput) {
+          passwordInput.disabled = !!lockedNow;
+          if (lockedNow) {
+            passwordInput.classList.remove('login-input-auth-error');
+            passwordInput.setAttribute('aria-invalid', 'false');
+          }
+        }
+        if (btnTogglePassword) {
+          btnTogglePassword.disabled = !!lockedNow;
+        }
+        if (!isSubmitting) {
+          setButtonState(lockedNow ? 'locked' : 'idle');
+        }
+      }
+
+      function renderLockoutTick() {
+        if (!lockoutState.active) return;
+        const remSec = getRemainingLockoutSeconds();
+        if (remSec <= 0) {
+          clearLoginLockout(true);
+          return;
+        }
+        const lockedForCurrent = isCurrentlyLockedForInput();
+        const mmss = formatCountdownMmSs(remSec);
+
+        if (remSec !== lockoutState.lastSec) {
+          lockoutState.lastSec = remSec;
+          if (btnLockCountdown) btnLockCountdown.textContent = mmss;
+          if (lockoutTimerEl) lockoutTimerEl.textContent = mmss;
+          if (lockoutTextEl) lockoutTextEl.textContent = buildLockoutDescription(remSec);
+        }
+
+        if (lockedForCurrent) {
+          if (lockoutTitle) {
+            lockoutTitle.textContent = lockoutState.scope === 'ip'
+              ? 'Akses masuk dibatasi sementara'
+              : 'Percobaan masuk dibatasi sementara';
+          }
+          if (lockoutHintEl) {
+            lockoutHintEl.classList.toggle('hidden', lockoutState.scope !== 'account');
+          }
+          if (lockoutBanner) {
+            lockoutBanner.classList.remove('hidden');
+            lockoutBanner.classList.add('flex');
+          }
+          hideErrorBanner();
+          hideNoticeBanner();
+          applyLockControls(true, lockoutState.scope === 'ip');
+        } else {
+          if (lockoutBanner) {
+            lockoutBanner.classList.add('hidden');
+            lockoutBanner.classList.remove('flex');
+          }
+          applyLockControls(false, false);
+        }
+      }
+
+      function clearLoginLockout(showReadyNotice) {
+        if (lockoutState.timerId !== null) {
+          clearInterval(lockoutState.timerId);
+          lockoutState.timerId = null;
+        }
+        const wasLockedForCurrent = lockoutState.active && (
+          lockoutState.scope === 'ip'
+          || !lockoutState.username
+          || (usernameInput && usernameInput.value.trim().toLowerCase() === lockoutState.username)
+        );
+        lockoutState.active = false;
+        lockoutState.scope = 'none';
+        lockoutState.username = '';
+        lockoutState.unlockAtMs = 0;
+        lockoutState.lastSec = -1;
+        lockoutState.hasAdminResetNote = false;
+
+        if (lockoutBanner) {
+          lockoutBanner.classList.add('hidden');
+          lockoutBanner.classList.remove('flex');
+        }
+        applyLockControls(false, false);
+
+        if (showReadyNotice && wasLockedForCurrent) {
+          const readyMsg = 'Masa tunggu selesai. Silakan coba masuk kembali.';
+          showNoticeBanner(readyMsg);
+          announceStatusOnce(readyMsg);
+
+          // Jangan rebut fokus bila Admin sedang mengetik kata rahasia reset
+          const activeEl = document.activeElement;
+          const typingSecretReset = !!(adminResetCard && activeEl && adminResetCard.contains(activeEl));
+          if (!typingSecretReset) {
+            requestAnimationFrame(function() {
+              if (usernameInput && usernameInput.value.trim() === '') {
+                usernameInput.focus({ preventScroll: true });
+              } else if (passwordInput) {
+                passwordInput.focus({ preventScroll: true });
+              }
+            });
+          }
+        }
+      }
+
+      function startLoginLockoutCountdown(retryAfterSec, scope, lockedUsername, customMessage, announceNow) {
+        const secs = Math.max(1, Math.round(Number(retryAfterSec) || 0));
+        if (lockoutState.timerId !== null) {
+          clearInterval(lockoutState.timerId);
+          lockoutState.timerId = null;
+        }
+
+        if (successBanner) {
+          successBanner.classList.add('hidden');
+        }
+
+        lockoutState.active = true;
+        lockoutState.scope = (scope === 'ip') ? 'ip' : 'account';
+        lockoutState.username = lockoutState.scope === 'account'
+          ? String(lockedUsername || '').trim().toLowerCase()
+          : '';
+        lockoutState.unlockAtMs = Date.now() + secs * 1000;
+        lockoutState.lastSec = -1;
+        lockoutState.hasAdminResetNote = !!(customMessage && String(customMessage).indexOf('kata rahasia') !== -1);
+
+        renderLockoutTick();
+
+        if (announceNow) {
+          announceStatusOnce(buildLockoutDescription(secs));
+        }
+
+        lockoutState.timerId = setInterval(renderLockoutTick, 250);
+      }
+
+      if (usernameInput) {
+        usernameInput.addEventListener('input', function() {
+          if (lockoutState.active && lockoutState.scope === 'account') {
+            renderLockoutTick();
+          }
+        });
+      }
+
+      document.addEventListener('visibilitychange', function() {
+        if (!document.hidden && lockoutState.active) {
+          renderLockoutTick();
+        }
+      });
+
+      // 6. Error Micro-Interaction: Subtle Shake + Smart Focus (Password when Username filled, Username when empty)
       function triggerAuthErrorFeedback(message, focusSelectPassword) {
         if (successBanner) {
           successBanner.classList.add('hidden');
         }
+        hideNoticeBanner();
         if (errorBanner && errorText) {
           errorText.textContent = message || defaultErrorMsg;
           errorBanner.classList.remove('hidden');
           errorBanner.classList.add('flex');
         }
 
-        if (passwordInput) {
+        const hasUsername = !!(usernameInput && usernameInput.value.trim() !== '');
+        if (passwordInput && hasUsername && !passwordInput.disabled) {
           passwordInput.classList.add('login-input-auth-error');
           passwordInput.setAttribute('aria-invalid', 'true');
         }
 
-        if (formCard) {
-          formCard.classList.remove('is-shaking');
-          void formCard.offsetWidth;
-          formCard.classList.add('is-shaking');
-          var clearShake = function() {
-            formCard.classList.remove('is-shaking');
-          };
-          var anims = typeof formCard.getAnimations === 'function' ? formCard.getAnimations() : [];
-          if (anims.length > 0 && !prefersReducedMotion()) {
-            formCard.addEventListener('animationend', clearShake, { once: true });
-          } else {
-            setTimeout(clearShake, 480);
-          }
-        }
+        shakeLoginCard();
 
-        if (focusSelectPassword && passwordInput) {
+        if (focusSelectPassword) {
           requestAnimationFrame(function() {
-            passwordInput.focus({ preventScroll: true });
-            if (typeof passwordInput.select === 'function' && passwordInput.value.length > 0) {
-              passwordInput.select();
-              try {
-                passwordInput.setSelectionRange(0, passwordInput.value.length);
-              } catch (_) {}
+            if (hasUsername && passwordInput && !passwordInput.disabled) {
+              passwordInput.focus({ preventScroll: true });
+              if (typeof passwordInput.select === 'function' && passwordInput.value.length > 0) {
+                passwordInput.select();
+                try {
+                  passwordInput.setSelectionRange(0, passwordInput.value.length);
+                } catch (_) {}
+              }
+            } else if (usernameInput && !usernameInput.disabled) {
+              usernameInput.focus({ preventScroll: true });
             }
           });
         }
@@ -1296,7 +1670,7 @@ $timeGreeting = match (true) {
       // 8. Enhanced AJAX Submit (Fallback to native POST automatically if Fetch unavailable)
       if (loginForm && btnSubmit && typeof window.fetch === 'function') {
         loginForm.addEventListener('submit', async function(e) {
-          if (isSubmitting) {
+          if (isSubmitting || isCurrentlyLockedForInput()) {
             e.preventDefault();
             return;
           }
@@ -1305,6 +1679,7 @@ $timeGreeting = match (true) {
           }
           e.preventDefault();
           isSubmitting = true;
+          hideNoticeBanner();
           setButtonState('loading');
 
           try {
@@ -1332,6 +1707,7 @@ $timeGreeting = match (true) {
             }
 
             if (response.ok && data && data.success) {
+              clearLoginLockout(false);
               setButtonState('success');
               const targetUrl = (data.redirect && typeof data.redirect === 'string')
                 ? data.redirect
@@ -1340,9 +1716,8 @@ $timeGreeting = match (true) {
               return;
             }
 
-            // Failed authentication: keep username, shake form, focus + select password
+            // Failed authentication or rate-limit lockout
             isSubmitting = false;
-            setButtonState('idle');
 
             if (data && data.admin_reset_required && adminResetCard) {
               if (adminResetUsernameLabel && data.admin_reset_username) {
@@ -1351,10 +1726,27 @@ $timeGreeting = match (true) {
               adminResetCard.classList.remove('hidden');
             }
 
-            triggerAuthErrorFeedback(
-              (data && data.error) ? String(data.error) : defaultErrorMsg,
-              !(data && data.admin_reset_required)
-            );
+            const retryAfterSec = Number((data && data.retry_after) || response.headers.get('Retry-After') || 0);
+            if ((response.status === 429 || (data && data.locked)) && retryAfterSec > 0) {
+              const scope = (data && data.lock_scope) ? String(data.lock_scope) : 'account';
+              const lockedUser = (data && data.locked_username)
+                ? String(data.locked_username)
+                : (usernameInput ? usernameInput.value.trim() : '');
+              startLoginLockoutCountdown(
+                retryAfterSec,
+                scope,
+                lockedUser,
+                (data && data.error) ? String(data.error) : '',
+                true
+              );
+              shakeLoginCard();
+            } else {
+              setButtonState('idle');
+              triggerAuthErrorFeedback(
+                (data && data.error) ? String(data.error) : defaultErrorMsg,
+                !(data && data.admin_reset_required)
+              );
+            }
 
             if (data && data.admin_reset_required) {
               const secretInput = document.getElementById('adminSecretWordInput');
@@ -1364,17 +1756,25 @@ $timeGreeting = match (true) {
             }
           } catch (_) {
             isSubmitting = false;
-            setButtonState('idle');
-            triggerAuthErrorFeedback('Koneksi ke server terganggu. Coba beberapa saat lagi.', true);
+            if (isCurrentlyLockedForInput()) {
+              renderLockoutTick();
+            } else {
+              setButtonState('idle');
+              triggerAuthErrorFeedback('Koneksi ke server terganggu. Coba beberapa saat lagi.', true);
+            }
           }
         });
 
-        // Restore button & layout state on bfcache navigation
+        // Restore button & layout state on bfcache navigation (respecting active lockout)
         window.addEventListener('pageshow', function() {
           isSubmitting = false;
           document.body.classList.remove('is-morphing-to-dashboard');
           if (greetingPane) greetingPane.style.viewTransitionName = '';
-          setButtonState('idle');
+          if (lockoutState.active) {
+            renderLockoutTick();
+          } else {
+            setButtonState('idle');
+          }
         });
       }
 
@@ -1382,10 +1782,55 @@ $timeGreeting = match (true) {
         const cur = localStorage.getItem('qr_sar_theme') || document.documentElement.getAttribute('data-theme') || 'dark';
         updateLoginThemeUI(cur);
 
-        // Non-AJAX POST fallback error feedback: shake + focus password while preserving username
-        <?php if ($error): ?>
-          triggerAuthErrorFeedback(<?= jsonSafe($error) ?>, <?= empty($adminResetChallenge) ? 'true' : 'false' ?>);
-        <?php endif; ?>
+        // Bersihkan query ?timeout=1 agar refresh berikutnya tidak memutar ulang banner timeout
+        if (initialIsIdleTimeout && window.history && typeof window.history.replaceState === 'function') {
+          try {
+            const cleanUrl = new URL(window.location.href);
+            if (cleanUrl.searchParams.has('timeout')) {
+              cleanUrl.searchParams.delete('timeout');
+              window.history.replaceState({}, document.title, cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+            }
+          } catch (_) {}
+        }
+
+        const hasVisibleAdminReset = !!(adminResetCard && !adminResetCard.classList.contains('hidden'));
+
+        // Pulihkan countdown realtime lockout bila masih aktif pasca-refresh atau fallback non-AJAX
+        if (initialThrottleState && initialThrottleState.locked && Number(initialThrottleState.retry_after) > 0) {
+          startLoginLockoutCountdown(
+            Number(initialThrottleState.retry_after),
+            String(initialThrottleState.scope || 'account'),
+            String(initialThrottleState.username || ''),
+            String(initialThrottleState.message || ''),
+            false
+          );
+          if (initialLoginErrorShake) {
+            shakeLoginCard();
+          }
+          if (hasVisibleAdminReset) {
+            const secretInput = document.getElementById('adminSecretWordInput');
+            if (secretInput) requestAnimationFrame(function() { secretInput.focus({ preventScroll: true }); });
+          }
+        } else if (initialLoginErrorShake && <?= $error ? 'true' : 'false' ?>) {
+          // Non-AJAX POST fallback error feedback: hanya shake & fokus sandi bila benar-benar gagal autentikasi
+          triggerAuthErrorFeedback(<?= jsonSafe($error ?: '') ?>, !hasVisibleAdminReset);
+        } else if (hasVisibleAdminReset) {
+          const secretInput = document.getElementById('adminSecretWordInput');
+          if (secretInput) requestAnimationFrame(function() { secretInput.focus({ preventScroll: true }); });
+        } else {
+          // Kondisi normal / idle timeout 2 jam / redirect halaman terproteksi:
+          // pastikan input sandi bersih dan fokus aktif diarahkan ke kolom username
+          if (passwordInput) {
+            passwordInput.classList.remove('login-input-auth-error');
+            passwordInput.setAttribute('aria-invalid', 'false');
+          }
+          if (usernameInput && !usernameInput.disabled && usernameInput.value.trim() === '') {
+            requestAnimationFrame(function() {
+              usernameInput.focus({ preventScroll: true });
+            });
+          }
+        }
+
         <?php if ($success): ?>
           if (typeof showToast === 'function') {
             showToast(<?= jsonSafe($success) ?>, 'success');

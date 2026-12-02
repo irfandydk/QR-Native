@@ -283,12 +283,14 @@ if (!empty($_SESSION['user_id'])) {
         }
         session_destroy();
         session_start();
+        $idleNotice = 'Demi keamanan, sesi Anda berakhir otomatis karena tidak ada aktivitas selama 2 jam. Silakan masuk kembali untuk melanjutkan.';
         $_SESSION['flash'] = [
-            'type' => 'error',
-            'message' => 'Sesi Anda telah kedaluwarsa karena tidak ada aktivitas selama 2 jam demi keamanan sistem.'
+            'type' => 'info',
+            'message' => $idleNotice
         ];
-        $_SESSION['flash_messages']['error'] = $_SESSION['flash']['message'];
-        
+        $_SESSION['flash_messages']['info'] = $idleNotice;
+        $_SESSION['login_idle_timeout'] = true;
+
         $reqUri = $_SERVER['REQUEST_URI'] ?? '';
         if (php_sapi_name() !== 'cli') {
             if (str_contains($reqUri, '/api/')) {
@@ -296,11 +298,12 @@ if (!empty($_SESSION['user_id'])) {
                 header('Content-Type: application/json; charset=UTF-8');
                 echo json_encode([
                     'success' => false,
-                    'error' => 'Sesi Anda telah berakhir otomatis karena tidak ada aktivitas selama 2 jam.'
+                    'session_expired' => true,
+                    'error' => $idleNotice
                 ]);
                 exit;
             }
-            header("Location: " . BASE_URL . "/login.php");
+            header("Location: " . BASE_URL . "/login.php?timeout=1");
             exit;
         }
     } else {

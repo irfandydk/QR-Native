@@ -10,6 +10,15 @@ class AuthHelper {
     /** Umur mutlak sesi sejak login (detik), terlepas dari aktivitas */
     private const SESSION_MAX_AGE = 43200;
 
+    /** Jendela waktu penguncian brute-force login (detik) */
+    private const THROTTLE_WINDOW_SECONDS = 300;
+
+    /** Ambang percobaan gagal per kombinasi (IP, username) */
+    private const THROTTLE_USER_MAX_ATTEMPTS = 5;
+
+    /** Ambang percobaan gagal global lintas akun per IP */
+    private const THROTTLE_IP_MAX_ATTEMPTS = 15;
+
     /** Cache verifikasi sesi per HTTP request agar tidak query Users berulang kali */
     private static ?string $verifiedSessionKey = null;
 
@@ -185,13 +194,27 @@ class AuthHelper {
         return filter_var($ip, FILTER_VALIDATE_IP) ? $ip : '127.0.0.1';
     }
 
-    public static function checkLoginThrottle(string $username = ''): ?string {
+    /**
+     * Mengembalikan status terstruktur penguncian login (sisa detik, cakupan kunci, dan pesan)
+     * agar frontend dapat menjalankan hitung mundur realtime dan memblokir percobaan saat terkunci.
+     *
+     * @return array{locked:bool, retry_after:int, unlock_at:int, scope:string, username:string, message:?string}
+     */
+    public static function getLoginThrottleState(string $username = ''): array {
         if (session_status() !== PHP_SESSION_ACTIVE) {
             @session_start();
         }
         $now = time();
         $ip = self::getClientIp();
         $cleanUser = trim($username);
+        $unlocked = [
+            'locked' => false,
+            'retry_after' => 0,
+            'unlock_at' => 0,
+            'scope' => 'none',
+            'username' => '',
+            'message' => null,
+        ];
 
         // 1. Persistent IP + Username Database Throttling (tanpa DDL runtime; tabel dibuat oleh migrasi)
         try {
@@ -201,31 +224,53 @@ class AuthHelper {
             $cutoff = $now - 900;
             $db->prepare("DELETE FROM LoginThrottle WHERE attempt_time < :cutoff")->execute([':cutoff' => $cutoff]);
 
-            $fiveMin = $now - 300;
+            $windowStart = $now - self::THROTTLE_WINDOW_SECONDS;
             if ($cleanUser !== '') {
-                // Kunci per kombinasi (IP, username) pada 5 gagal, atau banjir global per IP pada 15 gagal
-                $stmtUser = $db->prepare("SELECT COUNT(*), MAX(attempt_time) FROM LoginThrottle WHERE ip_address = :ip AND LOWER(username) = LOWER(:u) AND attempt_time >= :time");
-                $stmtUser->execute([':ip' => $ip, ':u' => $cleanUser, ':time' => $fiveMin]);
-                [$userFailed, $userLast] = array_map('intval', $stmtUser->fetch(PDO::FETCH_NUM) ?: [0, 0]);
-                if ($userFailed >= 5) {
-                    $rem = max(1, 300 - ($now - $userLast));
-                    return "Terlalu banyak percobaan login gagal untuk akun tersebut. Demi keamanan sistem, silakan tunggu {$rem} detik sebelum mencoba kembali.";
+                // Cek banjir global per IP lebih dulu (>= 15 gagal lintas akun)
+                $stmtIp = $db->prepare("SELECT COUNT(*), MAX(attempt_time) FROM LoginThrottle WHERE ip_address = :ip AND attempt_time >= :time");
+                $stmtIp->execute([':ip' => $ip, ':time' => $windowStart]);
+                [$ipFailed, $ipLast] = array_map('intval', $stmtIp->fetch(PDO::FETCH_NUM) ?: [0, 0]);
+                if ($ipFailed >= self::THROTTLE_IP_MAX_ATTEMPTS) {
+                    $rem = max(1, self::THROTTLE_WINDOW_SECONDS - ($now - $ipLast));
+                    return [
+                        'locked' => true,
+                        'retry_after' => $rem,
+                        'unlock_at' => $now + $rem,
+                        'scope' => 'ip',
+                        'username' => '',
+                        'message' => "Terlalu banyak percobaan login gagal dari IP Anda. Demi keamanan sistem, silakan tunggu {$rem} detik sebelum mencoba kembali.",
+                    ];
                 }
 
-                $stmtIp = $db->prepare("SELECT COUNT(*), MAX(attempt_time) FROM LoginThrottle WHERE ip_address = :ip AND attempt_time >= :time");
-                $stmtIp->execute([':ip' => $ip, ':time' => $fiveMin]);
-                [$ipFailed, $ipLast] = array_map('intval', $stmtIp->fetch(PDO::FETCH_NUM) ?: [0, 0]);
-                if ($ipFailed >= 15) {
-                    $rem = max(1, 300 - ($now - $ipLast));
-                    return "Terlalu banyak percobaan login gagal dari IP Anda. Demi keamanan sistem, silakan tunggu {$rem} detik sebelum mencoba kembali.";
+                // Kunci per kombinasi (IP, username) pada 5 gagal
+                $stmtUser = $db->prepare("SELECT COUNT(*), MAX(attempt_time) FROM LoginThrottle WHERE ip_address = :ip AND LOWER(username) = LOWER(:u) AND attempt_time >= :time");
+                $stmtUser->execute([':ip' => $ip, ':u' => $cleanUser, ':time' => $windowStart]);
+                [$userFailed, $userLast] = array_map('intval', $stmtUser->fetch(PDO::FETCH_NUM) ?: [0, 0]);
+                if ($userFailed >= self::THROTTLE_USER_MAX_ATTEMPTS) {
+                    $rem = max(1, self::THROTTLE_WINDOW_SECONDS - ($now - $userLast));
+                    return [
+                        'locked' => true,
+                        'retry_after' => $rem,
+                        'unlock_at' => $now + $rem,
+                        'scope' => 'account',
+                        'username' => $cleanUser,
+                        'message' => "Terlalu banyak percobaan login gagal untuk akun tersebut. Demi keamanan sistem, silakan tunggu {$rem} detik sebelum mencoba kembali.",
+                    ];
                 }
             } else {
                 $stmt = $db->prepare("SELECT COUNT(*), MAX(attempt_time) FROM LoginThrottle WHERE ip_address = :ip AND attempt_time >= :time");
-                $stmt->execute([':ip' => $ip, ':time' => $fiveMin]);
+                $stmt->execute([':ip' => $ip, ':time' => $windowStart]);
                 [$failedCount, $lastTime] = array_map('intval', $stmt->fetch(PDO::FETCH_NUM) ?: [0, 0]);
-                if ($failedCount >= 5) {
-                    $rem = max(1, 300 - ($now - $lastTime));
-                    return "Terlalu banyak percobaan login gagal dari IP Anda. Demi keamanan sistem, silakan tunggu {$rem} detik sebelum mencoba kembali.";
+                if ($failedCount >= self::THROTTLE_USER_MAX_ATTEMPTS) {
+                    $rem = max(1, self::THROTTLE_WINDOW_SECONDS - ($now - $lastTime));
+                    return [
+                        'locked' => true,
+                        'retry_after' => $rem,
+                        'unlock_at' => $now + $rem,
+                        'scope' => 'ip',
+                        'username' => '',
+                        'message' => "Terlalu banyak percobaan login gagal dari IP Anda. Demi keamanan sistem, silakan tunggu {$rem} detik sebelum mencoba kembali.",
+                    ];
                 }
             }
         } catch (Throwable $e) {
@@ -233,9 +278,16 @@ class AuthHelper {
             $lockUntil = (int)($_SESSION['login_lock_until'] ?? 0);
             if ($lockUntil > $now) {
                 $rem = $lockUntil - $now;
-                return "Terlalu banyak percobaan login gagal. Demi keamanan, silakan tunggu {$rem} detik sebelum mencoba kembali.";
+                return [
+                    'locked' => true,
+                    'retry_after' => $rem,
+                    'unlock_at' => $lockUntil,
+                    'scope' => 'ip',
+                    'username' => '',
+                    'message' => "Terlalu banyak percobaan login gagal. Demi keamanan, silakan tunggu {$rem} detik sebelum mencoba kembali.",
+                ];
             }
-            return null;
+            return $unlocked;
         }
 
         // 2. Fallback Session-based Throttling (hanya bila panggilan tanpa filter username spesifik)
@@ -243,10 +295,81 @@ class AuthHelper {
             $lockUntil = (int)($_SESSION['login_lock_until'] ?? 0);
             if ($lockUntil > $now) {
                 $rem = $lockUntil - $now;
-                return "Terlalu banyak percobaan login gagal. Demi keamanan, silakan tunggu {$rem} detik sebelum mencoba kembali.";
+                return [
+                    'locked' => true,
+                    'retry_after' => $rem,
+                    'unlock_at' => $lockUntil,
+                    'scope' => 'ip',
+                    'username' => '',
+                    'message' => "Terlalu banyak percobaan login gagal. Demi keamanan, silakan tunggu {$rem} detik sebelum mencoba kembali.",
+                ];
             }
         }
-        return null;
+        return $unlocked;
+    }
+
+    /**
+     * Memulihkan status penguncian aktif untuk render GET /login.php (pasca-refresh).
+     * Menjaga isolasi Wi-Fi Posko: tanpa hint username hanya mengecek blokir banjir global IP (>= 15 gagal).
+     *
+     * @return array{locked:bool, retry_after:int, unlock_at:int, scope:string, username:string, message:?string}
+     */
+    public static function getLoginPageThrottleState(string $hintUsername = ''): array {
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            @session_start();
+        }
+        $cleanHint = trim($hintUsername);
+        if ($cleanHint !== '') {
+            return self::getLoginThrottleState($cleanHint);
+        }
+
+        $now = time();
+        $ip = self::getClientIp();
+        try {
+            $db = getDB();
+            $windowStart = $now - self::THROTTLE_WINDOW_SECONDS;
+            $stmtIp = $db->prepare("SELECT COUNT(*), MAX(attempt_time) FROM LoginThrottle WHERE ip_address = :ip AND attempt_time >= :time");
+            $stmtIp->execute([':ip' => $ip, ':time' => $windowStart]);
+            [$ipFailed, $ipLast] = array_map('intval', $stmtIp->fetch(PDO::FETCH_NUM) ?: [0, 0]);
+            if ($ipFailed >= self::THROTTLE_IP_MAX_ATTEMPTS) {
+                $rem = max(1, self::THROTTLE_WINDOW_SECONDS - ($now - $ipLast));
+                return [
+                    'locked' => true,
+                    'retry_after' => $rem,
+                    'unlock_at' => $now + $rem,
+                    'scope' => 'ip',
+                    'username' => '',
+                    'message' => "Terlalu banyak percobaan login gagal dari IP Anda. Demi keamanan sistem, silakan tunggu {$rem} detik sebelum mencoba kembali.",
+                ];
+            }
+        } catch (Throwable) {
+            $lockUntil = (int)($_SESSION['login_lock_until'] ?? 0);
+            if ($lockUntil > $now) {
+                $rem = $lockUntil - $now;
+                return [
+                    'locked' => true,
+                    'retry_after' => $rem,
+                    'unlock_at' => $lockUntil,
+                    'scope' => 'ip',
+                    'username' => '',
+                    'message' => "Terlalu banyak percobaan login gagal. Demi keamanan, silakan tunggu {$rem} detik sebelum mencoba kembali.",
+                ];
+            }
+        }
+
+        return [
+            'locked' => false,
+            'retry_after' => 0,
+            'unlock_at' => 0,
+            'scope' => 'none',
+            'username' => '',
+            'message' => null,
+        ];
+    }
+
+    public static function checkLoginThrottle(string $username = ''): ?string {
+        $state = self::getLoginThrottleState($username);
+        return $state['locked'] ? $state['message'] : null;
     }
 
     public static function recordFailedLogin(string $username = ''): void {
@@ -292,6 +415,13 @@ class AuthHelper {
         } catch (Throwable $e) {}
 
         unset($_SESSION['login_failed_attempts'], $_SESSION['login_lock_until']);
+        if (
+            $username === null
+            || trim($username) === ''
+            || strcasecmp((string)($_SESSION['login_last_locked_username'] ?? ''), trim($username)) === 0
+        ) {
+            unset($_SESSION['login_last_locked_username']);
+        }
     }
 
     /**
@@ -407,8 +537,9 @@ class AuthHelper {
         $cleanPass = trim($password);
 
         // Brute-force throttle check (terikat pada IP + username sasaran)
-        $throttleErr = self::checkLoginThrottle($cleanUser);
-        if ($throttleErr !== null) {
+        $throttle = self::getLoginThrottleState($cleanUser);
+        if ($throttle['locked']) {
+            $adminResetRequired = false;
             // Jika akun ADMIN sudah mencapai >= 3 gagal dan ter-throttle, pastikan challenge secret word tetap tersedia
             if (class_exists('UserModel') && $cleanUser !== '') {
                 $dbAdmin = UserModel::getByUsername($cleanUser);
@@ -418,12 +549,23 @@ class AuthHelper {
                         'username' => (string)$dbAdmin['username'],
                         'expires_at' => time() + 600,
                     ];
+                    $adminResetRequired = true;
                 }
             }
+            if ($throttle['scope'] === 'account' && $cleanUser !== '') {
+                $_SESSION['login_last_locked_username'] = $cleanUser;
+            }
+            $throttleErr = (string)$throttle['message'];
             return [
                 'success' => false,
+                'locked' => true,
+                'retry_after' => (int)$throttle['retry_after'],
+                'unlock_at' => (int)$throttle['unlock_at'],
+                'lock_scope' => (string)$throttle['scope'],
+                'locked_username' => (string)$throttle['username'],
+                'admin_reset_required' => $adminResetRequired,
                 'error' => $throttleErr,
-                'message' => $throttleErr
+                'message' => $throttleErr,
             ];
         }
 
@@ -468,6 +610,7 @@ class AuthHelper {
         }
 
         // Khusus akun ADMIN: setelah 3 kali salah password, munculkan verifikasi kata rahasia (secret word) untuk reset ke default
+        $adminResetTriggered = false;
         if ($dbUser && !empty($dbUser['is_active']) && strtoupper((string)($dbUser['role'] ?? '')) === 'ADMIN') {
             $failCount = self::getRecentFailedLoginCount($cleanUser);
             if ($failCount >= 3) {
@@ -477,18 +620,55 @@ class AuthHelper {
                     'expires_at' => time() + 600,
                 ];
                 $_SESSION['admin_secret_attempts'] = 0;
-                $msg = 'Kata sandi administrator salah sebanyak 3 kali. Masukkan kata rahasia untuk mereset kata sandi ke pengaturan default.';
-                return [
-                    'success' => false,
-                    'admin_reset_required' => true,
-                    'error' => $msg,
-                    'message' => $msg,
-                ];
+                $adminResetTriggered = true;
             }
+        }
+
+        // Cek langsung apakah kegagalan barusan (mis. gagal ke-5) sudah memicu penguncian agar countdown langsung aktif
+        $postThrottle = self::getLoginThrottleState($cleanUser);
+        if ($postThrottle['locked']) {
+            if ($postThrottle['scope'] === 'account' && $cleanUser !== '') {
+                $_SESSION['login_last_locked_username'] = $cleanUser;
+            }
+            $lockMsg = (string)$postThrottle['message'];
+            if ($adminResetTriggered) {
+                $lockMsg .= ' Anda tetap dapat mereset kata sandi administrator melalui panel kata rahasia di bawah.';
+            }
+            return [
+                'success' => false,
+                'locked' => true,
+                'retry_after' => (int)$postThrottle['retry_after'],
+                'unlock_at' => (int)$postThrottle['unlock_at'],
+                'lock_scope' => (string)$postThrottle['scope'],
+                'locked_username' => (string)$postThrottle['username'],
+                'admin_reset_required' => $adminResetTriggered,
+                'error' => $lockMsg,
+                'message' => $lockMsg,
+            ];
+        }
+
+        if ($adminResetTriggered) {
+            $msg = 'Kata sandi administrator salah sebanyak 3 kali. Masukkan kata rahasia untuk mereset kata sandi ke pengaturan default.';
+            return [
+                'success' => false,
+                'locked' => false,
+                'retry_after' => 0,
+                'unlock_at' => 0,
+                'lock_scope' => 'none',
+                'locked_username' => '',
+                'admin_reset_required' => true,
+                'error' => $msg,
+                'message' => $msg,
+            ];
         }
 
         return [
             'success' => false,
+            'locked' => false,
+            'retry_after' => 0,
+            'unlock_at' => 0,
+            'lock_scope' => 'none',
+            'locked_username' => '',
             'error' => 'Password-nya belum cocok, coba lagi atau hubungi admin.',
             'message' => 'Password-nya belum cocok, coba lagi atau hubungi admin.'
         ];
