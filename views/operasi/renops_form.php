@@ -209,6 +209,13 @@ $cancelUrl = BASE_URL . '/operasi_detail.php?id=' . $idOperasi . '&tab=renops';
       </div>
 
       <div id="sru-container" class="space-y-3"></div>
+      <datalist id="renops-pola-pencarian-list">
+        <option value="Parallel Track Search"></option>
+        <option value="Creeping Line Search"></option>
+        <option value="Pola Pencarian E-SAR"></option>
+        <option value="Track Line Search"></option>
+        <option value="Sector Search"></option>
+      </datalist>
     </section>
 
     <!-- 03 & 04: Unsur SAR Terlibat & Alut/Palsar -->

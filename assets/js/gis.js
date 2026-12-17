@@ -342,23 +342,38 @@ class TacticalGisMap {
                     fillOpacity: Number(p.fillOpacity) || 0.25
                 }).addTo(this.layers.polygons);
 
-                // Tambahkan Badge Sudut Koordinat (A, B, C, D...)
+                // Tambahkan Pin Marker Sudut Koordinat (A, B, C, D...)
                 effectivePts.forEach((pt, idx) => {
-                    const letter = String.fromCharCode(65 + (idx % 26));
-                    const cornerHtml = `
-                        <div style="background:${strokeColor};color:#ffffff;width:22px;height:22px;border-radius:50%;border:2px solid #ffffff;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:900;box-shadow:0 2px 5px rgba(0,0,0,0.45);user-select:none;">
-                            ${letter}
-                        </div>
-                    `;
+                    const base = String.fromCharCode(65 + (idx % 26));
+                    let letter = idx >= 26 ? (base + (Math.floor(idx / 26) + 1)) : base;
+                    if (pt.label) {
+                        const raw = String(pt.label).trim();
+                        const mTitik = raw.match(/\bTitik\s+([A-Z0-9]{1,3})\b/i);
+                        const mPref = raw.match(/^([A-Z][0-9]?)\s*\(/i);
+                        if (/^[A-Z0-9]{1,3}$/i.test(raw)) letter = raw.toUpperCase();
+                        else if (mTitik && mTitik[1]) letter = mTitik[1].toUpperCase();
+                        else if (mPref && mPref[1]) letter = mPref[1].toUpperCase();
+                    }
+                    const cornerHtml = (window.QrSarGis && window.QrSarGis.Markers && typeof window.QrSarGis.Markers.createVertexBadgeHtml === 'function')
+                        ? window.QrSarGis.Markers.createVertexBadgeHtml(letter, strokeColor, false)
+                        : `
+                            <div style="display:block;width:28px;height:36px;user-select:none;">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="28" height="36" viewBox="0 0 28 36" style="display:block;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.45));">
+                                    <path d="M14 34 C12 29, 4 19.5, 4 12 A10 10 0 1 1 24 12 C24 19.5, 16 29, 14 34 Z" fill="${strokeColor}" stroke="#ffffff" stroke-width="2" />
+                                    <circle cx="14" cy="12" r="7.5" fill="#ffffff" />
+                                    <text x="14" y="15.7" font-family="Arial, system-ui, sans-serif" font-size="10.5" font-weight="900" fill="${strokeColor}" text-anchor="middle">${this.escapeHtml(letter)}</text>
+                                </svg>
+                            </div>
+                        `;
                     const cornerIcon = L.divIcon({
                         className: 'sar-corner-pin',
                         html: cornerHtml,
-                        iconSize: [22, 22],
-                        iconAnchor: [11, 11]
+                        iconSize: [28, 36],
+                        iconAnchor: [14, 34]
                     });
 
                     L.marker([Number(pt.lat) || 0, Number(pt.lng) || 0], { icon: cornerIcon })
-                        .bindTooltip(`Titik ${letter}: ${this.formatDms(Number(pt.lat) || 0, Number(pt.lng) || 0)}`, { permanent: false })
+                        .bindTooltip(`Titik ${letter}: ${this.formatDms(Number(pt.lat) || 0, Number(pt.lng) || 0)}`, { permanent: false, direction: 'top', offset: [0, -32] })
                         .addTo(this.layers.polygons);
                 });
 

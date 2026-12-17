@@ -185,7 +185,7 @@ function recalculateAllSrusByUnit(unit, prevUnit) {
       return false;
     });
 
-    if (matchedPoly) {
+    if (!s._manualLuas && matchedPoly) {
       const aNum = calculatePolygonAreaNm2(matchedPoly);
       if (aNum > 0) {
         s.luas_area = formatRenopsAreaShort(aNum);
@@ -218,7 +218,7 @@ function recalculateAllSrusByUnit(unit, prevUnit) {
       return false;
     });
 
-    if (matchedPattern) {
+    if (!s._manualSapuan && matchedPattern) {
       const isEsar = (matchedPattern.patternType === 'e_sar' || matchedPattern.patternType === 'sector_search');
       const legs = matchedPattern.legsCount || (matchedPattern.waypoints ? Math.max(1, Math.floor(matchedPattern.waypoints.length / 2)) : 6);
       const spacing = formatRenopsSpacingShort(matchedPattern.trackSpacingNm || 1.0);
@@ -297,7 +297,7 @@ function renderSruList() {
 
     // Auto-detect and sync area, pattern, and sweep from GIS plotting if explicitly linked or matching named sector (operation polygons only for name match)
     const opPolygons = getOperationPolygons();
-    if (!isManualMode && (!s.luas_area || s.luas_area === '10 Nm²' || s.luas_area === '10 NM²' || s.luas_area.trim() === '')) {
+    if (!isManualMode && !s._manualLuas && (!s.luas_area || s.luas_area === '10 Nm²' || s.luas_area === '10 NM²' || s.luas_area.trim() === '')) {
       const matchedPoly = (SAR_GIS_BUNDLE.polygons || []).find((p) => {
         if (s.id_polygon && String(p.id) === String(s.id_polygon)) return true;
         if (!s.id_polygon && Number(p.id_operasi) > 0 && s.nama_sru && p.name && s.nama_sru.toLowerCase().includes(p.name.toLowerCase())) return true;
@@ -311,7 +311,7 @@ function renderSruList() {
       }
     }
 
-    if (!isManualMode && !s.total_sapuan) {
+    if (!isManualMode && !s._manualSapuan && !s._manualPola && !s.total_sapuan) {
       const matchedPattern = (SAR_GIS_BUNDLE.searchPatterns || []).find((p) => {
         if (s.id_polygon && p.polygonId && String(p.polygonId) === String(s.id_polygon)) return true;
         if (!s.id_polygon && s.nama_sru && p.polygonName && s.nama_sru.toLowerCase().includes(p.polygonName.toLowerCase())) return true;
@@ -327,7 +327,7 @@ function renderSruList() {
           ? `${legs} Personel E-SAR (Spasi: ${spacing}, Total: ${dist})`
           : `${legs} Sapuan (Spasi: ${spacing}, Total: ${dist})`;
         s.track_spacing = spacing;
-        if (!s.pola_pencarian) {
+        if (!s.pola_pencarian && !s._manualPola) {
           if (matchedPattern.patternType === 'creeping_line') s.pola_pencarian = 'Creeping Line Search';
           else if (matchedPattern.patternType === 'e_sar' || matchedPattern.patternType === 'sector_search') s.pola_pencarian = 'Pola Pencarian E-SAR';
           else if (matchedPattern.patternType === 'track_line') s.pola_pencarian = 'Track Line Search';
@@ -389,52 +389,32 @@ function renderSruList() {
 
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-xs">
         <div class="min-w-0">
-          <span class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">${isLinkedGis ? 'Luas Area' : 'Luas Area (Manual)'}</span>
-          ${isLinkedGis ? `
-            <span class="font-mono font-bold tabular-nums text-xs ${luasVal ? 'text-slate-800 dark:text-slate-100' : 'text-slate-400 italic'}">
-              ${luasVal ? escapeHtml(luasVal) : 'Belum Terdeteksi'}
-            </span>
-          ` : `
-            <input type="text" placeholder="Contoh: 10 NM²" value="${escapeHtml(s.luas_area || '')}" class="control control-sm w-full text-xs font-mono tabular-nums mt-1" oninput="setSruManualLuas(${idx}, this.value)">
-          `}
+          <div class="flex items-center justify-between gap-1.5">
+            <span class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">${isLinkedGis ? 'Luas Area' : 'Luas Area (Manual)'}</span>
+            ${isLinkedGis ? '<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">Auto GIS</span>' : ''}
+          </div>
+          <input type="text" name="srus[${idx}][luas_area]" value="${escapeHtml(luasVal)}" placeholder="Contoh: 10 NM²" class="control control-sm w-full text-xs font-mono font-bold tabular-nums mt-1" oninput="setSruManualLuas(${idx}, this.value)">
         </div>
 
         <div class="min-w-0 sm:border-l sm:border-slate-100 sm:dark:border-slate-800 sm:pl-3">
-          <span class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">${isLinkedGis ? 'Pola Pencarian' : 'Pola Pencarian (Manual)'}</span>
-          ${isLinkedGis ? `
-            <span class="font-semibold text-xs ${polaVal ? 'text-orange-600 dark:text-orange-400' : 'text-slate-400 italic'} truncate block">
-              ${polaVal ? escapeHtml(polaVal) : '- (Belum ditentukan / Pilih dari Peta Plotting)'}
-            </span>
-          ` : `
-            <select onchange="setSruManualPola(${idx}, this.value)" class="control control-sm w-full text-xs font-medium cursor-pointer mt-1">
-              <option value="" ${!polaVal ? 'selected' : ''}>- (Belum ditentukan / Pilih dari Peta Plotting)</option>
-              <option value="Parallel Track Search" ${polaVal === 'Parallel Track Search' ? 'selected' : ''}>Parallel Track Search</option>
-              <option value="Creeping Line Search" ${polaVal === 'Creeping Line Search' ? 'selected' : ''}>Creeping Line Search</option>
-              <option value="Expanding Square Search" ${polaVal === 'Expanding Square Search' ? 'selected' : ''}>Expanding Square Search</option>
-              <option value="Sector Search" ${polaVal === 'Sector Search' ? 'selected' : ''}>Sector Search</option>
-              <option value="Track Line Search" ${polaVal === 'Track Line Search' ? 'selected' : ''}>Track Line Search</option>
-              <option value="Pola Pencarian E-SAR" ${polaVal === 'Pola Pencarian E-SAR' ? 'selected' : ''}>Pola Pencarian E-SAR</option>
-            </select>
-          `}
+          <div class="flex items-center justify-between gap-1.5">
+            <span class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">${isLinkedGis ? 'Pola Pencarian' : 'Pola Pencarian (Manual)'}</span>
+            ${isLinkedGis ? '<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">Auto GIS</span>' : ''}
+          </div>
+          <input type="text" name="srus[${idx}][pola_pencarian]" value="${escapeHtml(s.pola_pencarian || '')}" list="renops-pola-pencarian-list" placeholder="- (Belum ditentukan / Pilih dari Peta Plotting)" class="control control-sm w-full text-xs font-semibold text-orange-600 dark:text-orange-400 mt-1" oninput="setSruManualPola(${idx}, this.value)" onchange="setSruManualPola(${idx}, this.value)">
         </div>
 
         <div class="min-w-0 sm:border-l sm:border-slate-100 sm:dark:border-slate-800 sm:pl-3">
-          <span class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">${isLinkedGis ? 'Total Sapuan' : 'Total Sapuan (Manual)'}</span>
-          ${isLinkedGis ? `
-            <span class="font-mono font-semibold tabular-nums text-[11px] ${sapuanVal ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 italic'} truncate block" title="${escapeHtml(sapuanVal)}">
-              ${sapuanVal ? escapeHtml(sapuanVal) : '-'}
-            </span>
-          ` : `
-            <input type="text" placeholder="Contoh: 6 Sapuan" value="${escapeHtml(s.total_sapuan || '')}" class="control control-sm w-full text-xs font-mono tabular-nums mt-1" oninput="setSruManualSapuan(${idx}, this.value)">
-          `}
+          <div class="flex items-center justify-between gap-1.5">
+            <span class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">${isLinkedGis ? 'Total Sapuan' : 'Total Sapuan (Manual)'}</span>
+            ${isLinkedGis ? '<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">Auto GIS</span>' : ''}
+          </div>
+          <input type="text" name="srus[${idx}][total_sapuan]" value="${escapeHtml(sapuanVal)}" placeholder="Contoh: 6 Sapuan / 10 Personel E-SAR" title="${escapeHtml(sapuanVal)}" class="control control-sm w-full text-xs font-mono tabular-nums mt-1" oninput="setSruManualSapuan(${idx}, this.value)">
         </div>
       </div>
 
-      <!-- Hidden inputs for automated values -->
+      <!-- Hidden inputs for metadata values -->
       <input type="hidden" name="srus[${idx}][id_sru]" value="${s.id_sru || ''}">
-      <input type="hidden" name="srus[${idx}][luas_area]" value="${escapeHtml(s.luas_area || '')}">
-      <input type="hidden" name="srus[${idx}][pola_pencarian]" value="${escapeHtml(s.pola_pencarian || '')}">
-      <input type="hidden" name="srus[${idx}][total_sapuan]" value="${escapeHtml(s.total_sapuan || '')}">
       <input type="hidden" name="srus[${idx}][track_spacing]" value="${escapeHtml(s.track_spacing || '')}">
 
       <div>
@@ -475,6 +455,9 @@ function applySektorToPlotting(targetIdx, polyId) {
   currentSrus[targetIdx].nama_sru = `SRU ${targetIdx + 1} - ${poly.name}`;
   currentSrus[targetIdx].luas_area = areaFormatted;
   currentSrus[targetIdx].koordinat_area = `Sektor: ${poly.name} (${areaFormatted})\n${coordsText}`;
+  currentSrus[targetIdx]._manualLuas = false;
+  currentSrus[targetIdx]._manualPola = false;
+  currentSrus[targetIdx]._manualSapuan = false;
 
   // Match pattern jika ada
   const matchedPattern = (SAR_GIS_BUNDLE.searchPatterns || []).find(pat =>
@@ -510,25 +493,27 @@ function applySektorToPlotting(targetIdx, polyId) {
 function setSruManualPola(targetIdx, val) {
   if (targetIdx < 0 || targetIdx >= currentSrus.length) return;
   currentSrus[targetIdx].pola_pencarian = val;
+  currentSrus[targetIdx]._manualPola = true;
   const h = typeof document.querySelector === 'function' ? document.querySelector(`input[name="srus[${targetIdx}][pola_pencarian]"]`) : null;
-  if (h) h.value = val;
-  renderSruList();
+  if (h && h.value !== val) h.value = val;
 }
 window.setSruManualPola = setSruManualPola;
 
 function setSruManualLuas(targetIdx, val) {
   if (targetIdx < 0 || targetIdx >= currentSrus.length) return;
   currentSrus[targetIdx].luas_area = val;
+  currentSrus[targetIdx]._manualLuas = true;
   const h = typeof document.querySelector === 'function' ? document.querySelector(`input[name="srus[${targetIdx}][luas_area]"]`) : null;
-  if (h) h.value = val;
+  if (h && h.value !== val) h.value = val;
 }
 window.setSruManualLuas = setSruManualLuas;
 
 function setSruManualSapuan(targetIdx, val) {
   if (targetIdx < 0 || targetIdx >= currentSrus.length) return;
   currentSrus[targetIdx].total_sapuan = val;
+  currentSrus[targetIdx]._manualSapuan = true;
   const h = typeof document.querySelector === 'function' ? document.querySelector(`input[name="srus[${targetIdx}][total_sapuan]"]`) : null;
-  if (h) h.value = val;
+  if (h && h.value !== val) h.value = val;
 }
 window.setSruManualSapuan = setSruManualSapuan;
 
@@ -1258,6 +1243,8 @@ ${coordsPreview || '(Koordinat sudut tidak tersedia)'}
         'track_line': 'Track Line Search'
       };
       const typeLabel = typeLabels[p.patternType] || p.patternType || 'Parallel Track Search';
+      const isEsarPat = (p.patternType === 'e_sar' || p.patternType === 'sector_search');
+      const countLabel = isEsarPat ? 'Personel E-SAR' : 'Lintasan/Sapu';
       const selId = `sel-pattern-target-${p.id}`;
       const waypoints = p.waypoints || [];
       const dist = p.totalDistanceNm ? formatRenopsDistanceShort(p.totalDistanceNm) : '-';
@@ -1280,9 +1267,9 @@ ${coordsPreview || '(Koordinat sudut tidak tersedia)'}
             </div>
           </div>
           <div class="text-[11px] text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-950 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-            <span>Sektor Asal: <strong>${escapeHtml(p.polygonName || '-')}</strong></span>
+            <span>Sektor Tertaut: <strong>${escapeHtml(p.polygonName || '-')}</strong></span>
             <span>Jumlah Waypoint: <strong>${waypoints.length} titik</strong></span>
-            <span>Lintasan/Sapu: <strong>${p.legsCount || '-'}</strong></span>
+            <span>${countLabel}: <strong>${p.legsCount || '-'}</strong></span>
           </div>
           <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
             <select id="${selId}" class="control control-sm">
@@ -1530,12 +1517,20 @@ function describeAreaForSru(item) {
     tugas += `\nRute: ${r.name} (Panjang: ${dist}, Kecepatan: ${speed})`;
   }
   if (coordsText) tugas += `\nBatas Koordinat:\n${coordsText}`;
-  const fields = { nama_sru: name, koordinat_area: tugas, luas_area: area, id_polygon: String(item.id) };
+  const fields = {
+    nama_sru: name,
+    koordinat_area: tugas,
+    luas_area: area,
+    id_polygon: String(item.id),
+    _manualLuas: false
+  };
   if (item.pattern) {
     const patInfo = getPatternDetails(item.pattern);
     fields.pola_pencarian = patInfo.pola;
     fields.total_sapuan = patInfo.totalSapuan;
     fields.track_spacing = patInfo.spacing;
+    fields._manualPola = false;
+    fields._manualSapuan = false;
   }
   return fields;
 }
@@ -1607,13 +1602,19 @@ function importPatternToSru(patId, targetIdx) {
   currentSrus[targetIdx].pola_pencarian = patInfo.pola;
   currentSrus[targetIdx].total_sapuan = patInfo.totalSapuan;
   currentSrus[targetIdx].track_spacing = patInfo.spacing;
+  currentSrus[targetIdx]._manualPola = false;
+  currentSrus[targetIdx]._manualSapuan = false;
 
-  const linkedPoly = (SAR_GIS_BUNDLE.polygons || []).find(p => (pat.polygonId && p.id === pat.polygonId) || (pat.polygonName && p.name === pat.polygonName));
+  const linkedPoly = (SAR_GIS_BUNDLE.polygons || []).find(p => (pat.polygonId && String(p.id) === String(pat.polygonId)) || (pat.polygonName && p.name === pat.polygonName));
   if (linkedPoly) {
+    if (!currentSrus[targetIdx].id_polygon || currentSrus[targetIdx].id_polygon === 'manual') {
+      currentSrus[targetIdx].id_polygon = String(linkedPoly.id);
+    }
     const areaNum = calculatePolygonAreaNm2(linkedPoly);
     const area = areaNum > 0 ? formatRenopsAreaShort(areaNum) : (linkedPoly.areaNm2 ? formatRenopsAreaShort(Number(linkedPoly.areaNm2)) : '');
     if (area && !currentSrus[targetIdx].luas_area) {
       currentSrus[targetIdx].luas_area = area;
+      currentSrus[targetIdx]._manualLuas = false;
     }
     const coordsText = getPolygonCoordsText(linkedPoly);
     if (!currentSrus[targetIdx].koordinat_area) {
@@ -1666,10 +1667,11 @@ function importPatternToNewSru(patId) {
 function importRouteToSru(routeId, targetIdx) {
   const r = (SAR_GIS_BUNDLE.routes || []).find(item => String(item.id) === String(routeId));
   if (!r) return;
-  
-  const dist = r.totalDistanceNm ? formatRenopsDistanceShort(r.totalDistanceNm) : '-';
-  const speed = r.vesselSpeedKnots ? formatRenopsSpeed(r.vesselSpeedKnots) : (activeRenopsUnit === 'KM' ? '46 km/jam' : '25 Knots');
-  const totalSapuan = `1 Lintasan Track Line (Panjang: ${dist}, Kecepatan: ${speed})`;
+
+  const distNm = Number(r.totalDistanceNm) || (window.RenopsImport ? RenopsImport.routeLengthNm(r) : 0);
+  const dist = distNm > 0 ? formatRenopsDistanceShort(distNm) : '-';
+  const speedPart = r.vesselSpeedKnots ? ` | Kecepatan Alut: ${formatRenopsSpeed(r.vesselSpeedKnots)}` : '';
+  const totalSapuan = dist !== '-' ? `1 Lintasan (Panjang: ${dist})` : '';
   const pts = r.points || [];
   let routeCoordsText = '';
   if (Array.isArray(pts) && pts.length > 0) {
@@ -1679,8 +1681,8 @@ function importRouteToSru(routeId, targetIdx) {
     }).join('\n');
   }
 
-  const routeDesc = `Jalur/Rute: ${r.name}\nPanjang Lintasan: ${dist} | Kecepatan Alut: ${speed}` + (routeCoordsText ? `\nKoordinat Lintasan:\n${routeCoordsText}` : '');
-  const corridorLuas = `${dist} (Koridor)`;
+  const routeDesc = `Jalur/Rute: ${r.name}\nPanjang Lintasan: ${dist}${speedPart}` + (routeCoordsText ? `\nKoordinat Lintasan:\n${routeCoordsText}` : '');
+  const corridorLuas = dist !== '-' ? `${dist} (Koridor)` : '';
 
   if (targetIdx === -1 || !currentSrus[targetIdx]) {
     const num = currentSrus.length + 1;
@@ -1688,17 +1690,21 @@ function importRouteToSru(routeId, targetIdx) {
       nama_sru: `SRU ${num} - Jalur ${r.name}`,
       koordinat_area: routeDesc,
       luas_area: corridorLuas,
-      pola_pencarian: 'Track Line Search',
-      total_sapuan: totalSapuan
+      pola_pencarian: '',
+      total_sapuan: totalSapuan,
+      id_polygon: 'manual'
     });
     targetIdx = currentSrus.length - 1;
   } else {
-    currentSrus[targetIdx].pola_pencarian = 'Track Line Search';
-    currentSrus[targetIdx].total_sapuan = totalSapuan;
-    if (!currentSrus[targetIdx].luas_area) currentSrus[targetIdx].luas_area = corridorLuas;
-    currentSrus[targetIdx].koordinat_area = (currentSrus[targetIdx].koordinat_area || '') + '\n\n' + routeDesc;
+    // Sisipkan rute ke SRU yang sudah ada tanpa menimpa pola pencarian (mis. E-SAR) maupun total sapuan yang sudah ditetapkan
+    if (!currentSrus[targetIdx].luas_area && corridorLuas) {
+      currentSrus[targetIdx].luas_area = corridorLuas;
+    }
+    currentSrus[targetIdx].koordinat_area = currentSrus[targetIdx].koordinat_area
+      ? (currentSrus[targetIdx].koordinat_area + '\n\n' + routeDesc)
+      : routeDesc;
   }
-  
+
   renderSruList();
   closeModal('modal-import-gis-renops');
   if (typeof showToast === 'function') {

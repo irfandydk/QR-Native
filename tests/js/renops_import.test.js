@@ -143,5 +143,32 @@ test('Task 6: Dropdown filter kategori titik & card minimalis di GIS dan Modal I
   assert.match(renopsJs, /Titik Exit Poin/);
 });
 
+test('Task 7: Luas Area, Pola Pencarian, Total Sapuan selalu editable & importRouteToSru tidak menimpa E-SAR', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const view = fs.readFileSync(path.join(__dirname, '../../views/operasi/renops_form.php'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '../../assets/js/pages/renops_form.js'), 'utf8');
+
+  // 1. Datalist pola pencarian tersedia di view tanpa expanding_square
+  assert.ok(view.includes('id="renops-pola-pencarian-list"'));
+  assert.ok(view.includes('Pola Pencarian E-SAR'));
+  assert.ok(!view.includes('expanding_square'));
+
+  // 2. Ketiga field di renderSruList selalu berupa <input> (bukan span terkunci saat isLinkedGis)
+  const renderBlock = js.slice(js.indexOf('function renderSruList('), js.indexOf('function applySektorToPlotting('));
+  assert.ok(renderBlock.includes('name="srus[${idx}][luas_area]"'));
+  assert.ok(renderBlock.includes('name="srus[${idx}][pola_pencarian]"'));
+  assert.ok(renderBlock.includes('name="srus[${idx}][total_sapuan]"'));
+  assert.ok(renderBlock.includes('list="renops-pola-pencarian-list"'));
+  assert.ok(!renderBlock.includes('Belum Terdeteksi'));
+
+  // 3. importRouteToSru tidak memaksa Track Line Search & tidak menyuntikkan Kecepatan ke total_sapuan
+  const routeFn = js.slice(js.indexOf('function importRouteToSru('), js.indexOf('function importPointToSru('));
+  assert.ok(!routeFn.includes("pola_pencarian = 'Track Line Search'"));
+  assert.ok(!routeFn.includes("pola_pencarian: 'Track Line Search'"));
+  assert.ok(!routeFn.includes('1 Lintasan Track Line'));
+  assert.ok(!routeFn.includes('Kecepatan: ${speed}'));
+});
+
 console.log(failed ? `${failed} FAIL` : 'ALL PASS');
 process.exit(failed ? 1 : 0);

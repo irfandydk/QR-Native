@@ -683,6 +683,7 @@
   let pointMarkersMap = new Map();
   let draftPointMarker = null;
   let polygonOverlaysMap = new Map();
+  let savedPolygonVertexMarkersMap = new Map();
   let activeDrawingPolygonOverlay = null;
   let activeDrawingVertexMarkers = [];
   let patternPolylinesMap = new Map();
@@ -758,6 +759,19 @@
 
   function createVertexBadgeHtml(letter, color = '#ea580c', isDragging = false) {
     return window.QrSarGis.Markers.createVertexBadgeHtml(letter, color, isDragging);
+  }
+
+  function extractPolygonVertexLetter(rawLabel, fallbackIdx) {
+    const base = String.fromCharCode(65 + (fallbackIdx % 26));
+    const fallback = fallbackIdx >= 26 ? (base + (Math.floor(fallbackIdx / 26) + 1)) : base;
+    if (!rawLabel) return fallback;
+    const str = String(rawLabel).trim();
+    if (/^[A-Z0-9]{1,3}$/i.test(str)) return str.toUpperCase();
+    const m = str.match(/\bTitik\s+([A-Z0-9]{1,3})\b/i);
+    if (m && m[1]) return m[1].toUpperCase();
+    const mPrefix = str.match(/^([A-Z][0-9]?)\s*\(/i);
+    if (mPrefix && mPrefix[1]) return mPrefix[1].toUpperCase();
+    return fallback;
   }
 
   function createPatternCornerHtml(type, color = '#0284c7', customLetter = '') {
@@ -3419,10 +3433,14 @@
     const btnNewPoly = document.getElementById('btnStartNewPolygon');
     if (btnNewPoly) btnNewPoly.classList.add('hidden');
 
+    if (editingPolygonId) {
+      renderSavedPolygons();
+    }
     updateLivePolygonVisual();
   }
 
   function cancelPolygonDrawing() {
+    const wasEditing = !!editingPolygonId;
     isDrawingPolygon = false;
     editingPolygonId = null;
     activePolygonPoints = [];
@@ -3446,6 +3464,10 @@
 
     activeDrawingVertexMarkers.forEach((m) => map.removeLayer(m));
     activeDrawingVertexMarkers = [];
+
+    if (wasEditing) {
+      renderSavedPolygons();
+    }
   }
 
   function addPolygonVertex(lat, lng) {
@@ -3620,7 +3642,7 @@
       }
     } else {
       activePolygonPoints.forEach((pt, idx) => {
-        const letter = String.fromCharCode(65 + (idx % 26));
+        const letter = extractPolygonVertexLetter(pt.label, idx);
         const marker = L.marker([pt.lat, pt.lng], {
           draggable: true,
           zIndexOffset: 1200
@@ -3630,10 +3652,27 @@
           L.divIcon({
             html: createVertexBadgeHtml(letter, polyStrokeColor, false),
             className: 'sar-vertex-pin',
-            iconSize: [30, 30],
-            iconAnchor: [15, 15]
+            iconSize: [28, 36],
+            iconAnchor: [14, 34]
           })
         );
+
+        marker.bindTooltip(`Titik ${letter}: ${decimalToDms(pt.lat, pt.lng)}`, {
+          permanent: false,
+          direction: 'top',
+          offset: [0, -32]
+        });
+
+        marker.on('dragstart', () => {
+          marker.setIcon(
+            L.divIcon({
+              html: createVertexBadgeHtml(letter, polyStrokeColor, true),
+              className: 'sar-vertex-pin',
+              iconSize: [34, 42],
+              iconAnchor: [17, 40]
+            })
+          );
+        });
 
         marker.on('dragend', (e) => {
           const pos = e.target.getLatLng();
@@ -3750,11 +3789,16 @@
     // Remove existing
     polygonOverlaysMap.forEach((poly) => map.removeLayer(poly));
     polygonOverlaysMap.clear();
+    savedPolygonVertexMarkersMap.forEach((markers) => {
+      markers.forEach((m) => { if (map) map.removeLayer(m); });
+    });
+    savedPolygonVertexMarkersMap.clear();
 
     // Render on map with robust defensive checks (respecting hiddenPolygonIds)
     savedPolygons.forEach((poly) => {
       try {
         if (isIdHidden(hiddenPolygonIds, poly.id)) return;
+        if (editingPolygonId && String(poly.id) === String(editingPolygonId)) return;
 
         const isCircle = poly.shapeType === 'circle';
         let overlay = null;
@@ -3806,17 +3850,67 @@
             </div>
           `);
         } else {
-          const points = Array.isArray(poly.points) ? poly.points : [];
+          let points = Array.isArray(poly.points) ? poly.points : [];
+          if ((poly.shapeType === 'rectangle' || poly.shapeType === 'box') && points.length < 3 && poly.centerLat && poly.centerLng) {
+            const cLat = parseFloat(poly.centerLat);
+            const cLng = parseFloat(poly.centerLng);
+            const wNm = parseFloat(poly.boxWidthNm) || 2.0;
+            const hNm = parseFloat(poly.boxHeightNm) || 2.0;
+            const rotDeg = parseFloat(poly.rotationDeg) || 0;
+            if (!isNaN(cLat) && !isNaN(cLng) && wNm > 0 && hNm > 0) {
+              points = generateRectangleVertices(cLat, cLng, wNm, hNm, rotDeg);
+            }
+          }
           if (points.length < 3) return;
 
+          const polyColor = poly.strokeColor || '#ea580c';
           const latlngs = points.map((p) => [p.lat, p.lng]);
           overlay = L.polygon(latlngs, {
-            color: poly.strokeColor || '#ea580c',
+            color: polyColor,
             weight: poly.strokeWeight || 2.5,
             opacity: poly.strokeOpacity ?? 1,
             fillColor: poly.fillColor || '#ea580c',
             fillOpacity: poly.fillOpacity || 0.2
           }).addTo(map);
+
+          // Render pin marker sudut (A, B, C, D...) agar selalu terlihat setelah Search Area disimpan
+          const vertexMarkers = [];
+          points.forEach((pt, idx) => {
+            const vLat = parseFloat(pt.lat);
+            const vLng = parseFloat(pt.lng);
+            if (isNaN(vLat) || isNaN(vLng)) return;
+            const letter = extractPolygonVertexLetter(pt.label, idx);
+            const vMarker = L.marker([vLat, vLng], {
+              icon: L.divIcon({
+                html: createVertexBadgeHtml(letter, polyColor, false),
+                className: 'sar-saved-vertex-pin',
+                iconSize: [28, 36],
+                iconAnchor: [14, 34]
+              }),
+              interactive: true,
+              zIndexOffset: 1100
+            }).addTo(map);
+
+            vMarker.bindTooltip(
+              `Titik ${letter} (${safePolyName}): ${decimalToDms(vLat, vLng)}`,
+              { permanent: false, direction: 'top', offset: [0, -32] }
+            );
+
+            vMarker.on('click', (e) => {
+              if (isMeasureModeActive || isDrawingPolygon || isCreatingPoint) {
+                vMarker.closeTooltip();
+                onMapClick(e);
+                if (e.originalEvent) {
+                  L.DomEvent.stopPropagation(e.originalEvent);
+                }
+              }
+            });
+
+            vertexMarkers.push(vMarker);
+          });
+          if (vertexMarkers.length > 0) {
+            savedPolygonVertexMarkersMap.set(poly.id, vertexMarkers);
+          }
 
           if (poly.shapeType === 'rectangle' || poly.shapeType === 'box') {
             const wNm = parseFloat(poly.boxWidthNm) || 2.0;
@@ -8307,13 +8401,7 @@
     }
 
     function extractCornerLetter(rawLabel, fallbackIdx) {
-      const fallback = String.fromCharCode(65 + (fallbackIdx % 26));
-      if (!rawLabel) return fallback;
-      const str = String(rawLabel).trim();
-      if (/^[A-Z0-9]{1,2}$/i.test(str)) return str.toUpperCase();
-      const m = str.match(/\bTitik\s+([A-Z0-9]{1,2})\b/i);
-      if (m && m[1]) return m[1].toUpperCase();
-      return fallback;
+      return extractPolygonVertexLetter(rawLabel, fallbackIdx);
     }
 
     function detectComponentsInCaptureBox() {
@@ -8363,8 +8451,18 @@
       // 2. Detect Search Areas (Polygons / Rectangles / Circles) intersecting 16:9 BBox
       (savedPolygons || []).forEach((poly) => {
         if (isIdHidden(hiddenPolygonIds, poly.id)) return;
-        const pts = Array.isArray(poly.points) ? poly.points : [];
+        let pts = Array.isArray(poly.points) ? poly.points : [];
         const shapeType = poly.shapeType || 'polygon';
+        if ((shapeType === 'rectangle' || shapeType === 'box') && pts.length < 3 && poly.centerLat && poly.centerLng) {
+          const cLat = parseFloat(poly.centerLat);
+          const cLng = parseFloat(poly.centerLng);
+          const wNm = parseFloat(poly.boxWidthNm) || 2.0;
+          const hNm = parseFloat(poly.boxHeightNm) || 2.0;
+          const rotDeg = parseFloat(poly.rotationDeg) || 0;
+          if (!isNaN(cLat) && !isNaN(cLng) && wNm > 0 && hNm > 0) {
+            pts = generateRectangleVertices(cLat, cLng, wNm, hNm, rotDeg);
+          }
+        }
         let intersects = false;
 
         if (shapeType === 'circle' && poly.centerLat && poly.centerLng) {
@@ -8431,6 +8529,11 @@
       // 3. Detect Search Patterns intersecting 16:9 BBox
       const allCandidatePatterns = [...(savedPatterns || [])];
       if (Array.isArray(activeGeneratedWaypoints) && activeGeneratedWaypoints.length >= 2 && !editingPatternId) {
+        const liveStyleEl = document.getElementById('patternLineStyle');
+        const liveWeightEl = document.getElementById('patternLineWeight');
+        const liveOpacityEl = document.getElementById('patternLineOpacity');
+        const liveColorEl = document.getElementById('patternLineColor');
+        const liveColor = (liveColorEl && liveColorEl.value) ? liveColorEl.value : '#06b6d4';
         allCandidatePatterns.push({
           id: 'active-live-pattern',
           name: `Pola Aktif (${getPatternDisplayLabel(activePatternType)})`,
@@ -8438,8 +8541,11 @@
           patternType: activePatternType,
           trackSpacingNm: parseFloat(document.getElementById('patternTrackSpacing')?.value) || 0.5,
           totalDistanceNm: activeGeneratedDistanceNm || 0,
-          color: '#06b6d4',
-          strokeColor: '#06b6d4',
+          color: liveColor,
+          strokeColor: liveColor,
+          dashArray: (liveStyleEl && liveStyleEl.value === 'solid') ? '' : '6, 6',
+          strokeWeight: liveWeightEl ? (parseInt(liveWeightEl.value, 10) || 3) : 3,
+          opacity: liveOpacityEl ? (parseFloat(liveOpacityEl.value) || 0.9) : 0.9,
           waypoints: activeGeneratedWaypoints
         });
       }
@@ -8452,10 +8558,12 @@
         if (!captureLatLngBounds.intersects(patBounds)) return;
 
         const patType = pat.patternType || pat.type || 'parallel_track';
+        const isEsar = (patType === 'e_sar' || patType === 'sector_search');
         const spacingNm = parseFloat(pat.trackSpacingNm) || 0.5;
         let distNm = parseFloat(pat.totalDistanceNm) || 0;
         if (distNm <= 0) {
-          for (let i = 0; i < wps.length - 1; i++) {
+          const step = isEsar ? 2 : 1;
+          for (let i = 0; i < wps.length - 1; i += step) {
             const d = calculateDistanceHaversine(parseFloat(wps[i].lat), parseFloat(wps[i].lng), parseFloat(wps[i + 1].lat), parseFloat(wps[i + 1].lng));
             distNm += d.nm;
           }
@@ -8467,6 +8575,7 @@
           id: pat.id,
           name: pat.name || getPatternDisplayLabel(patType),
           type: patType,
+          patternType: patType,
           type_label: getPatternDisplayLabel(patType),
           spacing_text: formatDynamicDistance(spacingNm),
           length_text: formatDynamicDistance(distNm),
@@ -8476,6 +8585,9 @@
           csp_lng: parseFloat(csp.lng),
           waypoints_count: wps.length,
           strokeColor: pat.color || pat.strokeColor || '#06b6d4',
+          dashArray: pat.dashArray !== undefined ? pat.dashArray : '6, 6',
+          strokeWeight: pat.strokeWeight ? Number(pat.strokeWeight) : 3,
+          opacity: pat.opacity !== undefined && pat.opacity !== null ? Number(pat.opacity) : 0.9,
           waypoints: wps.map(w => ({
             lat: parseFloat(w.lat),
             lng: parseFloat(w.lng),
@@ -8979,13 +9091,13 @@
           ctx.strokeStyle = hexToRgba(strokeColor, poly.strokeOpacity ?? 1);
           ctx.stroke();
 
-          // Requirement 7: Titik A, B, C, D pada Polygon dan Persegi
+          // Requirement 7: Pin marker A, B, C, D pada Polygon dan Persegi
           let sumX = 0, sumY = 0;
           cPts.forEach((pt, idx) => {
             sumX += pt.x;
             sumY += pt.y;
             const cornerLetter = extractCornerLetter(poly.points[idx].label, idx);
-            drawCanvasCircleBadge(ctx, pt.x, pt.y, cornerLetter, strokeColor);
+            drawCanvasPinBadge(ctx, pt.x, pt.y, cornerLetter, strokeColor);
           });
           // Requirement 5: Nama search area pada hasil capture peta tidak perlu tampil
         }
@@ -8997,41 +9109,118 @@
         const wps = pat.waypoints || [];
         if (wps.length < 2) return;
         const cWps = wps.map(w => ({ ...latLngToCanvas(w.lat, w.lng), raw: w }));
-        const patColor = pat.strokeColor || '#06b6d4';
+        const patColor = pat.strokeColor || pat.color || '#06b6d4';
+        const rawType = String(pat.type || pat.patternType || '').toLowerCase();
+        const isEsar = (rawType === 'e_sar' || rawType === 'sector_search' || rawType === 'esar');
+        const dashList = (pat.dashArray && pat.dashArray !== 'none')
+          ? String(pat.dashArray).split(',').map((v) => parseFloat(v.trim())).filter((n) => !isNaN(n) && n > 0)
+          : [];
+        const mainW = Math.max(2.5, Math.min(6, Number(pat.strokeWeight) || 3));
+        const patAlpha = (pat.opacity !== undefined && pat.opacity !== null && !isNaN(Number(pat.opacity)))
+          ? Math.max(0.15, Math.min(1, Number(pat.opacity)))
+          : 0.9;
 
         ctx.save();
-        // Dark halo casing for visibility over satellite
-        ctx.beginPath();
-        cWps.forEach((pt, idx) => {
-          if (idx === 0) ctx.moveTo(pt.x, pt.y);
-          else ctx.lineTo(pt.x, pt.y);
-        });
-        ctx.lineWidth = 5.5;
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.75)';
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
-        ctx.stroke();
 
-        // Main pattern track
-        ctx.beginPath();
-        cWps.forEach((pt, idx) => {
-          if (idx === 0) ctx.moveTo(pt.x, pt.y);
-          else ctx.lineTo(pt.x, pt.y);
-        });
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = patColor;
-        ctx.stroke();
+        if (isEsar) {
+          // E-SAR: render lajur personel berbanjar searah secara terpisah (i -> i+1) + garis pangkal awal (baseline)
+          const lanes = [];
+          const baseline = [];
+          for (let i = 0; i < cWps.length - 1; i += 2) {
+            const p1 = cWps[i];
+            const p2 = cWps[i + 1];
+            if (p1 && p2) {
+              lanes.push([p1, p2]);
+              baseline.push(p1);
+            }
+          }
 
-        // Directional arrows along segments
-        for (let i = 0; i < cWps.length - 1; i++) {
-          const p1 = cWps[i];
-          const p2 = cWps[i + 1];
-          const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-          if (segLen > 32) {
-            const mx = (p1.x + p2.x) / 2;
-            const my = (p1.y + p2.y) / 2;
-            const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
-            drawCanvasArrowHead(ctx, mx, my, angle, patColor);
+          // Dark halo casing for visibility over satellite
+          ctx.lineWidth = mainW + 2.5;
+          ctx.strokeStyle = 'rgba(15, 23, 42, 0.75)';
+          ctx.setLineDash([]);
+          lanes.forEach(([p1, p2]) => {
+            ctx.beginPath();
+            ctx.moveTo(p1.x, p1.y);
+            ctx.lineTo(p2.x, p2.y);
+            ctx.stroke();
+          });
+          if (baseline.length >= 2) {
+            ctx.beginPath();
+            baseline.forEach((pt, idx) => {
+              if (idx === 0) ctx.moveTo(pt.x, pt.y);
+              else ctx.lineTo(pt.x, pt.y);
+            });
+            ctx.stroke();
+          }
+
+          // Main E-SAR lanes & baseline
+          ctx.lineWidth = mainW;
+          ctx.strokeStyle = hexToRgba(patColor, patAlpha);
+          ctx.setLineDash(dashList);
+          lanes.forEach(([p1, p2]) => {
+            ctx.beginPath();
+            ctx.moveTo(p1.x, p1.y);
+            ctx.lineTo(p2.x, p2.y);
+            ctx.stroke();
+          });
+          if (baseline.length >= 2) {
+            ctx.beginPath();
+            baseline.forEach((pt, idx) => {
+              if (idx === 0) ctx.moveTo(pt.x, pt.y);
+              else ctx.lineTo(pt.x, pt.y);
+            });
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+
+          // Directional arrows ONLY on forward lanes (at 65% along each lane, matching live GIS)
+          lanes.forEach(([p1, p2]) => {
+            const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+            if (segLen > 18) {
+              const ax = p1.x + (p2.x - p1.x) * 0.65;
+              const ay = p1.y + (p2.y - p1.y) * 0.65;
+              const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+              drawCanvasArrowHead(ctx, ax, ay, angle, patColor);
+            }
+          });
+        } else {
+          // Dark halo casing for visibility over satellite
+          ctx.beginPath();
+          cWps.forEach((pt, idx) => {
+            if (idx === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+          });
+          ctx.lineWidth = mainW + 2.5;
+          ctx.strokeStyle = 'rgba(15, 23, 42, 0.75)';
+          ctx.setLineDash([]);
+          ctx.stroke();
+
+          // Main pattern track
+          ctx.beginPath();
+          cWps.forEach((pt, idx) => {
+            if (idx === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+          });
+          ctx.lineWidth = mainW;
+          ctx.strokeStyle = hexToRgba(patColor, patAlpha);
+          ctx.setLineDash(dashList);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Directional arrows along segments
+          for (let i = 0; i < cWps.length - 1; i++) {
+            const p1 = cWps[i];
+            const p2 = cWps[i + 1];
+            const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+            if (segLen > 32) {
+              const mx = (p1.x + p2.x) / 2;
+              const my = (p1.y + p2.y) / 2;
+              const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+              drawCanvasArrowHead(ctx, mx, my, angle, patColor);
+            }
           }
         }
         ctx.restore();
@@ -9247,6 +9436,38 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(char, x, y);
+      ctx.restore();
+    }
+
+    function drawCanvasPinBadge(ctx, x, y, char, bgHex) {
+      const label = String(char || 'A').trim().toUpperCase().slice(0, 3) || 'A';
+      const headR = 11;
+      const headY = y - 20;
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetY = 2;
+      ctx.beginPath();
+      ctx.arc(x, headY, headR, Math.PI * 0.82, Math.PI * 0.18, false);
+      ctx.lineTo(x, y);
+      ctx.closePath();
+      ctx.fillStyle = bgHex || '#ea580c';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, headY, 8, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.fillStyle = bgHex || '#ea580c';
+      ctx.font = label.length >= 2 ? '900 9px Arial, sans-serif' : '900 11px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, x, headY + 0.5);
       ctx.restore();
     }
 

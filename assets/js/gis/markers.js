@@ -243,12 +243,24 @@
     },
 
     createVertexBadgeHtml(letter, color = '#ea580c', isDragging = false) {
-      const size = isDragging ? 36 : 30;
+      const width = isDragging ? 34 : 28;
+      const height = isDragging ? 42 : 36;
+      const cx = width / 2;
+      const headCy = isDragging ? 14 : 12;
+      const headR = isDragging ? 12 : 10;
+      const innerR = isDragging ? 9 : 7.5;
+      const tipY = isDragging ? 40 : 34;
+      const safeColor = safeEscape(color || '#ea580c');
+      const char = String(letter || 'A').trim().toUpperCase().slice(0, 3) || 'A';
+      const fontSize = char.length >= 2 ? (isDragging ? 10 : 8.5) : (isDragging ? 12 : 10.5);
+      const textY = headCy + (fontSize * 0.35);
+
       return `
-        <div style="display: block; width: ${size}px; height: ${size}px; user-select: none;">
-          <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-            <circle cx="${size / 2}" cy="${size / 2}" r="${size / 2 - 2}" fill="${color}" stroke="#ffffff" stroke-width="2.5" />
-            <text x="${size / 2}" y="${size / 2 + 4.5}" font-family="Arial, sans-serif" font-size="12" font-weight="900" fill="#ffffff" text-anchor="middle">${letter}</text>
+        <div style="display: block; width: ${width}px; height: ${height}px; user-select: none;">
+          <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:block;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.45));">
+            <path d="M${cx} ${tipY} C${cx - 2} ${tipY - 5}, ${cx - headR} ${headCy + headR * 0.75}, ${cx - headR} ${headCy} A${headR} ${headR} 0 1 1 ${cx + headR} ${headCy} C${cx + headR} ${headCy + headR * 0.75}, ${cx + 2} ${tipY - 5}, ${cx} ${tipY} Z" fill="${safeColor}" stroke="#ffffff" stroke-width="2" />
+            <circle cx="${cx}" cy="${headCy}" r="${innerR}" fill="#ffffff" />
+            <text x="${cx}" y="${textY.toFixed(1)}" font-family="Arial, system-ui, sans-serif" font-size="${fontSize}" font-weight="900" fill="${safeColor}" text-anchor="middle">${safeEscape(char)}</text>
           </svg>
         </div>
       `;
