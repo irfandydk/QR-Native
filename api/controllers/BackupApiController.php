@@ -34,6 +34,14 @@ class BackupApiController extends BaseApiController {
             self::restore($input);
             return true;
         }
+        if ($path === '/backup/orphans' && $method === 'GET') {
+            self::scanOrphans();
+            return true;
+        }
+        if ($path === '/backup/orphans/cleanup' && $method === 'POST') {
+            self::cleanupOrphans($input);
+            return true;
+        }
         return false;
     }
 
@@ -195,6 +203,45 @@ class BackupApiController extends BaseApiController {
             self::error($e->getMessage(), 400, 'INVALID_RESTORE_REQUEST');
         } catch (Throwable $e) {
             self::error('Pemulihan backup gagal (perubahan telah di-rollback aman): ' . $e->getMessage(), 500, 'RESTORE_FAILED');
+        }
+    }
+
+    private static function scanOrphans(): void {
+        self::requireAdmin();
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+
+        try {
+            @set_time_limit(0);
+            self::json(['scan' => BackupOrphanMediaService::scanOrphans()]);
+        } catch (Throwable $e) {
+            self::error('Gagal memindai berkas yatim (dibatalkan demi keamanan): ' . $e->getMessage(), 500, 'ORPHAN_SCAN_ERROR');
+        }
+    }
+
+    private static function cleanupOrphans(array $input): void {
+        self::requireAdmin();
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+
+        try {
+            @set_time_limit(0);
+            $phrase = trim((string)($input['confirm_phrase'] ?? ''));
+            if ($phrase !== 'HAPUS YATIM') {
+                throw new InvalidArgumentException('Konfirmasi tidak valid. Ketik "HAPUS YATIM" untuk menghapus berkas yatim terpilih.');
+            }
+            $paths = $input['paths'] ?? [];
+            if (!is_array($paths) || empty($paths)) {
+                throw new InvalidArgumentException('Pilih minimal satu berkas yatim yang akan dibersihkan.');
+            }
+            $result = BackupOrphanMediaService::cleanupOrphans($paths);
+            self::json(['cleanup' => $result]);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400, 'INVALID_ORPHAN_CLEANUP');
+        } catch (Throwable $e) {
+            self::error('Pembersihan berkas yatim dibatalkan demi keamanan: ' . $e->getMessage(), 500, 'ORPHAN_CLEANUP_ERROR');
         }
     }
 }

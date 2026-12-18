@@ -552,4 +552,223 @@
             btnExecuteFull.disabled = (inputConfirmFull?.value.trim() !== 'TIMPA SEMUA');
         }
     });
+
+    // =========================================================
+    // EXPORT ACTIVE-ONLY TOGGLE
+    // =========================================================
+    const chkExportActiveOnly = document.getElementById('chkExportActiveOnly');
+    const btnExportFullZip = document.getElementById('btnExportFullZip');
+    const btnExportLiteZip = document.getElementById('btnExportLiteZip');
+    const exportFullSizeLabel = document.getElementById('exportFullSizeLabel');
+    const exportLiteSizeLabel = document.getElementById('exportLiteSizeLabel');
+    const exportFullCountLabel = document.getElementById('exportFullCountLabel');
+    const exportLiteCountLabel = document.getElementById('exportLiteCountLabel');
+
+    function syncExportLinks() {
+        const activeOnly = !!(chkExportActiveOnly && chkExportActiveOnly.checked);
+        const param = activeOnly ? '1' : '0';
+        if (btnExportFullZip) btnExportFullZip.href = `admin.php?action=export_archive&profile=full&active_only=${param}`;
+        if (btnExportLiteZip) btnExportLiteZip.href = `admin.php?action=export_archive&profile=lite&active_only=${param}`;
+        if (exportFullSizeLabel) exportFullSizeLabel.textContent = '~' + (activeOnly ? exportFullSizeLabel.dataset.activeSize : exportFullSizeLabel.dataset.allSize);
+        if (exportLiteSizeLabel) exportLiteSizeLabel.textContent = '~' + (activeOnly ? exportLiteSizeLabel.dataset.activeSize : exportLiteSizeLabel.dataset.allSize);
+        if (exportFullCountLabel) exportFullCountLabel.textContent = activeOnly ? exportFullCountLabel.dataset.activeCount : exportFullCountLabel.dataset.allCount;
+        if (exportLiteCountLabel) exportLiteCountLabel.textContent = activeOnly ? exportLiteCountLabel.dataset.activeCount : exportLiteCountLabel.dataset.allCount;
+    }
+    chkExportActiveOnly?.addEventListener('change', syncExportLinks);
+    syncExportLinks();
+
+    // =========================================================
+    // ORPHAN MEDIA SCANNER & FAIL-CLOSED CLEANUP
+    // =========================================================
+    const btnScanOrphans = document.getElementById('btnScanOrphans');
+    const orphanPreviewContainer = document.getElementById('orphanPreviewContainer');
+    const orphanGuaranteeBanner = document.getElementById('orphanGuaranteeBanner');
+    const orphanCategoryToolbar = document.getElementById('orphanCategoryToolbar');
+    const orphanItemsList = document.getElementById('orphanItemsList');
+    const orphanCleanupConfirmBar = document.getElementById('orphanCleanupConfirmBar');
+    const orphanSelectedSummary = document.getElementById('orphanSelectedSummary');
+    const inputConfirmOrphanDelete = document.getElementById('inputConfirmOrphanDelete');
+    const btnExecuteOrphanCleanup = document.getElementById('btnExecuteOrphanCleanup');
+    const orphanResultBox = document.getElementById('orphanResultBox');
+
+    let scannedOrphans = [];
+    const selectedOrphanSet = new Set();
+
+    function refreshOrphanSelectionSummary() {
+        let count = 0;
+        let bytes = 0;
+        scannedOrphans.forEach(item => {
+            if (selectedOrphanSet.has(item.path)) {
+                count++;
+                bytes += Number(item.size || 0);
+            }
+        });
+        if (orphanSelectedSummary) {
+            orphanSelectedSummary.textContent = `${count} berkas dipilih (akan membebaskan ${formatBytes(bytes)})`;
+        }
+        if (btnExecuteOrphanCleanup) {
+            const phraseOk = (inputConfirmOrphanDelete?.value.trim() === 'HAPUS YATIM');
+            btnExecuteOrphanCleanup.disabled = !(count > 0 && phraseOk);
+        }
+    }
+
+    function renderOrphanScan(scan) {
+        const sm = scan.summary || {};
+        const gr = scan.protected_guarantees || {};
+        scannedOrphans = Array.isArray(scan.orphans) ? scan.orphans : [];
+        selectedOrphanSet.clear();
+        scannedOrphans.forEach(item => {
+            if (item.default_selected) {
+                selectedOrphanSet.add(item.path);
+            }
+        });
+
+        if (orphanGuaranteeBanner) {
+            orphanGuaranteeBanner.innerHTML = `
+                <strong>Terlindungi Aktif:</strong> <strong>${Number(sm.active_files || 0).toLocaleString()} berkas aktif</strong> (${escapeHtml(formatBytes(sm.active_bytes || 0))})
+                termasuk <strong>${Number(gr.db_unique_refs_count || 0)}</strong> referensi unik database,
+                <strong>${Number(gr.renops_dokumen_protected_count || 0)}</strong> aset versi dokumen RENOPS,
+                <strong>${Number(gr.icons_library_protected_count || 0)}</strong> galeri ikon GIS, dan
+                <strong>${Number(sm.recent_guarded_files || 0)}</strong> berkas baru dalam masa tenggang (&lt; 24 jam).
+            `;
+        }
+
+        if (scannedOrphans.length === 0) {
+            orphanCategoryToolbar.innerHTML = '<span class="font-semibold text-emerald-700 dark:text-emerald-300">Tidak ada berkas yatim yang perlu dibersihkan. Seluruh ruang penyimpanan sudah efisien.</span>';
+            orphanItemsList.innerHTML = '';
+            orphanCleanupConfirmBar.classList.add('hidden');
+            orphanPreviewContainer.classList.remove('hidden');
+            return;
+        }
+
+        orphanCategoryToolbar.innerHTML = `
+            <div class="font-bold text-slate-800 dark:text-slate-100">
+                Ditemukan ${scannedOrphans.length} berkas yatim (${escapeHtml(formatBytes(sm.orphan_bytes || 0))})
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" id="btnOrphanSelectRecommended" class="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 font-semibold hover:bg-slate-100 dark:hover:bg-slate-700">Pilih Rekomendasi Aman</button>
+                <button type="button" id="btnOrphanDeselectAll" class="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 font-semibold hover:bg-slate-100 dark:hover:bg-slate-700">Batal Pilih Semua</button>
+            </div>
+        `;
+
+        orphanItemsList.innerHTML = scannedOrphans.map(item => {
+            const checked = selectedOrphanSet.has(item.path) ? 'checked' : '';
+            const cautionBadge = item.category === 'renops_dokumen'
+                ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 text-[10px] font-bold">Folder RENOPS (Tidak dicentang otomatis)</span>'
+                : '';
+            return `
+                <label class="flex items-start justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 p-3 cursor-pointer hover:border-orange-400">
+                    <div class="flex items-start gap-2.5 min-w-0">
+                        <input type="checkbox" class="orphan-item-checkbox mt-0.5 rounded border-slate-300 text-rose-600 focus:ring-rose-500" data-orphan-path="${escapeHtml(item.path)}" ${checked}>
+                        <div class="min-w-0 space-y-0.5">
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <span class="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200">${escapeHtml(item.category)}</span>
+                                <span class="text-[10px] font-mono text-slate-500 dark:text-slate-400">${escapeHtml(item.age_label)}</span>
+                                ${cautionBadge}
+                            </div>
+                            <div class="text-xs font-mono font-semibold text-slate-900 dark:text-white break-all">${escapeHtml(item.path)}</div>
+                            <div class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(item.reason)}</div>
+                        </div>
+                    </div>
+                    <div class="text-xs font-mono font-bold text-slate-700 dark:text-slate-200 shrink-0">${escapeHtml(formatBytes(item.size))}</div>
+                </label>
+            `;
+        }).join('');
+
+        orphanCleanupConfirmBar.classList.remove('hidden');
+        orphanPreviewContainer.classList.remove('hidden');
+        refreshOrphanSelectionSummary();
+    }
+
+    btnScanOrphans?.addEventListener('click', async () => {
+        btnScanOrphans.disabled = true;
+        const origText = btnScanOrphans.textContent;
+        btnScanOrphans.textContent = 'Memindai 29 tabel DB & folder uploads...';
+        orphanResultBox?.classList.add('hidden');
+        try {
+            const res = await fetch(apiUrl('/backup/orphans'), {
+                method: 'GET',
+                credentials: 'same-origin',
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.success === false) {
+                throw new Error(data.error || data.message || `HTTP ${res.status}`);
+            }
+            const payload = data.data !== undefined ? data.data : data;
+            renderOrphanScan(payload.scan || {});
+            notify('Pemindaian berkas yatim selesai.', 'success');
+        } catch (err) {
+            notify('Gagal memindai berkas yatim: ' + (err.message || err), 'error');
+        } finally {
+            btnScanOrphans.disabled = false;
+            btnScanOrphans.textContent = origText;
+        }
+    });
+
+    orphanCategoryToolbar?.addEventListener('click', (e) => {
+        if (e.target.closest('#btnOrphanSelectRecommended')) {
+            selectedOrphanSet.clear();
+            scannedOrphans.forEach(it => {
+                if (it.default_selected) selectedOrphanSet.add(it.path);
+            });
+            document.querySelectorAll('.orphan-item-checkbox').forEach(cb => {
+                cb.checked = selectedOrphanSet.has(cb.dataset.orphanPath);
+            });
+            refreshOrphanSelectionSummary();
+        } else if (e.target.closest('#btnOrphanDeselectAll')) {
+            selectedOrphanSet.clear();
+            document.querySelectorAll('.orphan-item-checkbox').forEach(cb => {
+                cb.checked = false;
+            });
+            refreshOrphanSelectionSummary();
+        }
+    });
+
+    orphanItemsList?.addEventListener('change', (e) => {
+        const cb = e.target.closest('.orphan-item-checkbox');
+        if (!cb) return;
+        const path = cb.dataset.orphanPath || '';
+        if (cb.checked) selectedOrphanSet.add(path);
+        else selectedOrphanSet.delete(path);
+        refreshOrphanSelectionSummary();
+    });
+
+    inputConfirmOrphanDelete?.addEventListener('input', refreshOrphanSelectionSummary);
+
+    btnExecuteOrphanCleanup?.addEventListener('click', async () => {
+        const paths = Array.from(selectedOrphanSet);
+        if (paths.length === 0 || (inputConfirmOrphanDelete?.value.trim() !== 'HAPUS YATIM')) return;
+        btnExecuteOrphanCleanup.disabled = true;
+        const origText = btnExecuteOrphanCleanup.textContent;
+        btnExecuteOrphanCleanup.textContent = 'Memverifikasi ulang & membersihkan...';
+        try {
+            const res = await apiJson('/backup/orphans/cleanup', {
+                paths,
+                confirm_phrase: 'HAPUS YATIM',
+            });
+            const cl = res.cleanup || {};
+            if (orphanResultBox) {
+                orphanResultBox.innerHTML = `
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-emerald-900 dark:text-emerald-200">
+                        <div>
+                            <div class="font-bold">Pembersihan Selesai: ${Number(cl.deleted_count || 0)} berkas yatim dihapus (${escapeHtml(formatBytes(cl.freed_bytes || 0))} dihemat)</div>
+                            ${(cl.skipped_count || 0) > 0 ? `<div class="text-[11px] opacity-80">${Number(cl.skipped_count)} berkas dilewati karena masuk daftar perlindungan server.</div>` : ''}
+                        </div>
+                        <button type="button" onclick="window.location.reload()" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shrink-0">
+                            Muat Ulang Statistik
+                        </button>
+                    </div>
+                `;
+                orphanResultBox.classList.remove('hidden');
+            }
+            orphanPreviewContainer?.classList.add('hidden');
+            if (inputConfirmOrphanDelete) inputConfirmOrphanDelete.value = '';
+            notify(`Berhasil membersihkan ${cl.deleted_count || 0} berkas yatim (${formatBytes(cl.freed_bytes || 0)}).`, 'success');
+        } catch (err) {
+            notify('Pembersihan dibatalkan: ' + (err.message || err), 'error');
+        } finally {
+            btnExecuteOrphanCleanup.textContent = origText;
+            refreshOrphanSelectionSummary();
+        }
+    });
 })();

@@ -291,12 +291,15 @@ class BackupArchiveService {
     /**
      * Memindai seluruh file media terwhitelist pada UPLOADS_DIR.
      * Profile `full` mengemas semua file; `lite` mengecualikan video pada `uploads/operasi_dokumentasi/`.
+     * Jika $activeOnly = true, hanya berkas yang aktif dilindungi DB / job / uploads/icons yang dikemas.
      */
-    public static function collectMediaFiles(string $profile = 'full', bool $computeHash = true): array {
+    public static function collectMediaFiles(string $profile = 'full', bool $computeHash = true, bool $activeOnly = false): array {
         $uploadsDir = defined('UPLOADS_DIR') ? rtrim((string)UPLOADS_DIR, '/\\') : '';
         $files = [];
         $excludedVideosCount = 0;
         $excludedVideosBytes = 0;
+        $excludedOrphansCount = 0;
+        $excludedOrphansBytes = 0;
         $byCategory = [];
         foreach (array_keys(self::MEDIA_CATEGORIES) as $cat) {
             $byCategory[$cat] = ['count' => 0, 'bytes' => 0];
@@ -310,8 +313,12 @@ class BackupArchiveService {
                 'total_bytes' => 0,
                 'excluded_videos_count' => 0,
                 'excluded_videos_bytes' => 0,
+                'excluded_orphans_count' => 0,
+                'excluded_orphans_bytes' => 0,
             ];
         }
+
+        $protected = $activeOnly ? BackupOrphanMediaService::collectProtectedPaths() : null;
 
         $totalBytes = 0;
         $baseLen = strlen($uploadsDir) + 1;
@@ -346,6 +353,12 @@ class BackupArchiveService {
             $size = (int)$fileInfo->getSize();
             $category = self::classifyMediaCategory($relPath);
 
+            if ($protected !== null && !BackupOrphanMediaService::isPathProtected($relPath, $protected)) {
+                $excludedOrphansCount++;
+                $excludedOrphansBytes += $size;
+                continue;
+            }
+
             if ($profile === 'lite' && $category === 'operasi_dokumentasi' && in_array($ext, self::VIDEO_EXTENSIONS, true)) {
                 $excludedVideosCount++;
                 $excludedVideosBytes += $size;
@@ -377,6 +390,8 @@ class BackupArchiveService {
             'total_bytes' => $totalBytes,
             'excluded_videos_count' => $excludedVideosCount,
             'excluded_videos_bytes' => $excludedVideosBytes,
+            'excluded_orphans_count' => $excludedOrphansCount,
+            'excluded_orphans_bytes' => $excludedOrphansBytes,
         ];
     }
 
@@ -441,6 +456,35 @@ class BackupArchiveService {
         } catch (Throwable) {
         }
 
+        $orphanStats = [
+            'active_files_count' => $fullScan['total_files'],
+            'active_bytes' => $fullScan['total_bytes'],
+            'active_lite_files_count' => max(0, $fullScan['total_files'] - $videoCount),
+            'active_lite_bytes' => max(0, $fullScan['total_bytes'] - $videoBytes),
+            'orphan_files_count' => 0,
+            'orphan_bytes' => 0,
+            'recent_guarded_files_count' => 0,
+            'recent_guarded_bytes' => 0,
+        ];
+        try {
+            $orphanScan = BackupOrphanMediaService::scanOrphans();
+            $sm = $orphanScan['summary'];
+            $activeOnlyLite = self::collectMediaFiles('lite', false, true);
+            $activeOnlyFull = self::collectMediaFiles('full', false, true);
+            $orphanStats = [
+                'active_files_count' => (int)$activeOnlyFull['total_files'],
+                'active_bytes' => (int)$activeOnlyFull['total_bytes'],
+                'active_lite_files_count' => (int)$activeOnlyLite['total_files'],
+                'active_lite_bytes' => (int)$activeOnlyLite['total_bytes'],
+                'orphan_files_count' => (int)$sm['orphan_files'],
+                'orphan_bytes' => (int)$sm['orphan_bytes'],
+                'recent_guarded_files_count' => (int)$sm['recent_guarded_files'],
+                'recent_guarded_bytes' => (int)$sm['recent_guarded_bytes'],
+            ];
+        } catch (Throwable) {
+            // Non-fatal saat statistik dibuka
+        }
+
         return [
             'categories' => $categorySummary,
             'total_files' => $fullScan['total_files'],
@@ -449,6 +493,14 @@ class BackupArchiveService {
             'video_bytes' => $videoBytes,
             'lite_files' => max(0, $fullScan['total_files'] - $videoCount),
             'lite_bytes' => max(0, $fullScan['total_bytes'] - $videoBytes),
+            'active_files_count' => $orphanStats['active_files_count'],
+            'active_bytes' => $orphanStats['active_bytes'],
+            'active_lite_files_count' => $orphanStats['active_lite_files_count'],
+            'active_lite_bytes' => $orphanStats['active_lite_bytes'],
+            'orphan_files_count' => $orphanStats['orphan_files_count'],
+            'orphan_bytes' => $orphanStats['orphan_bytes'],
+            'recent_guarded_files_count' => $orphanStats['recent_guarded_files_count'],
+            'recent_guarded_bytes' => $orphanStats['recent_guarded_bytes'],
             'missing_db_refs_count' => count($missingDbRefs),
             'missing_db_refs_sample' => array_slice(array_keys($missingDbRefs), 0, 15),
             'app_key_fingerprint' => self::getAppKeyFingerprint(),
@@ -496,7 +548,7 @@ class BackupArchiveService {
     /**
      * Membuat file arsip backup portabel (.zip) berisi manifest.json, data.json, database.sql, dan files/uploads/...
      */
-    public static function createBackupArchive(string $profile = 'full', ?string $outputPath = null): array {
+    public static function createBackupArchive(string $profile = 'full', ?string $outputPath = null, bool $activeOnly = false): array {
         if (!class_exists('ZipArchive')) {
             throw new RuntimeException('Ekstensi PHP ZipArchive tidak tersedia pada server ini.');
         }
@@ -515,7 +567,7 @@ class BackupArchiveService {
 
         $exported = self::exportTableData();
         $sqlDump = BackupService::generateSQLDump();
-        $mediaScan = self::collectMediaFiles($profile, true);
+        $mediaScan = self::collectMediaFiles($profile, true, $activeOnly);
 
         $dbVersion = 'unknown';
         try {
@@ -536,6 +588,7 @@ class BackupArchiveService {
         $manifest = [
             'format' => self::ARCHIVE_FORMAT_VERSION,
             'profile' => $profile,
+            'active_only' => $activeOnly,
             'created_at' => date('c'),
             'app_version' => defined('APP_VERSION') ? APP_VERSION : '1.0',
             'app_key_fingerprint' => self::getAppKeyFingerprint(),
@@ -548,6 +601,10 @@ class BackupArchiveService {
             'excluded_videos' => [
                 'count' => $mediaScan['excluded_videos_count'],
                 'bytes' => $mediaScan['excluded_videos_bytes'],
+            ],
+            'excluded_orphans' => [
+                'count' => $mediaScan['excluded_orphans_count'],
+                'bytes' => $mediaScan['excluded_orphans_bytes'],
             ],
             'files' => $manifestFiles,
         ];

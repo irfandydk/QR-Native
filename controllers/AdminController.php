@@ -28,6 +28,7 @@ class AdminController extends BaseController {
         // 1. Handle Export Actions (Portable Archive ZIP & Legacy SQL Download)
         if ($action === 'export_archive') {
             $profile = (($_GET['profile'] ?? 'full') === 'lite') ? 'lite' : 'full';
+            $activeOnly = (($_GET['active_only'] ?? '0') === '1');
             if (session_status() === PHP_SESSION_ACTIVE) {
                 session_write_close();
             }
@@ -42,7 +43,7 @@ class AdminController extends BaseController {
             $tempOutPath = $exportDir . '/' . $filename . '.' . bin2hex(random_bytes(4));
 
             try {
-                $archive = BackupArchiveService::createBackupArchive($profile, $tempOutPath);
+                $archive = BackupArchiveService::createBackupArchive($profile, $tempOutPath, $activeOnly);
                 while (ob_get_level() > 0) {
                     ob_end_clean();
                 }

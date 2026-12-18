@@ -98,12 +98,18 @@ $formatBytes = static function (int $bytes): string {
     </div>
 
     <!-- 2. EKSPOR BACKUP PORTABEL -->
-    <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700/70 dark:bg-slate-800/80">
-        <div class="mb-4">
-            <h3 class="text-base font-bold text-slate-900 dark:text-white">Ekspor Backup Sistem (Lokal ↔ Homeserver)</h3>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Paket <strong>.zip (qrsar-backup-v2)</strong> menormalkan URL lintas domain secara otomatis dan membawa seluruh data 30 tabel beserta berkas fisiknya.
-            </p>
+    <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700/70 dark:bg-slate-800/80 space-y-4">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+                <h3 class="text-base font-bold text-slate-900 dark:text-white">Ekspor Backup Sistem (Lokal ↔ Homeserver)</h3>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Paket <strong>.zip (qrsar-backup-v2)</strong> menormalkan URL lintas domain secara otomatis dan membawa seluruh data 30 tabel beserta berkas fisiknya.
+                </p>
+            </div>
+            <label class="inline-flex items-center gap-2.5 rounded-lg border border-emerald-300/80 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-emerald-900 cursor-pointer dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-200">
+                <input type="checkbox" id="chkExportActiveOnly" checked class="rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500">
+                <span>Hanya kemas berkas aktif terpakai (abaikan <?= number_format((int)($media['orphan_files_count'] ?? 0)) ?> berkas yatim / <?= e($formatBytes((int)($media['orphan_bytes'] ?? 0))) ?>)</span>
+            </label>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -115,11 +121,13 @@ $formatBytes = static function (int $bytes): string {
                         <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-orange-600 text-white">REKOMENDASI</span>
                     </div>
                     <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed mb-3">
-                        Mencakup seluruh 30 tabel database, <code>data.json</code>, <code>database.sql</code>, serta semua <strong><?= number_format((int)($media['total_files'] ?? 0)) ?> berkas media</strong> (termasuk video dokumentasi).
+                        Mencakup seluruh 30 tabel database, <code>data.json</code>, <code>database.sql</code>, serta berkas media aktif (<strong id="exportFullCountLabel" data-active-count="<?= number_format((int)($media['active_files_count'] ?? $media['total_files'] ?? 0)) ?>" data-all-count="<?= number_format((int)($media['total_files'] ?? 0)) ?>"><?= number_format((int)($media['active_files_count'] ?? $media['total_files'] ?? 0)) ?></strong> berkas termasuk video &amp; seluruh dokumen terbit).
                     </p>
-                    <p class="text-[11px] font-mono text-orange-700 dark:text-orange-300 mb-3">Estimasi ukuran: ~<?= e($formatBytes((int)($media['total_bytes'] ?? 0))) ?></p>
+                    <p class="text-[11px] font-mono text-orange-700 dark:text-orange-300 mb-3">
+                        Estimasi ukuran: <span id="exportFullSizeLabel" data-active-size="<?= e($formatBytes((int)($media['active_bytes'] ?? $media['total_bytes'] ?? 0))) ?>" data-all-size="<?= e($formatBytes((int)($media['total_bytes'] ?? 0))) ?>">~<?= e($formatBytes((int)($media['active_bytes'] ?? $media['total_bytes'] ?? 0))) ?></span>
+                    </p>
                 </div>
-                <a href="admin.php?action=export_archive&profile=full"
+                <a id="btnExportFullZip" href="admin.php?action=export_archive&amp;profile=full&amp;active_only=1"
                    class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold transition-colors">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                     Unduh Full Backup (.zip)
@@ -134,11 +142,13 @@ $formatBytes = static function (int $bytes): string {
                         <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300">TANPA VIDEO</span>
                     </div>
                     <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed mb-3">
-                        Database lengkap + foto, PDF RENOPS, snapshot peta, logo, avatar, dan ikon GIS (mengecualikan <?= number_format((int)($media['video_count'] ?? 0)) ?> video operasi).
+                        Database lengkap + foto, PDF RENOPS, snapshot peta, logo, avatar, dan ikon GIS (<strong id="exportLiteCountLabel" data-active-count="<?= number_format((int)($media['active_lite_files_count'] ?? $media['lite_files'] ?? 0)) ?>" data-all-count="<?= number_format((int)($media['lite_files'] ?? 0)) ?>"><?= number_format((int)($media['active_lite_files_count'] ?? $media['lite_files'] ?? 0)) ?></strong> berkas, mengecualikan video operasi).
                     </p>
-                    <p class="text-[11px] font-mono text-sky-700 dark:text-sky-300 mb-3">Estimasi ukuran: ~<?= e($formatBytes((int)($media['lite_bytes'] ?? 0))) ?></p>
+                    <p class="text-[11px] font-mono text-sky-700 dark:text-sky-300 mb-3">
+                        Estimasi ukuran: <span id="exportLiteSizeLabel" data-active-size="<?= e($formatBytes((int)($media['active_lite_bytes'] ?? $media['lite_bytes'] ?? 0))) ?>" data-all-size="<?= e($formatBytes((int)($media['lite_bytes'] ?? 0))) ?>">~<?= e($formatBytes((int)($media['active_lite_bytes'] ?? $media['lite_bytes'] ?? 0))) ?></span>
+                    </p>
                 </div>
-                <a href="admin.php?action=export_archive&profile=lite"
+                <a id="btnExportLiteZip" href="admin.php?action=export_archive&amp;profile=lite&amp;active_only=1"
                    class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold transition-colors dark:bg-slate-700 dark:hover:bg-slate-600">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                     Unduh Lite Backup (.zip)
@@ -164,6 +174,52 @@ $formatBytes = static function (int $bytes): string {
                 </a>
             </div>
         </div>
+    </div>
+
+    <!-- 2B. PEMINDAIAN & PEMBERSIHAN BERKAS YATIM (ORPHAN CLEANUP FAIL-CLOSED) -->
+    <div id="orphanCleanupCard" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700/70 dark:bg-slate-800/80 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+                <h3 class="text-base font-bold text-slate-900 dark:text-white">Pemindai &amp; Pembersih Berkas Media Yatim (Orphan Cleanup)</h3>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Terdeteksi <strong><?= number_format((int)($media['active_files_count'] ?? 0)) ?></strong> berkas aktif terlindungi (<?= e($formatBytes((int)($media['active_bytes'] ?? 0))) ?>)
+                    dan <strong><?= number_format((int)($media['orphan_files_count'] ?? 0)) ?></strong> berkas yatim tak terpakai (<strong><?= e($formatBytes((int)($media['orphan_bytes'] ?? 0))) ?></strong>).
+                </p>
+            </div>
+            <button type="button" id="btnScanOrphans"
+                    class="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold transition-colors dark:bg-slate-700 dark:hover:bg-slate-600 shrink-0">
+                Pindai &amp; Pratinjau Berkas Yatim
+            </button>
+        </div>
+
+        <div class="rounded-lg border border-sky-200 bg-sky-50/70 px-3.5 py-2.5 text-xs text-sky-900 dark:border-sky-500/30 dark:bg-sky-950/30 dark:text-sky-200">
+            <strong>Perlindungan Fail-Closed:</strong> Pemindai memeriksa seluruh 29 tabel database aktif (termasuk seluruh versi dokumen RENOPS <code>TERBIT</code>, <code>DIGANTIKAN</code>, <code>DRAF</code>, berkas sumber edit kolase <code>project_json</code>, foto RENOPS, snapshot peta, BRA, avatar, logo satker), galeri <code>uploads/icons/</code>, antrean render video aktif, serta masa tenggang <strong>24 jam</strong> untuk unggahan Studio baru. Berkas aktif tidak pernah bisa dipilih atau terhapus.
+        </div>
+
+        <div id="orphanPreviewContainer" class="hidden space-y-3 pt-1">
+            <div id="orphanGuaranteeBanner" class="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-950/30 dark:text-emerald-200"></div>
+
+            <div id="orphanCategoryToolbar" class="flex flex-wrap items-center justify-between gap-2 border-y border-slate-200 dark:border-slate-700 py-2.5 text-xs"></div>
+
+            <div id="orphanItemsList" class="space-y-2 max-h-[380px] overflow-y-auto pr-1"></div>
+
+            <div id="orphanCleanupConfirmBar" class="hidden rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50/50 dark:bg-rose-950/20 p-4 space-y-3">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <span class="font-bold text-rose-900 dark:text-rose-200" id="orphanSelectedSummary">0 berkas dipilih</span>
+                    <span class="text-[11px] text-rose-700 dark:text-rose-300">Verifikasi ulang live berjalan otomatis di server saat eksekusi untuk mencegah hapus berkas aktif.</span>
+                </div>
+                <div class="flex flex-col sm:flex-row sm:items-center gap-3">
+                    <input type="text" id="inputConfirmOrphanDelete" placeholder='Ketik "HAPUS YATIM" untuk menghapus berkas yatim terpilih'
+                           class="flex-1 rounded-lg border border-rose-300 dark:border-rose-500/50 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-white">
+                    <button type="button" id="btnExecuteOrphanCleanup" disabled
+                            class="px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed hover:bg-rose-700 transition-colors">
+                        Bersihkan Berkas Yatim Terpilih
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div id="orphanResultBox" class="hidden rounded-xl border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 text-xs"></div>
     </div>
 
     <!-- 3. RESTORE NON-DESTRUKTIF (2-TAHAP: UNGGAH CHUNK -> ANALISIS DRY-RUN -> EKSEKUSI) -->
