@@ -25,7 +25,47 @@ class AdminController extends BaseController {
             $tab = 'admin';
         }
 
-        // 1. Handle Export Actions (Direct SQL Download Only)
+        // 1. Handle Export Actions (Portable Archive ZIP & Legacy SQL Download)
+        if ($action === 'export_archive') {
+            $profile = (($_GET['profile'] ?? 'full') === 'lite') ? 'lite' : 'full';
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+            @set_time_limit(0);
+
+            $exportDir = STORAGE_DIR . '/tmp_backup_exports';
+            if (!is_dir($exportDir)) {
+                @mkdir($exportDir, 0775, true);
+            }
+            $suffix = $profile === 'lite' ? 'LITE' : 'FULL';
+            $filename = 'BACKUP_QRSAR_' . $suffix . '_' . date('Y-m-d_His') . '.zip';
+            $tempOutPath = $exportDir . '/' . $filename . '.' . bin2hex(random_bytes(4));
+
+            try {
+                $archive = BackupArchiveService::createBackupArchive($profile, $tempOutPath);
+                while (ob_get_level() > 0) {
+                    ob_end_clean();
+                }
+                header('Content-Type: application/zip');
+                header('Content-Disposition: attachment; filename="' . $filename . '"');
+                header('Content-Length: ' . (string)$archive['size']);
+                header('Pragma: no-cache');
+                header('Expires: 0');
+
+                $fp = fopen($archive['path'], 'rb');
+                if ($fp) {
+                    while (!feof($fp)) {
+                        echo fread($fp, 1048576);
+                        flush();
+                    }
+                    fclose($fp);
+                }
+            } finally {
+                @unlink($tempOutPath);
+            }
+            exit;
+        }
+
         if ($action === 'export_sql') {
             if (session_status() === PHP_SESSION_ACTIVE) {
                 session_write_close();
@@ -410,6 +450,7 @@ class AdminController extends BaseController {
         $settings = SettingsModel::getSettings();
         $aiConfig = class_exists('AiConfigService') ? AiConfigService::getPublicConfig() : ['keys' => [], 'providers' => [], 'auto_fallback' => true, 'default_key_id' => '', 'active_default' => null, 'env_fallbacks' => []];
         $dbStats = $tab === 'backup' ? BackupService::getDbStats() : [];
+        $mediaStats = $tab === 'backup' ? BackupArchiveService::getMediaStats() : [];
 
         $usersList = class_exists('UserModel') ? UserModel::getAll() : [];
 
@@ -435,6 +476,7 @@ class AdminController extends BaseController {
             'settings' => $settings,
             'aiConfig' => $aiConfig,
             'dbStats' => $dbStats,
+            'mediaStats' => $mediaStats,
             'usersList' => $usersList,
             'auditLogs' => $auditLogs,
             'totalLogs' => $totalLogs,
@@ -449,7 +491,8 @@ class AdminController extends BaseController {
             'title' => 'Pengaturan Admin & Satker',
             'route' => 'admin',
             'navbarTitle' => 'Pengaturan Administrator & Satker',
-            'navbarSubtitle' => 'Konfigurasi Akun, Sandi, Identitas Pangkalan SAR, serta Cadangan Database'
+            'navbarSubtitle' => 'Konfigurasi Akun, Sandi, Identitas Pangkalan SAR, serta Cadangan Database',
+            'pageScripts' => ($tab === 'backup' ? ['pages/admin_backup.js'] : [])
         ]);
     }
 

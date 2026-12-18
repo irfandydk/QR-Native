@@ -1,158 +1,302 @@
 <?php
-/**
- * QR-SAR - Admin Tab Partial: Backup & Restore Basis Data (SQL)
- */
-declare(strict_types=1);
+$stats = $dbStats ?? BackupService::getDbStats();
+$media = $mediaStats ?? BackupArchiveService::getMediaStats();
 
-if (!defined('APP_NAME')) {
-    http_response_code(403);
-    exit('Akses langsung ditolak.');
-}
-
-$statItems = [
-    ['Operasi SAR', (int)($dbStats['total_operasi'] ?? 0)],
-    ['Data Korban', (int)($dbStats['total_korban'] ?? 0)],
-    ['Dokumen BRA', (int)($dbStats['total_bra_sar'] ?? 0)],
-    ['Renops SAR', (int)($dbStats['total_renops'] ?? 0)],
-    ['Laporan Harian', (int)($dbStats['total_laporan_harian'] ?? 0)],
-    ['Master Alut', (int)($dbStats['total_master_alut'] ?? 0)],
-    ['Master Potensi', (int)($dbStats['total_master_tim'] ?? 0)],
-    ['Pangkalan SAR', (int)($dbStats['total_sar_units'] ?? 0)],
-    ['Pejabat & SMC', (int)($dbStats['total_pejabat'] ?? 0)],
-    ['Titik GIS Map', (int)($dbStats['total_gis_points'] ?? 0)],
-    ['Polygon Area', (int)($dbStats['total_gis_polygons'] ?? 0)],
-    ['Rute Jarak GIS', (int)($dbStats['total_gis_routes'] ?? 0)],
-];
-$totalEntities = 0;
-foreach ($statItems as [, $cnt]) {
-    $totalEntities += $cnt;
-}
+$formatBytes = static function (int $bytes): string {
+    if ($bytes >= 1073741824) return number_format($bytes / 1073741824, 2) . ' GB';
+    if ($bytes >= 1048576) return number_format($bytes / 1048576, 1) . ' MB';
+    if ($bytes >= 1024) return number_format($bytes / 1024, 1) . ' KB';
+    return $bytes . ' B';
+};
 ?>
-<div class="space-y-5">
 
-  <!-- Database Statistics Panel -->
-  <section class="adm-panel rounded-2xl p-5 sm:p-6 space-y-5">
-    <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200/80 dark:border-slate-800">
-      <div class="flex items-start gap-3 min-w-0">
-        <span class="adm-sec-icon adm-sec-icon--emerald" aria-hidden="true">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
-        </span>
-        <div class="min-w-0">
-          <h2 class="text-sm font-bold text-slate-900 dark:text-white">Statistik Basis Data Aktif</h2>
-          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Ringkasan seluruh entitas operasional yang tersimpan pada server MySQL.</p>
+<div class="space-y-6" id="backupWorkspace" data-chunk-size="<?= BackupChunkUploadService::CHUNK_SIZE_BYTES ?>">
+
+    <?php if ((int)($media['missing_db_refs_count'] ?? 0) > 0): ?>
+    <div class="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200">
+        <div class="flex items-start gap-3">
+            <svg class="w-5 h-5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <div class="text-sm space-y-1">
+                <p class="font-bold">Terdeteksi <?= (int)$media['missing_db_refs_count'] ?> Referensi Berkas Media yang Belum Ada di Disk Lokal</p>
+                <p class="text-xs leading-relaxed opacity-90">
+                    Database mencatat berkas unggahan (foto RENOPS, dokumentasi, snapshot peta, ikon, atau logo) yang belum tersedia di folder <code>uploads/</code> server ini.
+                    Unggah paket <strong>Full Backup (.zip)</strong> dari server sumber lalu jalankan <strong>Merge Restore</strong> untuk memulihkan berkas yang hilang secara otomatis tanpa menimpa data yang sudah ada.
+                </p>
+            </div>
         </div>
-      </div>
+    </div>
+    <?php endif; ?>
 
-      <div class="flex flex-wrap items-center gap-2 shrink-0">
-        <span class="inline-flex items-center px-2.5 py-1 rounded-lg font-mono adm-num text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700/70">
-          <?= number_format($totalEntities) ?> Total Entitas
-        </span>
-        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-mono text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
-          <span class="w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden="true"></span>
-          <span>Tersinkron</span>
-        </span>
-      </div>
+    <!-- 1. STATISTIK DATABASE & MEDIA LENGKAP -->
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <!-- Database Stats Card -->
+        <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700/70 dark:bg-slate-800/80">
+            <div class="flex items-center justify-between gap-3 mb-4">
+                <div>
+                    <h3 class="text-base font-bold text-slate-900 dark:text-white">Ringkasan Data Database (30 Tabel Terkelola)</h3>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">Engine DB: <span class="font-mono font-semibold"><?= e((string)($media['db_version'] ?? '-')) ?></span></p>
+                </div>
+                <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300">PORTABEL MySQL ↔ MariaDB</span>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <?php
+                $dbCards = [
+                    ['Operasi SAR', $stats['total_operasi'] ?? 0],
+                    ['Korban', $stats['total_korban'] ?? 0],
+                    ['RENOPS & SRU', $stats['total_renops'] ?? 0],
+                    ['Dokumen PDF', $stats['total_renops_dokumen'] ?? 0],
+                    ['Laporan Harian', $stats['total_laporan_harian'] ?? 0],
+                    ['BRA SAR', $stats['total_bra_sar'] ?? 0],
+                    ['Dokumentasi Ops', $stats['total_dokumentasi'] ?? 0],
+                    ['Foto RENOPS', $stats['total_renops_foto'] ?? 0],
+                    ['Snapshot Peta', $stats['total_peta_snapshots'] ?? 0],
+                    ['GIS Titik / Area', (int)($stats['total_gis_points'] ?? 0) + (int)($stats['total_gis_polygons'] ?? 0)],
+                    ['GIS Rute / Pola', (int)($stats['total_gis_routes'] ?? 0) + (int)($stats['total_gis_patterns'] ?? 0)],
+                    ['Master ALUT / Tim', (int)($stats['total_master_alut'] ?? 0) + (int)($stats['total_master_tim'] ?? 0)],
+                    ['Unit SAR / Pejabat', (int)($stats['total_sar_units'] ?? 0) + (int)($stats['total_pejabat'] ?? 0)],
+                    ['Ikon Kustom GIS', $stats['total_gis_custom_icons'] ?? 0],
+                    ['Akun & Log Audit', (int)($stats['total_users'] ?? 0) + (int)($stats['total_audit_logs'] ?? 0)],
+                ];
+                foreach ($dbCards as [$label, $val]):
+                ?>
+                <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-slate-700/60 dark:bg-slate-900/50">
+                    <div class="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate"><?= e($label) ?></div>
+                    <div class="text-base font-bold text-slate-900 dark:text-white"><?= number_format((int)$val) ?></div>
+                </div>
+                <?php endforeach; ?>
+            </div>
+        </div>
+
+        <!-- Media Files Inventory Card -->
+        <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700/70 dark:bg-slate-800/80">
+            <div class="flex items-center justify-between gap-3 mb-4">
+                <div>
+                    <h3 class="text-base font-bold text-slate-900 dark:text-white">Inventaris Berkas Media Fisik (<code>uploads/</code>)</h3>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">
+                        APP_KEY Fingerprint: <code class="font-mono font-semibold text-slate-700 dark:text-slate-200"><?= e((string)($media['app_key_fingerprint'] ?: '-')) ?></code>
+                    </p>
+                </div>
+                <div class="text-right">
+                    <div class="text-base font-bold text-slate-900 dark:text-white"><?= number_format((int)($media['total_files'] ?? 0)) ?> berkas</div>
+                    <div class="text-xs font-semibold text-orange-600 dark:text-orange-400"><?= e($formatBytes((int)($media['total_bytes'] ?? 0))) ?></div>
+                </div>
+            </div>
+
+            <div class="space-y-2">
+                <?php foreach (($media['categories'] ?? []) as $cat): ?>
+                    <?php if ((int)$cat['count'] === 0 && $cat['key'] === 'other') continue; ?>
+                    <div class="flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-700/60 dark:bg-slate-900/50">
+                        <span class="font-medium text-slate-700 dark:text-slate-200"><?= e($cat['label']) ?></span>
+                        <span class="font-mono text-slate-600 dark:text-slate-300">
+                            <strong><?= number_format((int)$cat['count']) ?></strong> berkas • <?= e($formatBytes((int)$cat['bytes'])) ?>
+                        </span>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        </div>
     </div>
 
-    <dl class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-      <?php foreach ($statItems as [$label, $val]): ?>
-        <div class="adm-subcard rounded-xl px-3.5 py-3">
-          <dt class="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate"><?= e($label) ?></dt>
-          <dd class="text-xl font-bold font-mono adm-num text-slate-900 dark:text-white mt-1 leading-none"><?= number_format($val) ?></dd>
+    <!-- 2. EKSPOR BACKUP PORTABEL -->
+    <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700/70 dark:bg-slate-800/80">
+        <div class="mb-4">
+            <h3 class="text-base font-bold text-slate-900 dark:text-white">Ekspor Backup Sistem (Lokal ↔ Homeserver)</h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Paket <strong>.zip (qrsar-backup-v2)</strong> menormalkan URL lintas domain secara otomatis dan membawa seluruh data 30 tabel beserta berkas fisiknya.
+            </p>
         </div>
-      <?php endforeach; ?>
-    </dl>
-  </section>
 
-  <!-- Export & Restore Actions Row (SQL Only) -->
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
-
-    <!-- Card 1: Ekspor SQL -->
-    <section class="adm-panel rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5">
-      <div class="space-y-4">
-        <div class="flex items-start justify-between gap-3 pb-4 border-b border-slate-200/80 dark:border-slate-800">
-          <div class="flex items-start gap-3 min-w-0">
-            <span class="adm-sec-icon adm-sec-icon--sky" aria-hidden="true">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-            </span>
-            <div class="min-w-0">
-              <h3 class="text-sm font-bold text-slate-900 dark:text-white">Ekspor Dump Basis Data (.sql)</h3>
-              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Cadangan penuh struktur DDL dan seluruh data DML 23 tabel.</p>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <!-- Full Backup ZIP -->
+            <div class="rounded-xl border-2 border-orange-500/40 bg-orange-50/60 p-4 flex flex-col justify-between dark:bg-orange-950/20">
+                <div>
+                    <div class="flex items-center justify-between gap-2 mb-2">
+                        <span class="font-bold text-sm text-slate-900 dark:text-white">Full Backup (.zip)</span>
+                        <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-orange-600 text-white">REKOMENDASI</span>
+                    </div>
+                    <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed mb-3">
+                        Mencakup seluruh 30 tabel database, <code>data.json</code>, <code>database.sql</code>, serta semua <strong><?= number_format((int)($media['total_files'] ?? 0)) ?> berkas media</strong> (termasuk video dokumentasi).
+                    </p>
+                    <p class="text-[11px] font-mono text-orange-700 dark:text-orange-300 mb-3">Estimasi ukuran: ~<?= e($formatBytes((int)($media['total_bytes'] ?? 0))) ?></p>
+                </div>
+                <a href="admin.php?action=export_archive&profile=full"
+                   class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold transition-colors">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    Unduh Full Backup (.zip)
+                </a>
             </div>
-          </div>
-          <span class="font-mono text-[11px] font-bold px-2.5 py-0.5 rounded-lg bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/25 shrink-0">.SQL</span>
-        </div>
 
-        <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-          Berkas dump SQL kompatibel langsung untuk migrasi MySQL / MariaDB via phpMyAdmin, CLI mysql, maupun pemulihan pada halaman ini. Lakukan pencadangan berkala sebelum pembaruan sistem.
-        </p>
-
-        <ul class="adm-subcard rounded-xl p-3.5 space-y-2 text-[11.5px] text-slate-600 dark:text-slate-300">
-          <li class="flex items-center gap-2">
-            <svg class="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
-            <span>Mencakup skema lengkap DDL &amp; seluruh baris data operasional</span>
-          </li>
-          <li class="flex items-center gap-2">
-            <svg class="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
-            <span>Nama berkas otomatis dilengkapi tanggal dan jam ekspor (WITA)</span>
-          </li>
-          <li class="flex items-center gap-2">
-            <svg class="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
-            <span>Tercatat otomatis pada jejak audit keamanan sistem</span>
-          </li>
-        </ul>
-      </div>
-
-      <div class="pt-2 border-t border-slate-100 dark:border-slate-800/80">
-        <a href="<?= BASE_URL ?>/admin.php?action=export_sql" class="adm-accent-btn inline-flex items-center justify-center gap-2 w-full h-10 px-4 rounded-xl font-bold text-xs transition no-underline">
-          <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-          <span>Unduh Cadangan SQL</span>
-        </a>
-      </div>
-    </section>
-
-    <!-- Card 2: Pemulihan SQL -->
-    <section class="adm-panel rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5">
-      <div class="space-y-4">
-        <div class="flex items-start justify-between gap-3 pb-4 border-b border-slate-200/80 dark:border-slate-800">
-          <div class="flex items-start gap-3 min-w-0">
-            <span class="adm-sec-icon adm-sec-icon--amber" aria-hidden="true">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
-            </span>
-            <div class="min-w-0">
-              <h3 class="text-sm font-bold text-slate-900 dark:text-white">Pemulihan Basis Data (Restore SQL)</h3>
-              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Pulihkan seluruh data sistem dari berkas cadangan SQL.</p>
+            <!-- Lite Backup ZIP -->
+            <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col justify-between dark:border-slate-700 dark:bg-slate-900/50">
+                <div>
+                    <div class="flex items-center justify-between gap-2 mb-2">
+                        <span class="font-bold text-sm text-slate-900 dark:text-white">Lite Backup (.zip)</span>
+                        <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300">TANPA VIDEO</span>
+                    </div>
+                    <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed mb-3">
+                        Database lengkap + foto, PDF RENOPS, snapshot peta, logo, avatar, dan ikon GIS (mengecualikan <?= number_format((int)($media['video_count'] ?? 0)) ?> video operasi).
+                    </p>
+                    <p class="text-[11px] font-mono text-sky-700 dark:text-sky-300 mb-3">Estimasi ukuran: ~<?= e($formatBytes((int)($media['lite_bytes'] ?? 0))) ?></p>
+                </div>
+                <a href="admin.php?action=export_archive&profile=lite"
+                   class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold transition-colors dark:bg-slate-700 dark:hover:bg-slate-600">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    Unduh Lite Backup (.zip)
+                </a>
             </div>
-          </div>
-          <span class="font-mono text-[10.5px] font-bold px-2.5 py-0.5 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25 shrink-0">HATI-HATI</span>
+
+            <!-- Legacy SQL Only -->
+            <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col justify-between dark:border-slate-700 dark:bg-slate-900/50">
+                <div>
+                    <div class="flex items-center justify-between gap-2 mb-2">
+                        <span class="font-bold text-sm text-slate-900 dark:text-white">Database SQL Saja (.sql)</span>
+                        <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300">LEGACY</span>
+                    </div>
+                    <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed mb-3">
+                        Hanya mengekspor struktur & data SQL (tanpa file fisik <code>uploads/</code>). Berguna untuk inspeksi cepat skema atau cadangan teks SQL murni.
+                    </p>
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400 mb-3">Tidak menyertakan foto, PDF, dan video.</p>
+                </div>
+                <a href="admin.php?action=export_sql"
+                   class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold transition-colors dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    Unduh Dump SQL (.sql)
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- 3. RESTORE NON-DESTRUKTIF (2-TAHAP: UNGGAH CHUNK -> ANALISIS DRY-RUN -> EKSEKUSI) -->
+    <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700/70 dark:bg-slate-800/80 space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+                <h3 class="text-base font-bold text-slate-900 dark:text-white">Restore Non-Destruktif & Resolusi Konflik</h3>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Unggah berkas <code>.zip</code> atau <code>.sql</code> secara bertahap (potongan 4 MB, lolos limit proxy Cloudflare/Nginx). Sistem menganalisis seluruh konflik dulu sebelum mengubah data apa pun.
+                </p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300 shrink-0">
+                AMAN: DATA EKSISTING TIDAK OTOMATIS DIHAPUS
+            </span>
         </div>
 
-        <div class="rounded-xl bg-amber-500/10 border border-amber-500/25 px-3.5 py-3 flex items-start gap-2.5 text-[11.5px] text-amber-900 dark:text-amber-200 leading-relaxed">
-          <svg class="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" x2="12" y1="9" y2="13"/><line x1="12" x2="12.01" y1="17" y2="17"/></svg>
-          <div>
-            <strong class="font-bold">Perhatian:</strong> Pemulihan akan menimpa tabel saat ini. Pastikan Anda sudah mengunduh cadangan terbaru sebelum melanjutkan.
-          </div>
+        <!-- Step 1: Dropzone / File Selection + Chunk Progress -->
+        <div id="backupDropzone" class="rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-600 bg-slate-50/70 dark:bg-slate-900/40 p-6 text-center transition-colors">
+            <input type="file" id="backupArchiveInput" accept=".zip,.sql" class="hidden">
+            <div class="space-y-2">
+                <svg class="w-10 h-10 mx-auto text-slate-400" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <div class="text-sm font-bold text-slate-800 dark:text-slate-100">Pilih atau Jatuhkan Berkas Backup (<code>.zip</code> atau <code>.sql</code>)</div>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Mendukung arsip berukuran besar (&gt; 400 MB) lewat unggah 4 MB per potongan &amp; pemindaian konflik Dry-Run.</p>
+                <div class="pt-2">
+                    <button type="button" id="btnChooseBackupFile" class="px-4 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold transition-colors">
+                        Pilih Berkas &amp; Mulai Analisis
+                    </button>
+                </div>
+            </div>
         </div>
 
-        <form id="formRestoreSql" action="<?= BASE_URL ?>/admin.php?action=restore_sql" method="POST" enctype="multipart/form-data" class="space-y-4" data-confirm="Apakah Anda yakin ingin memulihkan seluruh basis data sistem dari berkas SQL yang dipilih? Tindakan ini akan menimpa data yang ada saat ini." data-confirm-title="Konfirmasi Pemulihan SQL" data-confirm-btn="Ya, Pulihkan Sekarang">
-          <?= csrfInput() ?>
-          <div class="space-y-1.5">
-            <label for="backupSqlFileInput" class="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Berkas Cadangan (.sql) <span class="text-rose-500">*</span>
-            </label>
-            <input id="backupSqlFileInput" type="file" name="backup_file" accept=".sql" required class="w-full px-3 py-2.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60 text-slate-900 dark:text-white text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-white file:text-slate-800 dark:file:bg-slate-800 dark:file:text-slate-200 hover:border-amber-500/60 transition cursor-pointer" />
-          </div>
+        <!-- Upload Progress Panel -->
+        <div id="backupUploadProgress" class="hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 p-4 space-y-2.5">
+            <div class="flex items-center justify-between gap-2 text-xs">
+                <div>
+                    <span class="font-bold text-slate-800 dark:text-white" id="uploadFilenameLabel">-</span>
+                    <span class="ml-2 text-slate-500 dark:text-slate-400" id="uploadStageLabel">Menyiapkan unggahan...</span>
+                </div>
+                <div class="flex items-center gap-3">
+                    <span class="font-mono font-bold text-orange-600 dark:text-orange-400" id="uploadPercentLabel">0%</span>
+                    <button type="button" id="btnCancelBackupUpload" class="text-xs font-semibold text-rose-600 hover:underline">Batalkan</button>
+                </div>
+            </div>
+            <div class="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                <div id="uploadProgressBar" class="h-full bg-orange-600 transition-all duration-200" style="width: 0%"></div>
+            </div>
+            <div class="text-[11px] font-mono text-slate-500 dark:text-slate-400" id="uploadChunkDetail">-</div>
+        </div>
 
-          <div class="pt-2 border-t border-slate-100 dark:border-slate-800/80">
-            <button type="submit" class="w-full h-10 inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs transition cursor-pointer shadow-xs">
-              <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
-              <span>Pulihkan Database dari SQL</span>
-            </button>
-          </div>
+        <!-- Step 2: Dry-Run Preview & Conflict Resolution -->
+        <div id="backupAnalysisPanel" class="hidden space-y-4">
+            <div id="analysisManifestBox" class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/50 p-4 text-xs space-y-2"></div>
+
+            <div id="analysisWarningsBox" class="hidden space-y-2"></div>
+
+            <!-- Summary Counters -->
+            <div id="analysisSummaryCounters" class="grid grid-cols-2 sm:grid-cols-5 gap-2.5"></div>
+
+            <!-- Filter & Global Conflict Quick Actions -->
+            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-y border-slate-200 dark:border-slate-700 py-3">
+                <div class="flex flex-wrap items-center gap-1.5" id="analysisFilterTabs">
+                    <button type="button" data-filter="all" class="analysis-filter-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900">Semua</button>
+                    <button type="button" data-filter="conflict" class="analysis-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200">Konflik Saja</button>
+                    <button type="button" data-filter="new" class="analysis-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200">Data Baru</button>
+                    <button type="button" data-filter="duplicate" class="analysis-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200">Duplikat (Auto-Skip)</button>
+                </div>
+
+                <div id="globalConflictActions" class="hidden flex flex-wrap items-center gap-2">
+                    <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Aksi Massal Konflik:</span>
+                    <button type="button" data-bulk-action="keep_existing" class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700">Pertahankan Lokal</button>
+                    <button type="button" data-bulk-action="keep_both" class="px-2.5 py-1.5 rounded-lg border border-indigo-300 dark:border-indigo-500/50 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-semibold hover:bg-indigo-100">Simpan Keduanya</button>
+                    <button type="button" data-bulk-action="overwrite" class="px-2.5 py-1.5 rounded-lg border border-rose-300 dark:border-rose-500/50 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100">Timpa Lokal</button>
+                </div>
+            </div>
+
+            <!-- Items List -->
+            <div id="analysisItemsContainer" class="space-y-2.5 max-h-[520px] overflow-y-auto pr-1"></div>
+
+            <!-- Action Execution Bar -->
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-700">
+                <div class="text-xs text-slate-600 dark:text-slate-300" id="mergePlanSummaryText">Siap menjalankan Merge Restore non-destruktif.</div>
+                <div class="flex items-center gap-2">
+                    <button type="button" id="btnResetAnalysis" class="px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">
+                        Unggah Berkas Lain
+                    </button>
+                    <button type="button" id="btnExecuteMergeRestore" class="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors">
+                        Jalankan Merge Restore (Aman)
+                    </button>
+                </div>
+            </div>
+
+            <!-- Gated Advanced Full Replace Option -->
+            <details class="rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50/50 dark:bg-rose-950/20 p-4">
+                <summary class="cursor-pointer text-xs font-bold text-rose-700 dark:text-rose-300 select-none">
+                    Opsi Lanjutan: Full Replace Mode (Hapus &amp; Ganti Total Database Saat Ini)
+                </summary>
+                <div class="mt-3 space-y-3 text-xs text-rose-900 dark:text-rose-200">
+                    <p class="leading-relaxed">
+                        <strong>PERINGATAN KERAS:</strong> Mode ini menjalankan ulang <code>database.sql</code> dan menimpa seluruh data lokal yang belum masuk di arsip backup.
+                        Snapshot pra-restore tetap disimpan di server sebelum eksekusi.
+                    </p>
+                    <div class="flex flex-col sm:flex-row sm:items-center gap-3">
+                        <input type="text" id="inputConfirmFullReplace" placeholder='Ketik "TIMPA SEMUA" untuk membuka tombol'
+                               class="flex-1 rounded-lg border border-rose-300 dark:border-rose-500/50 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-white">
+                        <button type="button" id="btnExecuteFullReplace" disabled
+                                class="px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed hover:bg-rose-700 transition-colors">
+                            Eksekusi Full Replace
+                        </button>
+                    </div>
+                </div>
+            </details>
+        </div>
+
+        <!-- Step 3: Post-Restore Summary -->
+        <div id="backupResultPanel" class="hidden rounded-xl border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/30 p-5 space-y-3"></div>
+    </div>
+
+    <!-- Fallback Legacy SQL Direct Form -->
+    <details class="rounded-xl border border-slate-200 dark:border-slate-700/70 bg-white dark:bg-slate-800/60 p-4">
+        <summary class="cursor-pointer text-xs font-semibold text-slate-600 dark:text-slate-300 select-none">
+            Fallback Form Klasik: Pulihkan Langsung File .sql Kecil (&lt; 50 MB, Mode Ganti Penuh)
+        </summary>
+        <form id="formRestoreSql" method="POST" action="admin.php?action=restore_sql" enctype="multipart/form-data" class="mt-4 space-y-3">
+            <?= csrfInput() ?>
+            <p class="text-xs text-slate-500 dark:text-slate-400">
+                Hanya gunakan form klasik ini bila browser tidak mengizinkan JavaScript atau berkas <code>.sql</code> berukuran kecil dan memang ingin menimpa seluruh isi database.
+            </p>
+            <div class="flex flex-col sm:flex-row sm:items-center gap-3">
+                <input type="file" name="sql_file" accept=".sql" required class="text-xs text-slate-700 dark:text-slate-200">
+                <button type="submit" class="px-4 py-2 rounded-lg bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold">
+                    Restore SQL Klasik
+                </button>
+            </div>
         </form>
-      </div>
-    </section>
-
-  </div>
-
+    </details>
 </div>

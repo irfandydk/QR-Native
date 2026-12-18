@@ -53,7 +53,15 @@ class BackupService {
             'total_pejabat' => $safeCount('Pejabat'),
             'total_gis_points' => $safeCount('GisPoint'),
             'total_gis_polygons' => $safeCount('GisPolygon'),
-            'total_gis_routes' => $safeCount('GisRoute')
+            'total_gis_routes' => $safeCount('GisRoute'),
+            'total_gis_patterns' => $safeCount('GisSearchPattern'),
+            'total_gis_custom_icons' => $safeCount('GisCustomIcon'),
+            'total_renops_dokumen' => $safeCount('RenopsDokumen'),
+            'total_renops_foto' => $safeCount('RenopsFoto'),
+            'total_dokumentasi' => $safeCount('OperasiDokumentasi'),
+            'total_peta_snapshots' => $safeCount('DokumenPetaSnapshot'),
+            'total_users' => $safeCount('Users'),
+            'total_audit_logs' => $safeCount('AuditLog')
         ];
     }
 
@@ -110,7 +118,7 @@ class BackupService {
                 $createRow = $db->query("SHOW CREATE TABLE `{$table}`")->fetch();
                 if ($createRow && isset($createRow['Create Table'])) {
                     fwrite($resource, "DROP TABLE IF EXISTS `{$table}`;\n");
-                    fwrite($resource, $createRow['Create Table'] . ";\n\n");
+                    fwrite($resource, self::normalizeCrossEngineDdl((string)$createRow['Create Table']) . ";\n\n");
 
                     $insertCols = self::getInsertableColumns($db, $table);
                     if (empty($insertCols)) {
@@ -273,7 +281,10 @@ class BackupService {
      *
      * @return array<string>
      */
-    private static function getInsertableColumns(PDO $db, string $table): array {
+    /**
+     * Ambil daftar kolom yang boleh di-INSERT (mengecualikan kolom GENERATED).
+     */
+    public static function getInsertableColumns(PDO $db, string $table): array {
         try {
             $cols = [];
             $rows = $db->query("SHOW COLUMNS FROM `{$table}`")->fetchAll(PDO::FETCH_ASSOC);
@@ -288,6 +299,27 @@ class BackupService {
         } catch (Throwable) {
             return [];
         }
+    }
+
+    /**
+     * Menormalkan sintaks DDL agar portabel antar MySQL (8.x/9.x/26.x) dan MariaDB (10.x/11.x).
+     */
+    public static function normalizeCrossEngineDdl(string $ddl): string {
+        $normalized = $ddl;
+        $normalized = (string)preg_replace('/\bCHARACTER\s+SET\s+utf8mb3\b/i', 'CHARACTER SET utf8mb4', $normalized);
+        $normalized = (string)preg_replace('/\bCHARSET\s*=\s*utf8mb3\b/i', 'CHARSET=utf8mb4', $normalized);
+        $normalized = (string)preg_replace('/\butf8mb3(?:_[a-z0-9_]+)?\b/i', 'utf8mb4_unicode_ci', $normalized);
+        $normalized = (string)preg_replace('/\butf8mb4_(?:0900|uca1400)_[a-z0-9_]+\b/i', 'utf8mb4_unicode_ci', $normalized);
+        $normalized = (string)preg_replace('/\/\*!8\d{4}\s+DEFAULT\s+ENCRYPTION\s*=\s*[\'"][YN][\'"]\s*\*\//i', '', $normalized);
+        $normalized = (string)preg_replace('/\bDEFAULT\s+ENCRYPTION\s*=\s*[\'"][YN][\'"]/i', '', $normalized);
+        return trim($normalized);
+    }
+
+    /**
+     * Wrapper publik untuk memvalidasi dan menormalkan pernyataan SQL terhadap whitelist tabel.
+     */
+    public static function validateSqlStatement(string $stmt): ?string {
+        return self::normalizeAndValidateSqlStatement($stmt);
     }
 
     /**
@@ -377,7 +409,11 @@ class BackupService {
                         $rest
                     );
                 }
-                return $prefix . '`' . $canonical . '`' . $rest;
+                $rebuilt = $prefix . '`' . $canonical . '`' . $rest;
+                if (stripos($prefix, 'CREATE') === 0) {
+                    return self::normalizeCrossEngineDdl($rebuilt);
+                }
+                return $rebuilt;
             }
         }
 

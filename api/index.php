@@ -119,6 +119,11 @@ try {
         if (GisApiController::handle($path, $method, $input)) exit;
     }
 
+    // 9. Portable Backup, Chunk Upload & Merge Restore
+    if (str_starts_with($path, '/backup')) {
+        if (BackupApiController::handle($path, $method, $input)) exit;
+    }
+
     // 404 Route Not Found
     BaseApiController::error("Endpoint API tidak ditemukan: {$path}", 404, 'NOT_FOUND');
 } catch (Throwable $e) {
