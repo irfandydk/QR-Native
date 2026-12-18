@@ -497,7 +497,7 @@ class TacticalGisMap {
                     color: color,
                     weight: Number(p.strokeWeight) || 3,
                     opacity: Number(p.opacity) || 0.9,
-                    dashArray: '6, 6'
+                    dashArray: (p.dashArray === '' || p.dashArray === 'none') ? null : (p.dashArray ? String(p.dashArray) : '6, 6')
                 }).addTo(this.layers.searchPatterns);
 
                 const typeLabels = {

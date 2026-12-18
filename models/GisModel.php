@@ -58,6 +58,7 @@ class GisModel {
             foreach ([
                 ['GisSearchPattern', 'flipH', 'TINYINT(1) NOT NULL DEFAULT 0'],
                 ['GisSearchPattern', 'flipV', 'TINYINT(1) NOT NULL DEFAULT 0'],
+                ['GisSearchPattern', 'dashArray', 'VARCHAR(50) NULL DEFAULT NULL'],
                 ['GisRoute', 'polygonId', 'VARCHAR(191) NULL DEFAULT NULL'],
                 ['GisPoint', 'import_group', 'VARCHAR(100) NULL DEFAULT NULL'],
                 ['GisPolygon', 'import_group', 'VARCHAR(100) NULL DEFAULT NULL'],
@@ -919,6 +920,23 @@ class GisModel {
         return $patterns;
     }
 
+    private static function safeDashArray(mixed $value): ?string {
+        if ($value === null) {
+            return null;
+        }
+        $val = trim((string)$value);
+        if ($val === '' || strcasecmp($val, 'none') === 0 || strcasecmp($val, 'solid') === 0) {
+            return '';
+        }
+        if (strcasecmp($val, 'dashed') === 0) {
+            return '6, 6';
+        }
+        if (preg_match('/^\d+(?:\.\d+)?(?:\s*,\s*\d+(?:\.\d+)?)*$/', $val)) {
+            return substr($val, 0, 50);
+        }
+        return '6, 6';
+    }
+
     public static function saveSearchPattern(array $data): string {
         $db = getDB();
         $ownTx = !$db->inTransaction();
@@ -936,13 +954,14 @@ class GisModel {
 
             $rawImpGroup = $data['import_group'] ?? ($data['importGroup'] ?? null);
             $importGroup = ($rawImpGroup !== null && trim((string)$rawImpGroup) !== '') ? mb_substr(trim((string)$rawImpGroup), 0, 100) : null;
+            $dashArray = array_key_exists('dashArray', $data) ? self::safeDashArray($data['dashArray']) : null;
 
             $stmt = $db->prepare("INSERT INTO GisSearchPattern (
                 id, id_operasi, name, polygonId, polygonName, patternType, trackSpacingNm,
-                legsCount, poskoId, poskoName, color, opacity, strokeWeight, totalDistanceNm, createdAt, flipH, flipV, import_group
+                legsCount, poskoId, poskoName, color, opacity, strokeWeight, dashArray, totalDistanceNm, createdAt, flipH, flipV, import_group
             ) VALUES (
                 :id, :id_ops, :name, :polyId, :polyName, :pt, :spacing,
-                :legs, :poskoId, :poskoName, :color, :opacity, :weight, :dist, :created, :flipH, :flipV, :import_group
+                :legs, :poskoId, :poskoName, :color, :opacity, :weight, :dashArray, :dist, :created, :flipH, :flipV, :import_group
             ) ON DUPLICATE KEY UPDATE
                 id_operasi = VALUES(id_operasi),
                 name = VALUES(name),
@@ -956,6 +975,7 @@ class GisModel {
                 color = VALUES(color),
                 opacity = VALUES(opacity),
                 strokeWeight = VALUES(strokeWeight),
+                dashArray = COALESCE(VALUES(dashArray), dashArray),
                 totalDistanceNm = VALUES(totalDistanceNm),
                 createdAt = VALUES(createdAt),
                 flipH = VALUES(flipH),
@@ -976,6 +996,7 @@ class GisModel {
                 ':color' => self::safeColor($data['color'] ?? null, '#0284c7'),
                 ':opacity' => isset($data['opacity']) ? (float)$data['opacity'] : 0.9,
                 ':weight' => isset($data['strokeWeight']) ? (float)$data['strokeWeight'] : (isset($data['weight']) ? (float)$data['weight'] : 3.0),
+                ':dashArray' => $dashArray,
                 ':dist' => (float)($data['totalDistanceNm'] ?? 0),
                 ':created' => $data['createdAt'] ?? (date('Y-m-d H:i') . ' WITA'),
                 ':flipH' => filter_var($data['flipH'] ?? false, FILTER_VALIDATE_BOOLEAN) ? 1 : 0,

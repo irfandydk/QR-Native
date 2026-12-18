@@ -4390,7 +4390,7 @@
     const opacity = opacityInput ? (parseFloat(opacityInput.value) || 0.9) : 0.85;
     const weight = weightInput ? (parseInt(weightInput.value, 10) || 3) : 3;
     const style = styleInput ? styleInput.value : 'dashed';
-    const dashArray = style === 'dashed' ? '6, 6' : '';
+    const dashArray = style === 'dashed' ? '6, 6' : null;
 
     activePatternPolyline.setStyle({
       color: color,
@@ -4947,7 +4947,7 @@
     const lineOpacity = opacityInput ? (parseFloat(opacityInput.value) || 0.9) : 0.85;
     const lineWeight = weightInput ? (parseInt(weightInput.value, 10) || 3) : 3.5;
     const lineStyle = styleInput ? styleInput.value : 'dashed';
-    const dashArr = lineStyle === 'dashed' ? '6, 6' : '';
+    const dashArr = lineStyle === 'dashed' ? '6, 6' : null;
 
     const polyCoords = getPatternPolylineCoords(activePatternType, activeGeneratedWaypoints);
     activePatternPolyline = L.polyline(polyCoords, {
@@ -5260,7 +5260,7 @@
         color: pat.color || '#0284c7',
         weight: pat.strokeWeight ? Number(pat.strokeWeight) : 3,
         opacity: pat.opacity !== undefined && pat.opacity !== null ? Number(pat.opacity) : 0.85,
-        dashArray: (pat.dashArray && pat.dashArray !== 'none') ? pat.dashArray : (pat.dashArray === '' ? '' : '5, 5')
+        dashArray: (pat.dashArray === '' || pat.dashArray === 'none') ? null : (pat.dashArray ? String(pat.dashArray) : '6, 6')
       }).addTo(map);
 
       // Pass click to onMapClick when in drawing or measure mode
@@ -5473,7 +5473,7 @@
     }
     const styleInput = document.getElementById('patternLineStyle');
     if (styleInput) {
-      styleInput.value = (pat.dashArray && pat.dashArray !== 'none' && pat.dashArray !== '') ? 'dashed' : (pat.dashArray === '' ? 'solid' : 'dashed');
+      styleInput.value = (pat.dashArray === '' || pat.dashArray === 'none') ? 'solid' : 'dashed';
     }
     syncPatternStyleControls();
 
@@ -8585,7 +8585,7 @@
           csp_lng: parseFloat(csp.lng),
           waypoints_count: wps.length,
           strokeColor: pat.color || pat.strokeColor || '#06b6d4',
-          dashArray: pat.dashArray !== undefined ? pat.dashArray : '6, 6',
+          dashArray: (pat.dashArray !== undefined && pat.dashArray !== null) ? pat.dashArray : '6, 6',
           strokeWeight: pat.strokeWeight ? Number(pat.strokeWeight) : 3,
           opacity: pat.opacity !== undefined && pat.opacity !== null ? Number(pat.opacity) : 0.9,
           waypoints: wps.map(w => ({
