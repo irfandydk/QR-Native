@@ -822,6 +822,177 @@ TXT;
         && SiagaKhususDokumenModel::getDraft($idPeriode, $tgl) !== null,
         'V6 #4: Setelah semua versi terbit dihapus, dokumen kembali ke status DRAF tanpa merusak DRAF'
     );
+
+    // === V7 MULTI-LOKASI KPP KENDARI, PERSONIL FALLBACK, RIBUAN INDO, UNIT KAPAL & JAM PARSER ===
+    $tglV7 = '2026-12-19';
+    $lapV7Wawonii = SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPeriode,
+        'id_posko' => $kpp['id_posko'],
+        'tanggal' => $tglV7,
+        'shift_ke' => 1,
+        'shift_label' => 'Tim Hotel',
+        'waktu_mulai' => '08.00',
+        'waktu_selesai' => '15.30',
+        'tempat' => 'Pelabuhan Ferry Kendari-Wawonii',
+        'patroli_keterangan' => '',
+        'potensi' => [['instansi' => 'Basarnas', 'jumlah' => 7], ['instansi' => 'KPLP', 'jumlah' => 8]],
+        'update_mode' => 'pelabuhan',
+        'update' => ['kapal' => [['nama' => 'KMP BAHTERAMAS', 'status' => 'Berangkat', 'jam' => '09.00', 'rute' => 'Kendari-Langara', 'naik' => '167 Orang', 'turun' => '-']]],
+        'alut' => [['nama' => 'Tas Medis', 'jumlah' => 1, 'satuan' => 'Set'], ['nama' => 'Life Jacket', 'jumlah' => 6, 'satuan' => 'Buah'], ['nama' => 'Ring boy', 'jumlah' => 1, 'satuan' => 'Buah']],
+    ], 'test_user');
+    $lapV7Torobulu = SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPeriode,
+        'id_posko' => $kpp['id_posko'],
+        'tanggal' => $tglV7,
+        'shift_ke' => 2,
+        'shift_label' => 'Tim Foxtrot',
+        'waktu_mulai' => '07.30',
+        'waktu_selesai' => '16.00',
+        'tempat' => 'Pelabuhan Torobulu',
+        'patroli_keterangan' => '',
+        'potensi' => [['instansi' => 'Basarnas', 'jumlah' => 7], ['instansi' => 'KSOP', 'jumlah' => 4]],
+        'update_mode' => 'pelabuhan',
+        'update' => ['kapal' => [
+            ['nama' => 'KMP. Tunu Pratama Jaya', 'status' => 'Berangkat', 'jam' => '07.30', 'rute' => 'Torobulu-Tampo', 'naik' => '74', 'turun' => '-', 'kendaraan' => '59'],
+            ['nama' => 'KMP. Pulau Rubiah', 'status' => 'Berangkat', 'jam' => '13.30', 'rute' => 'Torobulu-Tampo', 'naik' => '225', 'turun' => '250', 'kendaraan' => '60'],
+            ['nama' => 'KMP. Cendrawasih', 'status' => 'Berangkat', 'jam' => '14.30', 'rute' => 'Torobulu-Baubau', 'naik' => '194', 'turun' => '175', 'kendaraan' => '50'],
+        ]],
+        'alut' => [['nama' => 'Tas Medis', 'jumlah' => 1, 'satuan' => 'Set'], ['nama' => 'Life Jacket', 'jumlah' => 6, 'satuan' => 'Buah'], ['nama' => 'Ringboy', 'jumlah' => 1, 'satuan' => 'Buah']],
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPeriode,
+        'id_posko' => $kpp['id_posko'],
+        'tanggal' => $tglV7,
+        'shift_ke' => 3,
+        'shift_label' => 'Tim Echo',
+        'waktu_mulai' => '08.00',
+        'waktu_selesai' => '16.30',
+        'tempat' => 'Bandara Haluoleo Kendari',
+        'patroli_keterangan' => '',
+        'potensi' => [['instansi' => 'Basarnas', 'jumlah' => 7], ['instansi' => 'Avsec', 'jumlah' => 3]],
+        'update_mode' => 'bandara',
+        'update' => ['kedatangan_pesawat' => '7', 'kedatangan_penumpang' => '914', 'keberangkatan_pesawat' => '8', 'keberangkatan_penumpang' => '1.246'],
+        'alut' => [['nama' => 'Tas Medis', 'jumlah' => 1, 'satuan' => 'Set']],
+    ], 'test_user');
+
+    // KN. SAR Pacitan tanpa Basarnas di potensi, 13 nama di personil_nama, 1 CUTI di SiagaKhususKehadiran
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPeriode,
+        'id_posko' => $pacitan['id_posko'],
+        'tanggal' => $tglV7,
+        'shift_ke' => 1,
+        'shift_label' => 'Shift 1',
+        'waktu_mulai' => '06.45',
+        'waktu_selesai' => '15.15',
+        'tempat' => 'Pelabuhan Nusantara Kendari',
+        'potensi' => [['instansi' => 'TNI AL', 'jumlah' => 3], ['instansi' => 'KSOP', 'jumlah' => 10]],
+        'personil_nama' => ['P1', 'P2', 'P3', 'P4', 'Jimat Gustiman, A.Md', 'P6', 'P7', 'P8', 'P9', 'P10', 'P11', 'P12', 'P13'],
+        'update_mode' => 'pelabuhan',
+        'update' => ['kapal' => [['nama' => 'Expres Bahari 5E', 'status' => 'Berangkat', 'jam' => '08.00', 'rute' => 'Kendari-Raha', 'naik' => '400']]],
+        'alut' => [['nama' => 'D-MAX KN.SAR PACITAN', 'jumlah' => 1, 'satuan' => 'Unit']],
+    ], 'test_user');
+    SiagaKhususJadwalService::saveAttendanceBulk($idPeriode, $tglV7, [
+        ['grup_hadir_no' => 1, 'nama_personil' => 'Jimat Gustiman, A.Md', 'status' => 'CUTI', 'keterangan' => 'Cuti'],
+    ]);
+
+    $docV7 = SiagaKhususComposerService::resolveDocument($idPeriode, $tglV7);
+    $subsV7 = $docV7['bagian_b'][0]['sub_posko'] ?? [];
+    $wawLines = implode("\n", (array)($subsV7[0]['update_lines'] ?? []));
+    $bdrLines = implode("\n", (array)($subsV7[2]['update_lines'] ?? []));
+    assertSk(
+        count($subsV7) === 4
+        && ($subsV7[0]['nama_lokasi'] ?? '') === 'Pelabuhan Ferry Kendari-Wawonii'
+        && ($subsV7[0]['update_mode'] ?? '') === 'pelabuhan'
+        && str_contains($wawLines, 'KMP BAHTERAMAS')
+        && str_contains($wawLines, 'Penumpang naik : 167 orang')
+        && !stripos($wawLines, 'orang orang')
+        && !str_contains($wawLines, '- orang')
+        && ($subsV7[1]['nama_lokasi'] ?? '') === 'Pelabuhan Torobulu'
+        && ($subsV7[2]['nama_lokasi'] ?? '') === 'Bandara Haluoleo Kendari'
+        && ($subsV7[2]['update_mode'] ?? '') === 'bandara'
+        && str_contains($bdrLines, 'Penumpang : 1246 Org')
+        && ($subsV7[3]['nama_lokasi'] ?? '') === 'Pelabuhan Nusantara Kendari',
+        'V7 #1: Multi-lokasi KPP Kendari terpisah menjadi 4 baris sejajar, ribuan 1.246 jadi 1246 Org, & unit kapal bersih'
+    );
+
+    $alutByKeyV7 = [];
+    foreach (($docV7['bagian_a'][0]['alut'] ?? []) as $al) {
+        $alutByKeyV7[strtolower(preg_replace('/[^a-z0-9]+/i', '', (string)$al['nama']))] = (int)$al['jumlah'];
+    }
+    $ketV7Str = implode(' | ', (array)($docV7['bagian_a'][0]['keterangan'] ?? []));
+    assertSk(
+        in_array('KPP Kendari (21 Personil)', $docV7['bagian_a'][0]['personil'] ?? [], true)
+        && in_array('KN. SAR Pacitan (12 Personil)', $docV7['bagian_a'][0]['personil'] ?? [], true)
+        && ($alutByKeyV7['tasmedis'] ?? 0) === 3
+        && ($alutByKeyV7['lifejacket'] ?? 0) === 12
+        && ($alutByKeyV7['ringboy'] ?? 0) === 2
+        && stripos($ketV7Str, 'Wawonii') !== false
+        && stripos($ketV7Str, 'Torobulu') !== false
+        && stripos($ketV7Str, 'Haluoleo') !== false
+        && stripos($ketV7Str, 'Nusantara Kendari') !== false,
+        'V7 #2: Tabel A menjumlah KPP (21), fallback Pacitan (12 = 13-1 Cuti), jumlah Alut lintas lokasi, & lengkap keterangan patroli'
+    );
+
+    $allLapV7 = SiagaKhususModel::getLaporanByTanggal($idPeriode, $tglV7);
+    $waGabV7 = SiagaKhususComposerService::formatWaGabungan($periode, $tglV7, $poskos, $allLapV7);
+    assertSk(
+        str_contains($waGabV7, 'KMP BAHTERAMAS')
+        && str_contains($waGabV7, 'KMP. Tunu Pratama Jaya')
+        && str_contains($waGabV7, '1246 Org')
+        && str_contains($waGabV7, '*A. Pelabuhan Ferry Kendari-Wawonii*')
+        && str_contains($waGabV7, '*C. Bandara Haluoleo Kendari*'),
+        'V7 #3: WA Gabungan menampilkan seluruh lokasi KPP Kendari (Wawonii, Torobulu, Bandara) secara terpisah'
+    );
+
+    // Edit inline terarah dengan laporan_ids (hanya ubah Torobulu, Wawonii & Bandara tidak ikut berubah)
+    SiagaKhususComposerService::applyInlineDocumentEdits($idPeriode, $tglV7, [
+        [
+            'id_posko' => (int)$kpp['id_posko'],
+            'laporan_ids' => [$lapV7Torobulu],
+            'field' => 'waktu',
+            'value' => '07.00 - 17.00 Wita',
+        ],
+    ], 'test_user');
+    $wCheckWaw = SiagaKhususModel::getLaporanById($lapV7Wawonii);
+    $wCheckTor = SiagaKhususModel::getLaporanById($lapV7Torobulu);
+    assertSk(
+        ($wCheckWaw['waktu_mulai'] ?? '') === '08.00'
+        && ($wCheckTor['waktu_mulai'] ?? '') === '07.00'
+        && ($wCheckTor['waktu_selesai'] ?? '') === '17.00',
+        'V7 #4: applyInlineDocumentEdits dengan laporan_ids hanya mengubah lokasi target (Torobulu)'
+    );
+
+    // Render editor HTML dengan rowspan="4"
+    $doc = $docV7;
+    $mode = 'editor';
+    $qrUrl = null;
+    $versiLabel = 'DRAF';
+    ob_start();
+    include VIEWS_DIR . '/siaga_khusus/partials/dokumen_sheet.php';
+    $htmlV7 = (string)ob_get_clean();
+    $dupClassV7 = preg_match('/<[^>]*\bclass="[^"]*"[^>]*\bclass="/', $htmlV7);
+    $dupStyleV7 = preg_match('/<[^>]*\bstyle="[^"]*"[^>]*\bstyle="/', $htmlV7);
+    $hasBloatV7 = false;
+    if (preg_match_all('/<div[^>]*sk-editable[^>]*>([\s\S]*?)<\/div>/i', $htmlV7, $edV7)) {
+        foreach ($edV7[1] as $inner) {
+            if (str_contains($inner, "\n")) { $hasBloatV7 = true; break; }
+        }
+    }
+    assertSk(
+        str_contains($htmlV7, 'rowspan="4"')
+        && str_contains($htmlV7, 'data-laporan-ids="' . $lapV7Torobulu . '"')
+        && !$dupClassV7 && !$dupStyleV7 && !$hasBloatV7,
+        'V7 #5: Render dokumen_sheet.php menghasilkan rowspan="4" untuk Grup 1, tanpa atribut ganda/newline bloat'
+    );
+
+    // Parser: ribuan "1.246" dan jam "Berangkat : 08.00 WITA"
+    $pV7Bdr = SiagaKhususWaParserService::parse("UPDATE :\nKEDATANGAN :\nPesawat : 7\nPenumpang : 914\nKEBERANGKATAN :\nPesawat : 8\nPenumpang : 1.246\n", $poskos);
+    $pV7Pel = SiagaKhususWaParserService::parse("UPDATE :\n- Expres Bahari 5E (Kendari-Raha)\nBerangkat : 08.00 WITA\nPenumpang naik : 400 orang\n", $poskos);
+    assertSk(
+        ($pV7Bdr['update']['keberangkatan_penumpang'] ?? '') === '1246'
+        && ($pV7Pel['update']['kapal'][0]['jam'] ?? '') === '08.00',
+        'V7 #6: Parser menormalisasi ribuan "1.246" -> "1246" dan mengekstrak jam "Berangkat : 08.00 WITA"'
+    );
 } finally {
     if ($initialSqlDump !== '') {
         try {

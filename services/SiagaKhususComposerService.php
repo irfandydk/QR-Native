@@ -60,10 +60,106 @@ class SiagaKhususComposerService {
         return 'H.1';
     }
 
+    private static function parseIntIndo(mixed $val): int {
+        $s = trim((string)($val ?? ''));
+        if ($s === '' || $s === '-') {
+            return 0;
+        }
+        if (preg_match('/(\d{1,3}(?:[.,]\d{3})+|\d+)/', $s, $m)) {
+            return (int)str_replace(['.', ','], '', $m[1]);
+        }
+        return 0;
+    }
+
+    private static function normalizePersonName(string $raw): string {
+        $clean = (string)preg_replace('/\s*\([^)]+\)\s*$/u', '', trim($raw));
+        $clean = (string)preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $clean);
+        $clean = (string)preg_replace('/\s+/u', ' ', trim($clean));
+        return mb_strtolower($clean);
+    }
+
+    private static function isAbsentSuffix(string $raw): bool {
+        if (!preg_match('/\(([^)]+)\)\s*$/u', trim($raw), $m)) {
+            return false;
+        }
+        $note = mb_strtolower(trim($m[1]));
+        return (bool)preg_match('/(sakit|cuti|izin|ijin|alpha|tidak\s*hadir|\btk\b|dinas\s*luar|\bdl\b)/iu', $note);
+    }
+
+    private static function normalizeLocationKey(string $mode, string $tempat): string {
+        $slug = (string)preg_replace('/[^a-z0-9]+/iu', '', strtolower(trim($tempat)));
+        return strtolower(trim($mode)) . '|' . $slug;
+    }
+
+    private static function normalizeAlutKey(string $nama): string {
+        return (string)preg_replace('/[^a-z0-9]+/iu', '', strtolower(trim($nama)));
+    }
+
     /**
-     * Menggabungkan 1 atau beberapa laporan shift milik satu posko pada tanggal yang sama.
+     * Ambil map nama personil (ternormalisasi) yang tercatat tidak HADIR pada tanggal tertentu.
+     * @return array<string, bool>
      */
-    public static function aggregatePoskoShifts(array $posko, array $shifts): ?array {
+    private static function getAbsentNamesMap(int $idPeriode, string $tanggal): array {
+        $map = [];
+        try {
+            $stmt = getDB()->prepare("SELECT nama_personil FROM SiagaKhususKehadiran
+                WHERE id_periode = ? AND tanggal = ? AND UPPER(status) <> 'HADIR'");
+            $stmt->execute([$idPeriode, $tanggal]);
+            foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $nm) {
+                $norm = self::normalizePersonName((string)$nm);
+                if ($norm !== '') {
+                    $map[$norm] = true;
+                }
+            }
+        } catch (Throwable) {
+            // Non-fatal bila tabel kehadiran belum dipakai
+        }
+        return $map;
+    }
+
+    /**
+     * Memecah laporan shift satu posko menjadi agregasi per lokasi (mode + tempat ternormalisasi).
+     * Shift di lokasi berbeda (mis. Wawonii, Torobulu, Bandara) tetap terpisah agar tidak saling menimpa.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function aggregatePoskoByLocation(array $posko, array $shifts, array $absentNamesMap = []): array {
+        if (empty($shifts)) {
+            return [];
+        }
+        usort($shifts, static function (array $a, array $b): int {
+            $c = ((int)($a['shift_ke'] ?? 0) <=> (int)($b['shift_ke'] ?? 0));
+            return $c !== 0 ? $c : ((int)($a['id_laporan'] ?? 0) <=> (int)($b['id_laporan'] ?? 0));
+        });
+
+        $buckets = [];
+        $defaultPlace = trim((string)($posko['lokasi_default'] ?: ($posko['nama_unit_wa'] ?? '')));
+        $defaultMode = (string)($posko['tipe_update'] ?? 'pelabuhan');
+
+        foreach ($shifts as $sh) {
+            $shTempat = trim((string)($sh['tempat'] ?? ''));
+            if ($shTempat === '') {
+                $shTempat = $defaultPlace;
+            }
+            $shMode = (string)($sh['update_mode'] ?? $defaultMode);
+            $locKey = self::normalizeLocationKey($shMode, $shTempat);
+            $buckets[$locKey][] = $sh;
+        }
+
+        $out = [];
+        foreach ($buckets as $bucketShifts) {
+            $agg = self::aggregatePoskoShifts($posko, $bucketShifts, $absentNamesMap);
+            if ($agg !== null) {
+                $out[] = $agg;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Menggabungkan 1 atau beberapa laporan shift milik satu posko (dalam satu lokasi yang sama) pada tanggal yang sama.
+     */
+    public static function aggregatePoskoShifts(array $posko, array $shifts, array $absentNamesMap = []): ?array {
         if (empty($shifts)) {
             return null;
         }
@@ -112,7 +208,12 @@ class SiagaKhususComposerService {
         $updateNotes = [];
         $terminalNarasi = [];
 
+        $laporanIds = [];
         foreach ($shifts as $sh) {
+            $lid = (int)($sh['id_laporan'] ?? 0);
+            if ($lid > 0) {
+                $laporanIds[] = $lid;
+            }
             foreach (($sh['potensi'] ?? []) as $pt) {
                 $name = trim((string)($pt['instansi'] ?? ''));
                 if ($name === '') continue;
@@ -127,7 +228,7 @@ class SiagaKhususComposerService {
             foreach (($sh['alut'] ?? []) as $al) {
                 $name = trim((string)($al['nama'] ?? ''));
                 if ($name === '') continue;
-                $key = strtolower($name);
+                $key = self::normalizeAlutKey($name);
                 $qty = (int)($al['jumlah'] ?? 1);
                 $sat = (string)($al['satuan'] ?? 'Unit');
                 if (!isset($alutMap[$key])) {
@@ -160,12 +261,12 @@ class SiagaKhususComposerService {
             $upd = is_array($sh['update'] ?? null) ? $sh['update'] : [];
             if ($shMode === 'bandara') {
                 $mode = 'bandara';
-                $bandaraSum['kedatangan_pesawat'] += (int)($upd['kedatangan_pesawat'] ?? 0);
-                $bandaraSum['kedatangan_penumpang'] += (int)($upd['kedatangan_penumpang'] ?? 0);
-                $bandaraSum['keberangkatan_pesawat'] += (int)($upd['keberangkatan_pesawat'] ?? 0);
-                $bandaraSum['keberangkatan_penumpang'] += (int)($upd['keberangkatan_penumpang'] ?? 0);
-                $ep = (int)($upd['extra_pesawat'] ?? 0);
-                $epx = (int)($upd['extra_penumpang'] ?? 0);
+                $bandaraSum['kedatangan_pesawat'] += self::parseIntIndo($upd['kedatangan_pesawat'] ?? 0);
+                $bandaraSum['kedatangan_penumpang'] += self::parseIntIndo($upd['kedatangan_penumpang'] ?? 0);
+                $bandaraSum['keberangkatan_pesawat'] += self::parseIntIndo($upd['keberangkatan_pesawat'] ?? 0);
+                $bandaraSum['keberangkatan_penumpang'] += self::parseIntIndo($upd['keberangkatan_penumpang'] ?? 0);
+                $ep = self::parseIntIndo($upd['extra_pesawat'] ?? 0);
+                $epx = self::parseIntIndo($upd['extra_penumpang'] ?? 0);
                 if ($ep > 0 || $epx > 0) {
                     $bandaraSum['has_extra'] = true;
                     $bandaraSum['extra_pesawat'] += $ep;
@@ -208,15 +309,36 @@ class SiagaKhususComposerService {
                 $basarnasCount += (int)$pv['jumlah'];
             }
         }
+        if ($basarnasCount === 0 && !empty($personilNama)) {
+            $seenActive = [];
+            foreach ($personilNama as $rawNm) {
+                $rawNm = trim((string)$rawNm);
+                if ($rawNm === '' || self::isAbsentSuffix($rawNm)) {
+                    continue;
+                }
+                $normNm = self::normalizePersonName($rawNm);
+                if ($normNm === '' || isset($absentNamesMap[$normNm])) {
+                    continue;
+                }
+                $seenActive[$normNm] = true;
+            }
+            $basarnasCount = count($seenActive);
+        }
+
+        $tempat = trim((string)($first['tempat'] ?: ($posko['lokasi_default'] ?? '')));
+        $defaultLokasi = trim((string)($posko['lokasi_default'] ?? ''));
+        $sameAsDefaultLoc = $tempat === '' || self::normalizeLocationKey('', $tempat) === self::normalizeLocationKey('', $defaultLokasi);
+        $patroliKet = !empty($patroliLines)
+            ? implode("\n", array_unique($patroliLines))
+            : (!$sameAsDefaultLoc ? ('Patroli Ke ' . $tempat) : (string)($posko['patroli_default'] ?? ''));
 
         return [
             'shift_count' => count($shifts),
+            'laporan_ids' => $laporanIds,
             'waktu_mulai' => $waktuMulai,
             'waktu_selesai' => $waktuSelesai,
-            'tempat' => trim((string)($first['tempat'] ?: ($posko['lokasi_default'] ?? ''))),
-            'patroli_keterangan' => !empty($patroliLines)
-                ? implode("\n", array_unique($patroliLines))
-                : (string)($posko['patroli_default'] ?? ''),
+            'tempat' => $tempat,
+            'patroli_keterangan' => $patroliKet,
             'renops_status' => (string)($last['renops_status'] ?? 'Sesuai'),
             'timeline' => $timeline,
             'potensi' => array_values($potensiMap),
@@ -367,41 +489,48 @@ class SiagaKhususComposerService {
                 $lines[] = (string)$posko['sub_posko_wa'];
             }
 
-            $agg = self::aggregatePoskoShifts($posko, $groupedShifts[$idPosko] ?? []);
-            if ($agg === null) {
+            $locAggs = self::aggregatePoskoByLocation($posko, $groupedShifts[$idPosko] ?? []);
+            if (empty($locAggs)) {
                 $lines[] = '_Belum ada laporan masuk untuk tanggal ini._';
                 continue;
             }
 
-            $lines[] = '📝 PELAKSANAAN GIAT :';
-            $lines[] = '# Hari/Tanggal : ' . $tglStr;
-            $lines[] = '# Tempat : ' . $agg['tempat'];
-            $lines[] = '# Waktu : ' . $agg['waktu_mulai'] . ' - ' . $agg['waktu_selesai'] . ' WITA';
-            $lines[] = '';
-            $lines[] = '📅 KEGIATAN :';
-            foreach ($agg['timeline'] as $idx => $tl) {
-                $lines[] = ($idx + 1) . '. ' . $tl['jam'] . ' : ' . $tl['uraian'];
-            }
-
-            if (!empty($agg['potensi'])) {
-                $lines[] = '';
-                $lines[] = 'POTENSI YANG TERLIBAT :';
-                foreach ($agg['potensi'] as $idx => $pt) {
-                    $lines[] = ($idx + 1) . '. ' . $pt['instansi'] . ' : ' . (int)$pt['jumlah'] . ' Orang';
+            $isMultiLoc = count($locAggs) > 1;
+            foreach ($locAggs as $locIdx => $agg) {
+                if ($isMultiLoc) {
+                    $lines[] = '';
+                    $lines[] = '*' . chr(65 + ($locIdx % 26)) . '. ' . $agg['tempat'] . '*';
                 }
-            }
-
-            $lines[] = '';
-            $lines[] = 'UPDATE :';
-            foreach (self::formatUpdateLines($agg['update_mode'], $agg['update']) as $ul) {
-                $lines[] = $ul;
-            }
-
-            if (!empty($agg['alut'])) {
+                $lines[] = '📝 PELAKSANAAN GIAT :';
+                $lines[] = '# Hari/Tanggal : ' . $tglStr;
+                $lines[] = '# Tempat : ' . $agg['tempat'];
+                $lines[] = '# Waktu : ' . $agg['waktu_mulai'] . ' - ' . $agg['waktu_selesai'] . ' WITA';
                 $lines[] = '';
-                $lines[] = 'ALUT DAN PALSAR YANG DIGUNAKAN :';
-                foreach ($agg['alut'] as $idx => $al) {
-                    $lines[] = ($idx + 1) . '. ' . $al['nama'] . ' ' . (int)$al['jumlah'] . ' ' . ($al['satuan'] ?? 'Unit');
+                $lines[] = '📅 KEGIATAN :';
+                foreach ($agg['timeline'] as $idx => $tl) {
+                    $lines[] = ($idx + 1) . '. ' . $tl['jam'] . ' : ' . $tl['uraian'];
+                }
+
+                if (!empty($agg['potensi'])) {
+                    $lines[] = '';
+                    $lines[] = 'POTENSI YANG TERLIBAT :';
+                    foreach ($agg['potensi'] as $idx => $pt) {
+                        $lines[] = ($idx + 1) . '. ' . $pt['instansi'] . ' : ' . (int)$pt['jumlah'] . ' Orang';
+                    }
+                }
+
+                $lines[] = '';
+                $lines[] = 'UPDATE :';
+                foreach (self::formatUpdateLines($agg['update_mode'], $agg['update']) as $ul) {
+                    $lines[] = $ul;
+                }
+
+                if (!empty($agg['alut'])) {
+                    $lines[] = '';
+                    $lines[] = 'ALUT DAN PALSAR YANG DIGUNAKAN :';
+                    foreach ($agg['alut'] as $idx => $al) {
+                        $lines[] = ($idx + 1) . '. ' . $al['nama'] . ' ' . (int)$al['jumlah'] . ' ' . ($al['satuan'] ?? 'Unit');
+                    }
                 }
             }
         }
@@ -444,6 +573,7 @@ class SiagaKhususComposerService {
 
         $labelHari = self::hitungLabelHari($tanggal, $periode['tanggal_puncak'] ?? null, (string)$periode['tanggal_mulai']);
         $tglIndo = self::formatTanggalIndo($tanggal);
+        $absentNamesMap = self::getAbsentNamesMap($idPeriode, $tanggal);
 
         // Kelompokkan posko berdasarkan grup_pdf_no (KPP Kendari + KN SAR Pacitan -> No. 1)
         $pdfGroups = [];
@@ -456,10 +586,10 @@ class SiagaKhususComposerService {
                     'units' => [],
                 ];
             }
-            $agg = self::aggregatePoskoShifts($posko, $groupedShifts[(int)$posko['id_posko']] ?? []);
+            $locAggs = self::aggregatePoskoByLocation($posko, $groupedShifts[(int)$posko['id_posko']] ?? [], $absentNamesMap);
             $pdfGroups[$gNo]['units'][] = [
                 'posko' => $posko,
-                'agg' => $agg,
+                'loc_aggs' => $locAggs,
             ];
         }
         ksort($pdfGroups);
@@ -482,10 +612,10 @@ class SiagaKhususComposerService {
 
             foreach ($g['units'] as $entry) {
                 $posko = $entry['posko'];
-                $agg = $entry['agg'];
+                $locAggs = is_array($entry['loc_aggs'] ?? null) ? $entry['loc_aggs'] : [];
                 $pid = (int)$posko['id_posko'];
                 $groupPoskoIds[] = $pid;
-                if ($agg === null) {
+                if (empty($locAggs)) {
                     $emptyPoskosB[] = [
                         'id_posko' => $pid,
                         'nama_lokasi' => (string)($posko['lokasi_default'] ?: $posko['nama_unit_wa']),
@@ -494,49 +624,67 @@ class SiagaKhususComposerService {
                     ];
                     continue;
                 }
-                if ($waktuMulaiMin === '' || strcmp($agg['waktu_mulai'], $waktuMulaiMin) < 0) $waktuMulaiMin = $agg['waktu_mulai'];
-                if ($waktuSelesaiMax === '' || strcmp($agg['waktu_selesai'], $waktuSelesaiMax) > 0) $waktuSelesaiMax = $agg['waktu_selesai'];
-                $renopsStatus = $agg['renops_status'];
 
-                foreach ($agg['alut'] as $al) {
-                    $k = strtolower($al['nama']);
-                    $alutA[$k] = $al;
-                }
-                if ($agg['basarnas_count'] > 0) {
-                    $personilA[] = $posko['label_personil_pdf'] . ' (' . $agg['basarnas_count'] . ' Personil)';
-                }
-                foreach (preg_split('/\r?\n/', (string)$agg['patroli_keterangan']) ?: [] as $kl) {
-                    $kl = trim($kl);
-                    if ($kl !== '' && !in_array($kl, $keteranganA, true)) $keteranganA[] = $kl;
-                }
+                $poskoBasarnasSum = 0;
+                $isMultiLoc = count($locAggs) > 1;
+                foreach ($locAggs as $locIdx => $agg) {
+                    if ($waktuMulaiMin === '' || strcmp($agg['waktu_mulai'], $waktuMulaiMin) < 0) $waktuMulaiMin = $agg['waktu_mulai'];
+                    if ($waktuSelesaiMax === '' || strcmp($agg['waktu_selesai'], $waktuSelesaiMax) > 0) $waktuSelesaiMax = $agg['waktu_selesai'];
+                    $renopsStatus = $agg['renops_status'];
 
-                $subPoskoB[] = [
-                    'id_posko' => $pid,
-                    'nama_lokasi' => $agg['tempat'],
-                    'alut' => $agg['alut'],
-                    'potensi' => $agg['potensi'],
-                    'waktu' => $agg['waktu_mulai'] . ' - ' . $agg['waktu_selesai'] . ' Wita',
-                    'update_mode' => $agg['update_mode'],
-                    'update_lines' => self::formatUpdateLines($agg['update_mode'], $agg['update']),
-                    'catatan_penutup' => array_key_exists((string)$pid, $catatanPenutupMap)
-                        ? (string)$catatanPenutupMap[(string)$pid]
-                        : ('Kegiatan PAM Khusus ' . (string)$periode['nama_periode'] . ' Berjalan Lancar dan Aman.'),
-                ];
-
-                foreach ($agg['dokumentasi'] as $dk) {
-                    $p = (string)($dk['path'] ?? '');
-                    if ($p !== '' && !isset($seenCollage[$p])) {
-                        $seenCollage[$p] = true;
-                        $rawDokLokasi = trim((string)($dk['lokasi'] ?? ''));
-                        $rawDokJudul = trim((string)($dk['judul'] ?? ''));
-                        $bagianD[] = [
-                            'id_posko' => $pid,
-                            'id_laporan' => (int)($dk['id_laporan'] ?? 0),
-                            'path' => $p,
-                            'lokasi' => $rawDokLokasi !== '' ? (string)$dk['lokasi'] : $agg['tempat'],
-                            'judul' => !empty($dk['judul_cleared']) ? '' : ($rawDokJudul !== '' ? (string)$dk['judul'] : (string)$posko['label_personil_pdf']),
-                        ];
+                    foreach ($agg['alut'] as $al) {
+                        $k = self::normalizeAlutKey((string)$al['nama']);
+                        if (!isset($alutA[$k])) {
+                            $alutA[$k] = $al;
+                        } else {
+                            $alutA[$k]['jumlah'] = (int)$alutA[$k]['jumlah'] + (int)$al['jumlah'];
+                        }
                     }
+                    $poskoBasarnasSum += (int)$agg['basarnas_count'];
+                    foreach (preg_split('/\r?\n/', (string)$agg['patroli_keterangan']) ?: [] as $kl) {
+                        $kl = trim($kl);
+                        if ($kl !== '' && !in_array($kl, $keteranganA, true)) $keteranganA[] = $kl;
+                    }
+
+                    $lapIds = array_values(array_filter(array_map('intval', (array)($agg['laporan_ids'] ?? [])), static fn(int $x): bool => $x > 0));
+                    $subKey = $isMultiLoc ? ($pid . '_l' . ($lapIds[0] ?? ($locIdx + 1))) : (string)$pid;
+                    $penutupVal = array_key_exists($subKey, $catatanPenutupMap)
+                        ? (string)$catatanPenutupMap[$subKey]
+                        : ((!$isMultiLoc && array_key_exists((string)$pid, $catatanPenutupMap))
+                            ? (string)$catatanPenutupMap[(string)$pid]
+                            : ('Kegiatan PAM Khusus ' . (string)$periode['nama_periode'] . ' Berjalan Lancar dan Aman.'));
+
+                    $subPoskoB[] = [
+                        'id_posko' => $pid,
+                        'sub_key' => $subKey,
+                        'laporan_ids' => $lapIds,
+                        'nama_lokasi' => $agg['tempat'],
+                        'alut' => $agg['alut'],
+                        'potensi' => $agg['potensi'],
+                        'waktu' => $agg['waktu_mulai'] . ' - ' . $agg['waktu_selesai'] . ' Wita',
+                        'update_mode' => $agg['update_mode'],
+                        'update_lines' => self::formatUpdateLines($agg['update_mode'], $agg['update']),
+                        'catatan_penutup' => $penutupVal,
+                    ];
+
+                    foreach ($agg['dokumentasi'] as $dk) {
+                        $p = (string)($dk['path'] ?? '');
+                        if ($p !== '' && !isset($seenCollage[$p])) {
+                            $seenCollage[$p] = true;
+                            $rawDokLokasi = trim((string)($dk['lokasi'] ?? ''));
+                            $rawDokJudul = trim((string)($dk['judul'] ?? ''));
+                            $bagianD[] = [
+                                'id_posko' => $pid,
+                                'id_laporan' => (int)($dk['id_laporan'] ?? 0),
+                                'path' => $p,
+                                'lokasi' => $rawDokLokasi !== '' ? (string)$dk['lokasi'] : $agg['tempat'],
+                                'judul' => !empty($dk['judul_cleared']) ? '' : ($rawDokJudul !== '' ? (string)$dk['judul'] : (string)$posko['label_personil_pdf']),
+                            ];
+                        }
+                    }
+                }
+                if ($poskoBasarnasSum > 0) {
+                    $personilA[] = $posko['label_personil_pdf'] . ' (' . $poskoBasarnasSum . ' Personil)';
                 }
             }
 
@@ -726,6 +874,11 @@ class SiagaKhususComposerService {
             $n = trim((string)($upd['catatan'] ?? ''));
             return [$n !== '' ? $n : '-'];
         }
+        $cleanQty = static function (mixed $v): string {
+            $s = trim((string)($v ?? ''));
+            $s = trim((string)preg_replace('/\s*(?:orang|org|unit)\s*$/iu', '', $s));
+            return ($s === '' || $s === '-') ? '' : $s;
+        };
         $lines = ['> Jumlah Kapal Tiba & Berangkat : ' . count($kapal) . ' Unit'];
         foreach ($kapal as $kp) {
             $lines[] = '';
@@ -734,10 +887,10 @@ class SiagaKhususComposerService {
             if (!empty($kp['jam']) || !empty($kp['status'])) {
                 $lines[] = trim(($kp['status'] ?? 'Berangkat') . ' : ' . ($kp['jam'] ?? '') . (!empty($kp['jam']) ? ' WITA' : ''));
             }
-            if (($kp['naik'] ?? '') !== '') $lines[] = 'Penumpang naik : ' . $kp['naik'] . ' orang';
-            if (($kp['turun'] ?? '') !== '') $lines[] = 'Penumpang turun : ' . $kp['turun'] . ' orang';
-            if (($kp['lanjut'] ?? '') !== '') $lines[] = 'Penumpang lanjut : ' . $kp['lanjut'] . ' orang';
-            if (($kp['kendaraan'] ?? '') !== '') $lines[] = 'Kendaraan : ' . $kp['kendaraan'] . ' unit';
+            if (($v = $cleanQty($kp['naik'] ?? '')) !== '') $lines[] = 'Penumpang naik : ' . $v . ' orang';
+            if (($v = $cleanQty($kp['turun'] ?? '')) !== '') $lines[] = 'Penumpang turun : ' . $v . ' orang';
+            if (($v = $cleanQty($kp['lanjut'] ?? '')) !== '') $lines[] = 'Penumpang lanjut : ' . $v . ' orang';
+            if (($v = $cleanQty($kp['kendaraan'] ?? '')) !== '') $lines[] = 'Kendaraan : ' . $v . ' unit';
         }
         if (!empty($upd['catatan'])) {
             $lines[] = '';
@@ -884,6 +1037,35 @@ class SiagaKhususComposerService {
                 continue;
             }
 
+            $allPoskoShifts = $shiftsByPosko[$idPosko] ?? [];
+            $requestedLapIds = !empty($ed['laporan_ids']) && is_array($ed['laporan_ids'])
+                ? array_values(array_filter(array_map('intval', $ed['laporan_ids']), static fn(int $x): bool => $x > 0))
+                : [];
+            $targetIndices = [];
+            $shifts = [];
+            if (!empty($requestedLapIds) && !empty($allPoskoShifts)) {
+                foreach ($allPoskoShifts as $origIdx => $sh) {
+                    if (in_array((int)($sh['id_laporan'] ?? 0), $requestedLapIds, true)) {
+                        $targetIndices[] = $origIdx;
+                        $shifts[] = $sh;
+                    }
+                }
+            }
+            if (empty($shifts)) {
+                $targetIndices = array_keys($allPoskoShifts);
+                $shifts = $allPoskoShifts;
+            }
+            $syncBack = static function () use (&$shiftsByPosko, $idPosko, &$allPoskoShifts, &$targetIndices, &$shifts): void {
+                if (empty($targetIndices)) {
+                    $allPoskoShifts = $shifts;
+                } else {
+                    foreach ($targetIndices as $localIdx => $origIdx) {
+                        $allPoskoShifts[$origIdx] = $shifts[$localIdx];
+                    }
+                }
+                $shiftsByPosko[$idPosko] = $allPoskoShifts;
+            };
+
             if (empty($shifts)) {
                 $base = [
                     'id_laporan' => 0,
@@ -911,7 +1093,9 @@ class SiagaKhususComposerService {
                 ];
                 $newId = SiagaKhususModel::saveLaporan($base, $userId);
                 $shifts = [SiagaKhususModel::getLaporanById($newId)];
-                $shiftsByPosko[$idPosko] = $shifts;
+                $allPoskoShifts = $shifts;
+                $targetIndices = [0];
+                $shiftsByPosko[$idPosko] = $allPoskoShifts;
             }
 
             $first = $shifts[0];
@@ -927,7 +1111,7 @@ class SiagaKhususComposerService {
                     if ($lastIdx > 0) {
                         SiagaKhususModel::saveLaporan($shifts[$lastIdx], $userId);
                     }
-                    $shiftsByPosko[$idPosko] = $shifts;
+                    $syncBack();
                     $synced[$idPosko] = true;
                 }
             } elseif ($field === 'tempat') {
@@ -936,7 +1120,7 @@ class SiagaKhususComposerService {
                     $shifts[$idx]['tempat'] = $cleanTempat;
                     SiagaKhususModel::saveLaporan($shifts[$idx], $userId);
                 }
-                $shiftsByPosko[$idPosko] = $shifts;
+                $syncBack();
                 $synced[$idPosko] = true;
             } elseif ($field === 'renops') {
                 $cleanRenops = trim($value) ?: 'Sesuai';
@@ -956,16 +1140,15 @@ class SiagaKhususComposerService {
                     SiagaKhususModel::saveLaporan($shifts[$i], $userId);
                 }
                 SiagaKhususModel::saveLaporan($shifts[0], $userId);
-                $shiftsByPosko[$idPosko] = $shifts;
+                $syncBack();
                 $synced[$idPosko] = true;
             } elseif ($field === 'alut') {
                 $parsedAlut = $parseAlutLines($value);
-                // Terapkan ke seluruh shift posko agar agregasi max() mencerminkan penambahan maupun penghapusan
                 foreach ($shifts as $idx => $sh) {
                     $shifts[$idx]['alut'] = ($idx === 0) ? $parsedAlut : [];
                     SiagaKhususModel::saveLaporan($shifts[$idx], $userId);
                 }
-                $shiftsByPosko[$idPosko] = $shifts;
+                $syncBack();
                 $synced[$idPosko] = true;
             } elseif ($field === 'potensi') {
                 $parsedPot = $parsePotensiLines($value);
@@ -973,7 +1156,7 @@ class SiagaKhususComposerService {
                     $shifts[$idx]['potensi'] = ($idx === 0) ? $parsedPot : [];
                     SiagaKhususModel::saveLaporan($shifts[$idx], $userId);
                 }
-                $shiftsByPosko[$idPosko] = $shifts;
+                $syncBack();
                 $synced[$idPosko] = true;
             } elseif ($field === 'update_text') {
                 $mode = (string)($ed['mode'] ?? ($first['update_mode'] ?? $posko['tipe_update'] ?? 'pelabuhan'));
@@ -988,7 +1171,7 @@ class SiagaKhususComposerService {
                     $shifts[$i]['update'] = $mode === 'bandara' ? [] : ($mode === 'terminal' ? ['narasi' => ''] : ['kapal' => [], 'catatan' => '']);
                     SiagaKhususModel::saveLaporan($shifts[$i], $userId);
                 }
-                $shiftsByPosko[$idPosko] = $shifts;
+                $syncBack();
                 $synced[$idPosko] = true;
             }
         }

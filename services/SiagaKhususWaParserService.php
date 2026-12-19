@@ -303,13 +303,15 @@ class SiagaKhususWaParserService {
             if (preg_match('/^KEDATANGAN/i', $c)) { $sub = 'in'; continue; }
             if (preg_match('/^KEBERANGKATAN/i', $c)) { $sub = 'out'; continue; }
             if (preg_match('/^EXTRA\s*FLIGHT/i', $c)) { $sub = 'extra'; continue; }
-            if (preg_match('/^Pesawat\s*:\s*([0-9\-]+)/i', $c, $m)) {
-                $val = $m[1] === '-' ? '' : $m[1];
+            if (preg_match('/^Pesawat\s*:\s*([0-9\.,\-]+)/i', $c, $m)) {
+                $raw = trim($m[1]);
+                $val = $raw === '-' ? '' : (string)preg_replace('/[.,](?=\d{3}\b)/', '', $raw);
                 if ($sub === 'in') $out['kedatangan_pesawat'] = $val;
                 elseif ($sub === 'out') $out['keberangkatan_pesawat'] = $val;
                 elseif ($sub === 'extra') $out['extra_pesawat'] = $val;
-            } elseif (preg_match('/^Penumpang\s*:\s*([0-9\-]+)/i', $c, $m)) {
-                $val = $m[1] === '-' ? '' : $m[1];
+            } elseif (preg_match('/^Penumpang\s*:\s*([0-9\.,\-]+)/i', $c, $m)) {
+                $raw = trim($m[1]);
+                $val = $raw === '-' ? '' : (string)preg_replace('/[.,](?=\d{3}\b)/', '', $raw);
                 if ($sub === 'in') $out['kedatangan_penumpang'] = $val;
                 elseif ($sub === 'out') $out['keberangkatan_penumpang'] = $val;
                 elseif ($sub === 'extra') $out['extra_penumpang'] = $val;
@@ -362,10 +364,10 @@ class SiagaKhususWaParserService {
                 continue;
             }
 
-            if (preg_match('/^(Berangkat|Tiba)\b.*?(\d{1,2}\s*[:\.]\s*\d{2})?/iu', $c, $m)) {
+            if (preg_match('/^(Berangkat|Tiba)\b(.*)$/iu', $c, $m)) {
                 $current['status'] = ucfirst(strtolower($m[1]));
-                if (!empty($m[2])) {
-                    $current['jam'] = preg_replace('/\s*[:\.]\s*/', '.', $m[2]);
+                if (preg_match('/(\d{1,2}\s*[:\.]\s*\d{2})/u', $m[2], $tm)) {
+                    $current['jam'] = (string)preg_replace('/\s*[:\.]\s*/', '.', $tm[1]);
                 }
                 continue;
             }

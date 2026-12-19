@@ -771,7 +771,9 @@ if (!defined('APP_NAME')) {
                 $grpNo = (int)($grp['no'] ?? 0);
                 $subEdAttr = static function (array $sp, string $field, string $stylePrefix, string $label, string $extraCls = '', bool $isList = false) use ($isEditor, $cssOf, $buildAttrs): string {
                     $pid = (int)($sp['id_posko'] ?? 0);
-                    $styleKey = $stylePrefix . '_' . $pid;
+                    $subKey = (string)($sp['sub_key'] ?? $pid);
+                    $lapIdsStr = implode(',', array_map('intval', (array)($sp['laporan_ids'] ?? [])));
+                    $styleKey = $stylePrefix . '_' . $subKey;
                     $style = $cssOf($styleKey);
                     if (!$isEditor || $pid <= 0) {
                         return $buildAttrs($extraCls, $style);
@@ -782,6 +784,7 @@ if (!defined('APP_NAME')) {
                         'contenteditable' => 'plaintext-only',
                         'data-inline-scope' => 'b',
                         'data-posko-id' => (string)$pid,
+                        'data-laporan-ids' => $lapIdsStr,
                         'data-mode' => $modeStr,
                         'data-field' => $field,
                         'data-style-key' => $styleKey,
@@ -803,6 +806,7 @@ if (!defined('APP_NAME')) {
                 <?php foreach ($renderSubs as $subIdx => $sp): ?>
                   <?php
                     $spPid = (int)($sp['id_posko'] ?? 0);
+                    $spSubKey = (string)($sp['sub_key'] ?? $spPid);
                     $spPenutup = (string)($sp['catatan_penutup'] ?? '');
                   ?>
                   <tr>
@@ -813,7 +817,7 @@ if (!defined('APP_NAME')) {
                     <td class="sk-l"><?php if ($subCount > 1): ?><div class="sk-sub-title"><?= e((string)($sp['nama_lokasi'] ?? '')) ?></div><?php endif; ?><div<?= $subEdAttr($sp, 'alut', 'b_alut', 'Alut B', '', true) ?>><?= $renderUl($formatAlutItems((array)($sp['alut'] ?? []))) ?></div></td>
                     <td class="sk-l"><?php if ($subCount > 1): ?><div class="sk-sub-title"><?= e((string)($sp['nama_lokasi'] ?? '')) ?></div><?php endif; ?><div<?= $subEdAttr($sp, 'potensi', 'b_potensi', 'Personil B', '', true) ?>><?= $renderUl($formatPotensiItems((array)($sp['potensi'] ?? []))) ?></div></td>
                     <td class="sk-c"><div<?= $subEdAttr($sp, 'waktu', 'b_waktu', 'Waktu B', '', false) ?>><?= e((string)($sp['waktu'] ?? '-')) ?></div></td>
-                    <td class="sk-j"><div<?= $subEdAttr($sp, 'tempat', 'b_tempat', 'Judul Sub-Posko B', 'sk-sub-title', false) ?>><?= e((string)($sp['nama_lokasi'] ?? '')) ?></div><div<?= $subEdAttr($sp, 'update_text', 'b_update', 'Update Keterangan B', '', true) ?>><?= !empty($sp['is_stub']) ? '<span style="color:#64748b;font-style:italic;">Klik untuk mengisi laporan langsung...</span>' : $renderUpdateLines((array)($sp['update_lines'] ?? [])) ?></div><?php if (empty($sp['is_stub']) && ($isEditor || trim($spPenutup) !== '')): ?><div<?= $secEdAttr('catatan_penutup_map', (string)$spPid, 'b_penutup_' . $spPid, 'Catatan Penutup', 'sk-upd-closing sk-j', false, 'Klik untuk menambah catatan penutup...') ?>><?= e($spPenutup) ?></div><?php endif; ?></td>
+                    <td class="sk-j"><div<?= $subEdAttr($sp, 'tempat', 'b_tempat', 'Judul Sub-Posko B', 'sk-sub-title', false) ?>><?= e((string)($sp['nama_lokasi'] ?? '')) ?></div><div<?= $subEdAttr($sp, 'update_text', 'b_update', 'Update Keterangan B', '', true) ?>><?= !empty($sp['is_stub']) ? '<span style="color:#64748b;font-style:italic;">Klik untuk mengisi laporan langsung...</span>' : $renderUpdateLines((array)($sp['update_lines'] ?? [])) ?></div><?php if (empty($sp['is_stub']) && ($isEditor || trim($spPenutup) !== '')): ?><div<?= $secEdAttr('catatan_penutup_map', $spSubKey, 'b_penutup_' . $spSubKey, 'Catatan Penutup', 'sk-upd-closing sk-j', false, 'Klik untuk menambah catatan penutup...') ?>><?= e($spPenutup) ?></div><?php endif; ?></td>
                   </tr>
                 <?php endforeach; ?>
               <?php endif; ?>

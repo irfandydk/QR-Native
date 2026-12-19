@@ -164,6 +164,7 @@
             const key = [
                 scope,
                 el.dataset.poskoId || '0',
+                el.dataset.laporanIds || '',
                 el.dataset.field || '',
                 el.dataset.dokPath || '',
             ].join('|');
@@ -732,10 +733,15 @@
                 .split(',')
                 .map((x) => Number(x.trim()))
                 .filter((x) => x > 0);
+            const laporanIds = (el.dataset.laporanIds || '')
+                .split(',')
+                .map((x) => Number(x.trim()))
+                .filter((x) => x > 0);
             const normalizedVal = normalizeText(el.innerText);
             edits.push({
                 id_posko: idPosko,
                 id_laporan: Number(el.dataset.laporanId || 0),
+                laporan_ids: laporanIds,
                 path: el.dataset.dokPath || '',
                 posko_ids: poskoIds,
                 field,
