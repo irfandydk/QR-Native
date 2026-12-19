@@ -459,12 +459,17 @@ TXT;
     ]);
     $daily18After = SiagaKhususJadwalService::getDailyAttendance($idPeriode, '2026-12-18');
     $waHad = SiagaKhususJadwalService::formatWaKehadiran($periode, '2026-12-18', $daily18After);
+    $posKantor = strpos($waHad, '*I. KANTOR SAR*');
+    $posPos = strpos($waHad, '*II. POS SAR*');
+    $posUnit = strpos($waHad, '*III. UNIT SIAGA SAR*');
     assertSk(
-        str_contains($waHad, 'Muhammad Abid Mujetahid (sakit)')
+        $posKantor !== false && $posPos !== false && $posUnit !== false
+        && $posKantor < $posPos && $posPos < $posUnit
+        && str_contains($waHad, 'Muhammad Abid Mujetahid (sakit)')
         && str_contains($waHad, 'Jimat Gustiman (Cuti)')
-        && str_contains($waHad, '*2.KN SAR Pacitan ALFA,BRAVO,CHARLIE :*')
+        && str_contains($waHad, '*2. KN SAR Pacitan (ALFA, BRAVO, CHARLIE) :*')
         && str_contains($waHad, 'Demikian Sebagai Laporan, Terima Kasih.'),
-        'V2 #8: WA Rekap Kehadiran otomatis merender status hadir/sakit/cuti & format resmi'
+        'V2 #8: WA Rekap Kehadiran terkategorisasi (KANTOR/POS/UNIT) & merender status hadir/sakit/cuti'
     );
 
     // 16. Impor Jadwal via applyImportedSchedule (#8)
@@ -993,6 +998,86 @@ TXT;
         && ($pV7Pel['update']['kapal'][0]['jam'] ?? '') === '08.00',
         'V7 #6: Parser menormalisasi ribuan "1.246" -> "1246" dan mengekstrak jam "Berangkat : 08.00 WITA"'
     );
+
+    // === V8 KATEGORISASI WA DAFTAR HADIR (KANTOR / POS / UNIT) TANPA PRESET JADWAL ===
+    $idPerNoRegu = SiagaKhususModel::savePeriode([
+        'nama_periode' => 'Siaga Uji Tanpa Jadwal',
+        'judul_dokumen' => 'SIAGA UJI TANPA JADWAL',
+        'tanggal_mulai' => '2026-12-18',
+        'tanggal_selesai' => '2026-12-25',
+    ], 'test_user');
+    $poskosV8 = SiagaKhususModel::getPoskos($idPerNoRegu, true);
+    $findPoskoV8 = static function (string $kw) use ($poskosV8): array {
+        foreach ($poskosV8 as $pk) {
+            if (stripos((string)$pk['nama_unit_wa'], $kw) !== false) return $pk;
+        }
+        return [];
+    };
+    $pKppV8 = $findPoskoV8('KANTOR PENCARIAN');
+    $pPacV8 = $findPoskoV8('PACITAN');
+    $pKolV8 = $findPoskoV8('KOLAKA');
+    $pMunV8 = $findPoskoV8('Muna');
+    $tglV8 = '2026-12-19';
+
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerNoRegu, 'id_posko' => $pKppV8['id_posko'], 'tanggal' => $tglV8, 'shift_ke' => 1,
+        'shift_label' => 'Tim Hotel', 'tempat' => 'Pelabuhan Ferry Kendari-Wawonii',
+        'personil_regu' => 'Tim Hotel', 'personil_nama' => ['Irham Herman', 'Viola Aprilia'],
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerNoRegu, 'id_posko' => $pKppV8['id_posko'], 'tanggal' => $tglV8, 'shift_ke' => 2,
+        'shift_label' => 'Tim Echo', 'tempat' => 'Bandara Haluoleo Kendari',
+        'personil_regu' => 'Shift Echo', 'personil_nama' => ['Dedi S.I.P', 'Dewi Sartika (Kom)'],
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerNoRegu, 'id_posko' => $pPacV8['id_posko'], 'tanggal' => $tglV8, 'shift_ke' => 1,
+        'shift_label' => 'Shift 1', 'tempat' => 'Pelabuhan Nusantara Kendari',
+        'personil_regu' => 'ALFA, BRAVO, DELTA', 'personil_nama' => ['Herianto Patabang, S.Ip.', 'Jimat Gustiman, A.Md'],
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerNoRegu, 'id_posko' => $pKolV8['id_posko'], 'tanggal' => $tglV8, 'shift_ke' => 1,
+        'shift_label' => 'Shift 1', 'tempat' => 'Pelabuhan ASDP',
+        'personil_regu' => 'Regu Delta', 'personil_nama' => ['abd rahim•', 'juhasmin S. Sos'],
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerNoRegu, 'id_posko' => $pMunV8['id_posko'], 'tanggal' => $tglV8, 'shift_ke' => 1,
+        'shift_label' => 'Shift 1', 'tempat' => 'Pelabuhan Nusantara Raha',
+        'personil_regu' => 'Regu Bravo', 'personil_nama' => ['Laode Hambali', 'Isradjiman S'],
+    ], 'test_user');
+
+    // Simulasi baris override lama yang terlanjur tersimpan dengan grup_hadir_no = 1
+    SiagaKhususJadwalService::saveAttendanceBulk($idPerNoRegu, $tglV8, [
+        ['grup_hadir_no' => 1, 'nama_personil' => 'Jimat Gustiman, A.Md', 'status' => 'CUTI', 'keterangan' => 'Cuti'],
+    ]);
+
+    $perV8 = SiagaKhususModel::getPeriodeById($idPerNoRegu);
+    $daV8 = SiagaKhususJadwalService::getDailyAttendance($idPerNoRegu, $tglV8);
+    $waV8 = SiagaKhususJadwalService::formatWaKehadiran($perV8, $tglV8, $daV8);
+    $idxK = strpos($waV8, '*I. KANTOR SAR*');
+    $idxP = strpos($waV8, '*II. POS SAR*');
+    $idxU = strpos($waV8, '*III. UNIT SIAGA SAR*');
+    assertSk(
+        $idxK !== false && $idxP !== false && $idxU !== false && $idxK < $idxP && $idxP < $idxU
+        && str_contains($waV8, '*Personil Team Hotel (Pelabuhan Ferry Kendari-Wawonii) :*')
+        && str_contains($waV8, '*Personil Team Echo (Bandara Haluoleo Kendari) :*')
+        && !str_contains($waV8, 'Team Tim ')
+        && !str_contains($waV8, 'Team Tambahan')
+        && str_contains($waV8, 'Dewi Sartika (Kom)☑️')
+        && str_contains($waV8, 'Jimat Gustiman, A.Md (Cuti)')
+        && substr_count($waV8, 'Jimat Gustiman') === 1
+        && str_contains($waV8, 'abd rahim☑️')
+        && !str_contains($waV8, '•☑️')
+        && str_contains($waV8, '*1. Pos SAR Kolaka dan ABK RB 307*')
+        && str_contains($waV8, '*1. Unit Siaga SAR Muna*'),
+        'V8 #1: Tanpa preset jadwal, WA Daftar Hadir tetap terkelompok KANTOR/POS/UNIT tanpa duplikat & bersih bullet'
+    );
+
+    // Pastikan syncAttendanceFromLaporan memetakan grup_hadir_no sesuai posko (bukan selalu 1)
+    SiagaKhususJadwalService::syncAttendanceFromLaporan($idPerNoRegu, (int)$pMunV8['id_posko'], '2026-12-20', [
+        ['nama' => 'Petugas Muna Baru', 'status' => 'HADIR', 'keterangan' => ''],
+    ]);
+    $syncGrup = (int)$db->query("SELECT grup_hadir_no FROM SiagaKhususKehadiran WHERE id_periode = {$idPerNoRegu} AND tanggal = '2026-12-20' AND nama_personil = 'Petugas Muna Baru'")->fetchColumn();
+    assertSk($syncGrup === 7, 'V8 #2: syncAttendanceFromLaporan memetakan Unit Siaga SAR Muna ke grup_hadir_no = 7');
 } finally {
     if ($initialSqlDump !== '') {
         try {

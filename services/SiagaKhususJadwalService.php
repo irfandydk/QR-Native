@@ -42,6 +42,133 @@ class SiagaKhususJadwalService {
     }
 
     /**
+     * Klasifikasi kategori resmi laporan WA daftar hadir: KANTOR | POS | UNIT.
+     */
+    public static function classifyCategory(int $grupNo, string $grupNama): string {
+        if ($grupNo === 0) {
+            return 'KANTOR';
+        }
+        $low = strtolower(trim($grupNama));
+        if (str_contains($low, 'unit siaga') || preg_match('/\buss\b/i', $low)) {
+            return 'UNIT';
+        }
+        if (preg_match('/\bpos\s+sar\b|\bpos\b/i', $low)) {
+            return 'POS';
+        }
+        if (
+            $grupNo === 1
+            || $grupNo === 2
+            || str_contains($low, 'kantor')
+            || str_contains($low, 'kpp')
+            || str_contains($low, 'pacitan')
+            || preg_match('/\bkn\.?\s*sar\b/i', $low)
+        ) {
+            return 'KANTOR';
+        }
+        return $grupNo === 7 ? 'UNIT' : 'POS';
+    }
+
+    public static function categoryLabel(string $cat): string {
+        return match (strtoupper($cat)) {
+            'KANTOR' => 'Kantor SAR',
+            'UNIT' => 'Unit Siaga SAR',
+            default => 'Pos SAR',
+        };
+    }
+
+    private static function cleanDisplayName(string $raw): string {
+        $s = (string)(preg_replace('/[\x{200B}-\x{200D}\x{FE0E}\x{FE0F}]/u', '', $raw) ?? $raw);
+        $s = str_replace(['☑️', '✅', '✓', '☑'], '', $s);
+        $s = trim($s, " \t\r\n•-*");
+        return (string)(preg_replace('/\s+/u', ' ', $s) ?? $s);
+    }
+
+    private static function normalizeLooseName(string $raw): string {
+        $s = self::cleanDisplayName($raw);
+        $s = (string)(preg_replace('/\s*\([^)]+\)\s*$/u', '', $s) ?? $s);
+        $base = explode(',', $s)[0];
+        return (string)(preg_replace('/[^a-z0-9]+/', '', strtolower(trim($base))) ?? '');
+    }
+
+    /**
+     * Ekstrak status kehadiran dari suffix tanda kurung bila berupa status absen (Cuti/Sakit/Izin/DL/Alpha).
+     * Suffix peran seperti "(Kom)" tetap dipertahankan pada nama tampilan.
+     *
+     * @return array{nama: string, status: ?string, keterangan: string}
+     */
+    private static function extractInlineAttendanceStatus(string $raw): array {
+        $cleaned = self::cleanDisplayName($raw);
+        if (preg_match('/^(.*?)\s*\(([^)]+)\)\s*$/u', $cleaned, $m)) {
+            $note = strtolower(trim($m[2]));
+            $st = null;
+            if (str_contains($note, 'sakit')) $st = 'SAKIT';
+            elseif (str_contains($note, 'cuti')) $st = 'CUTI';
+            elseif (str_contains($note, 'izin') || str_contains($note, 'ijin')) $st = 'IZIN';
+            elseif (str_contains($note, 'dinas') || $note === 'dl') $st = 'DINAS_LUAR';
+            elseif (str_contains($note, 'tk') || str_contains($note, 'alpha') || str_contains($note, 'tidak hadir')) $st = 'TIDAK_HADIR';
+            if ($st !== null) {
+                return [
+                    'nama' => self::cleanDisplayName($m[1]),
+                    'status' => $st,
+                    'keterangan' => trim($m[2]),
+                ];
+            }
+        }
+        return ['nama' => $cleaned, 'status' => null, 'keterangan' => ''];
+    }
+
+    /**
+     * Menentukan grup kehadiran (nomor, nama, sub_satuan) untuk sebuah posko dari regu terjadwal
+     * atau fallback deterministik berdasarkan nama unit posko bila preset jadwal belum dimuat.
+     *
+     * @return array{grup_no: int, grup_nama: string, sub_satuan: string}
+     */
+    private static function resolvePoskoAttendanceGroup(array $posko, array $regus): array {
+        $pid = (int)($posko['id_posko'] ?? 0);
+        if ($pid > 0) {
+            foreach ($regus as $r) {
+                if ((int)($r['id_posko'] ?? 0) === $pid) {
+                    return [
+                        'grup_no' => (int)$r['grup_hadir_no'],
+                        'grup_nama' => (string)$r['grup_hadir_nama'],
+                        'sub_satuan' => (string)$r['sub_satuan'],
+                    ];
+                }
+            }
+        }
+
+        $hay = strtolower(trim((string)($posko['nama_unit_wa'] ?? '') . ' ' . (string)($posko['label_personil_pdf'] ?? '')));
+        if (str_contains($hay, 'pacitan')) {
+            return ['grup_no' => 2, 'grup_nama' => 'KN SAR Pacitan', 'sub_satuan' => 'KN. SAR Pacitan'];
+        }
+        if (str_contains($hay, 'kolaka') || str_contains($hay, '307')) {
+            return ['grup_no' => 3, 'grup_nama' => 'Pos SAR Kolaka dan ABK RB 307', 'sub_satuan' => 'Pos SAR Kolaka'];
+        }
+        if (str_contains($hay, 'bau-bau') || str_contains($hay, 'baubau') || str_contains($hay, 'bau bau') || str_contains($hay, '210')) {
+            return ['grup_no' => 4, 'grup_nama' => 'Pos SAR Bau-Bau dan RB 210', 'sub_satuan' => 'Pos SAR Bau-Bau'];
+        }
+        if (str_contains($hay, 'wakatobi')) {
+            return ['grup_no' => 5, 'grup_nama' => 'Pos SAR Wakatobi', 'sub_satuan' => 'Pos SAR Wakatobi'];
+        }
+        if (str_contains($hay, 'konawe utara') || str_contains($hay, 'konut')) {
+            return ['grup_no' => 6, 'grup_nama' => 'Pos SAR Konawe Utara', 'sub_satuan' => 'Pos SAR Konawe Utara'];
+        }
+        if (str_contains($hay, 'muna') || str_contains($hay, 'unit siaga') || preg_match('/\buss\b/i', $hay)) {
+            $label = trim((string)($posko['label_personil_pdf'] ?: $posko['nama_unit_wa']));
+            return ['grup_no' => 7, 'grup_nama' => $label !== '' ? $label : 'Unit Siaga SAR Muna', 'sub_satuan' => $label !== '' ? $label : 'USS Muna'];
+        }
+        if (str_contains($hay, 'kantor pencarian') || str_contains($hay, 'kpp kendari')) {
+            return ['grup_no' => 1, 'grup_nama' => 'Kantor SAR Kendari', 'sub_satuan' => 'KPP Kendari'];
+        }
+        $fallbackNama = trim((string)($posko['label_personil_pdf'] ?: ($posko['nama_unit_wa'] ?? 'Pos SAR')));
+        return [
+            'grup_no' => 10 + max(1, (int)($posko['urutan_wa'] ?? 1)),
+            'grup_nama' => $fallbackNama,
+            'sub_satuan' => $fallbackNama,
+        ];
+    }
+
+    /**
      * Mengisi preset lengkap Jadwal Siaga SAR Khusus Natal 2026 & Tahun Baru 2027 (18 Des 2026 - 5 Jan 2027)
      * sesuai lampiran resmi 12 halaman KPP Kelas A Kendari.
      */
@@ -458,8 +585,32 @@ class SiagaKhususJadwalService {
         $db = getDB();
         $regus = self::getRegus($idPeriode);
         $reguById = [];
+        $groupMetaByNo = [
+            0 => ['grup_nama' => 'Pengawas, Humas dan Pilot Drone', 'sub_satuan' => 'Pengawas'],
+        ];
         foreach ($regus as $r) {
             $reguById[$r['id_regu']] = $r;
+            $gNo = (int)$r['grup_hadir_no'];
+            if (!isset($groupMetaByNo[$gNo])) {
+                $groupMetaByNo[$gNo] = [
+                    'grup_nama' => (string)$r['grup_hadir_nama'],
+                    'sub_satuan' => (string)$r['sub_satuan'],
+                ];
+            }
+        }
+
+        $poskos = SiagaKhususModel::getPoskos($idPeriode, false);
+        $poskoGroupMeta = [];
+        foreach ($poskos as $p) {
+            $pid = (int)$p['id_posko'];
+            $meta = self::resolvePoskoAttendanceGroup($p, $regus);
+            $poskoGroupMeta[$pid] = $meta;
+            if (!isset($groupMetaByNo[$meta['grup_no']])) {
+                $groupMetaByNo[$meta['grup_no']] = [
+                    'grup_nama' => $meta['grup_nama'],
+                    'sub_satuan' => $meta['sub_satuan'],
+                ];
+            }
         }
 
         $jStmt = $db->prepare('SELECT * FROM SiagaKhususJadwal WHERE id_periode = ? AND tanggal = ? ORDER BY id_regu ASC');
@@ -469,101 +620,189 @@ class SiagaKhususJadwalService {
         $kStmt = $db->prepare('SELECT * FROM SiagaKhususKehadiran WHERE id_periode = ? AND tanggal = ?');
         $kStmt->execute([$idPeriode, $tanggal]);
         $overrides = [];
+        $overridesByLoose = [];
         foreach ($kStmt->fetchAll(PDO::FETCH_ASSOC) as $k) {
-            $key = (int)$k['grup_hadir_no'] . '|' . strtolower(trim((string)$k['nama_personil']));
+            $cleanOvName = self::cleanDisplayName((string)$k['nama_personil']);
+            $key = (int)$k['grup_hadir_no'] . '|' . strtolower($cleanOvName);
             $overrides[$key] = $k;
+            $loose = self::normalizeLooseName($cleanOvName);
+            if ($loose !== '') {
+                $curStatus = strtoupper((string)($k['status'] ?? 'HADIR'));
+                $prevStatus = isset($overridesByLoose[$loose]) ? strtoupper((string)($overridesByLoose[$loose]['status'] ?? 'HADIR')) : 'HADIR';
+                if (!isset($overridesByLoose[$loose]) || ($prevStatus === 'HADIR' && $curStatus !== 'HADIR')) {
+                    $overridesByLoose[$loose] = $k;
+                }
+            }
         }
 
         $groups = [];
         $byPosko = [];
         $seen = [];
+        $seenLoose = [];
 
-        foreach ($jadwalRows as $jw) {
-            $idRegu = (int)$jw['id_regu'];
-            if (!isset($reguById[$idRegu])) {
-                continue;
-            }
-            $regu = $reguById[$idRegu];
-            $gNo = (int)$regu['grup_hadir_no'];
-            $kode = (string)$jw['kode_tugas'];
-            $lokasi = (string)($jw['lokasi_tugas'] ?: self::resolveLokasiKode($kode));
-
+        $ensureGroup = static function (int $gNo, string $gNama) use (&$groups): void {
             if (!isset($groups[$gNo])) {
                 $groups[$gNo] = [
                     'grup_hadir_no' => $gNo,
-                    'grup_hadir_nama' => (string)$regu['grup_hadir_nama'],
+                    'grup_hadir_nama' => $gNama,
                     'regus_active' => [],
                     'items' => [],
                 ];
             }
-            $reguTag = trim($regu['nama_regu'] . ($kode !== 'SK' ? " ({$kode})" : ''));
-            if (!in_array($reguTag, $groups[$gNo]['regus_active'], true)) {
-                $groups[$gNo]['regus_active'][] = $reguTag;
-            }
+        };
 
-            foreach ($regu['anggota'] as $ang) {
-                $nama = trim((string)($ang['nama'] ?? ''));
-                if ($nama === '') continue;
-                $normKey = $gNo . '|' . strtolower($nama);
-                if (isset($seen[$normKey])) continue;
-                $seen[$normKey] = true;
-
-                $ov = $overrides[$normKey] ?? null;
-                $status = $ov ? strtoupper((string)$ov['status']) : 'HADIR';
-                if (!in_array($status, self::VALID_STATUS, true)) {
-                    $status = 'HADIR';
+        if (!empty($jadwalRows)) {
+            // Path A: Berbasis jadwal resmi (SiagaKhususJadwal)
+            foreach ($jadwalRows as $jw) {
+                $idRegu = (int)$jw['id_regu'];
+                if (!isset($reguById[$idRegu])) {
+                    continue;
                 }
-                $item = [
-                    'nama' => $nama,
-                    'peran' => trim((string)($ang['peran'] ?? '')),
-                    'id_regu' => $idRegu,
-                    'nama_regu' => (string)$regu['nama_regu'],
-                    'sub_satuan' => (string)$regu['sub_satuan'],
-                    'kode_tugas' => $kode,
-                    'lokasi_tugas' => $lokasi,
-                    'grup_hadir_no' => $gNo,
-                    'status' => $status,
-                    'keterangan' => $ov ? trim((string)$ov['keterangan']) : '',
-                    'is_included' => $ov ? ((int)$ov['is_included'] === 1) : true,
-                    'from_schedule' => true,
-                ];
-                $groups[$gNo]['items'][] = $item;
+                $regu = $reguById[$idRegu];
+                $gNo = (int)$regu['grup_hadir_no'];
+                $kode = (string)$jw['kode_tugas'];
+                $lokasi = (string)($jw['lokasi_tugas'] ?: self::resolveLokasiKode($kode));
 
-                if ($regu['id_posko'] !== null) {
-                    $pid = (int)$regu['id_posko'];
-                    if (!isset($byPosko[$pid])) {
-                        $byPosko[$pid] = ['regus' => [], 'names' => [], 'hadir_count' => 0];
+                $ensureGroup($gNo, (string)$regu['grup_hadir_nama']);
+                $reguTag = trim($regu['nama_regu'] . ($kode !== 'SK' ? " ({$kode})" : ''));
+                if (!in_array($reguTag, $groups[$gNo]['regus_active'], true)) {
+                    $groups[$gNo]['regus_active'][] = $reguTag;
+                }
+
+                foreach ($regu['anggota'] as $ang) {
+                    $nama = self::cleanDisplayName((string)($ang['nama'] ?? ''));
+                    if ($nama === '') continue;
+                    $normKey = $gNo . '|' . strtolower($nama);
+                    $looseKey = self::normalizeLooseName($nama);
+                    if (isset($seen[$normKey])) continue;
+                    $seen[$normKey] = true;
+                    if ($looseKey !== '') {
+                        $seenLoose[$looseKey] = true;
                     }
-                    if (!in_array($regu['nama_regu'], $byPosko[$pid]['regus'], true)) {
-                        $byPosko[$pid]['regus'][] = $regu['nama_regu'];
+
+                    $ov = $overrides[$normKey] ?? ($looseKey !== '' ? ($overridesByLoose[$looseKey] ?? null) : null);
+                    $status = $ov ? strtoupper((string)$ov['status']) : 'HADIR';
+                    if (!in_array($status, self::VALID_STATUS, true)) {
+                        $status = 'HADIR';
                     }
-                    $label = $nama . ($status !== 'HADIR' ? ' (' . ucfirst(strtolower($status)) . ')' : '');
-                    $byPosko[$pid]['names'][] = $label;
-                    if ($status === 'HADIR' && $item['is_included']) {
-                        $byPosko[$pid]['hadir_count']++;
+                    $item = [
+                        'nama' => $nama,
+                        'peran' => trim((string)($ang['peran'] ?? '')),
+                        'id_regu' => $idRegu,
+                        'nama_regu' => (string)$regu['nama_regu'],
+                        'sub_satuan' => (string)$regu['sub_satuan'],
+                        'kode_tugas' => $kode,
+                        'lokasi_tugas' => $lokasi,
+                        'grup_hadir_no' => $gNo,
+                        'status' => $status,
+                        'keterangan' => $ov ? trim((string)$ov['keterangan']) : '',
+                        'is_included' => $ov ? ((int)$ov['is_included'] === 1) : true,
+                        'from_schedule' => true,
+                    ];
+                    $groups[$gNo]['items'][] = $item;
+
+                    if ($regu['id_posko'] !== null) {
+                        $pid = (int)$regu['id_posko'];
+                        if (!isset($byPosko[$pid])) {
+                            $byPosko[$pid] = ['regus' => [], 'names' => [], 'hadir_count' => 0];
+                        }
+                        if (!in_array($regu['nama_regu'], $byPosko[$pid]['regus'], true)) {
+                            $byPosko[$pid]['regus'][] = $regu['nama_regu'];
+                        }
+                        $label = $nama . ($status !== 'HADIR' ? ' (' . ucfirst(strtolower($status)) . ')' : '');
+                        $byPosko[$pid]['names'][] = $label;
+                        if ($status === 'HADIR' && $item['is_included']) {
+                            $byPosko[$pid]['hadir_count']++;
+                        }
+                    }
+                }
+            }
+        } else {
+            // Path B: Preset jadwal belum dimuat -> bangun daftar hadir otomatis dari laporan shift per posko
+            $laporanRows = SiagaKhususModel::getLaporanByTanggal($idPeriode, $tanggal);
+            foreach ($laporanRows as $lap) {
+                $pid = (int)($lap['id_posko'] ?? 0);
+                $meta = $poskoGroupMeta[$pid] ?? ['grup_no' => 10 + $pid, 'grup_nama' => 'Unit #' . $pid, 'sub_satuan' => ''];
+                $gNo = (int)$meta['grup_no'];
+                $gNama = (string)$meta['grup_nama'];
+                $subSatuan = (string)$meta['sub_satuan'];
+                $reguLabel = trim((string)($lap['personil_regu'] ?: ($lap['shift_label'] ?: '')));
+                $lokasi = trim((string)($lap['tempat'] ?? ''));
+
+                $ensureGroup($gNo, $gNama);
+                if ($reguLabel !== '' && !in_array($reguLabel, $groups[$gNo]['regus_active'], true)) {
+                    $groups[$gNo]['regus_active'][] = $reguLabel;
+                }
+
+                foreach ((array)($lap['personil_nama'] ?? []) as $rawNm) {
+                    $parsedNm = self::extractInlineAttendanceStatus((string)$rawNm);
+                    $nama = $parsedNm['nama'];
+                    if ($nama === '') continue;
+                    $normKey = $gNo . '|' . strtolower($nama);
+                    $looseKey = self::normalizeLooseName($nama);
+                    if (isset($seen[$normKey]) || ($looseKey !== '' && isset($seenLoose[$looseKey]))) continue;
+                    $seen[$normKey] = true;
+                    if ($looseKey !== '') {
+                        $seenLoose[$looseKey] = true;
+                    }
+
+                    $ov = $overrides[$normKey] ?? ($looseKey !== '' ? ($overridesByLoose[$looseKey] ?? null) : null);
+                    $status = $ov ? strtoupper((string)$ov['status']) : ($parsedNm['status'] ?? 'HADIR');
+                    if (!in_array($status, self::VALID_STATUS, true)) {
+                        $status = 'HADIR';
+                    }
+                    $ket = $ov ? trim((string)$ov['keterangan']) : $parsedNm['keterangan'];
+                    $item = [
+                        'nama' => $nama,
+                        'peran' => '',
+                        'id_regu' => null,
+                        'nama_regu' => $reguLabel,
+                        'sub_satuan' => $subSatuan,
+                        'kode_tugas' => 'SK',
+                        'lokasi_tugas' => $lokasi,
+                        'grup_hadir_no' => $gNo,
+                        'status' => $status,
+                        'keterangan' => $ket,
+                        'is_included' => $ov ? ((int)$ov['is_included'] === 1) : true,
+                        'from_schedule' => false,
+                    ];
+                    $groups[$gNo]['items'][] = $item;
+
+                    if ($pid > 0) {
+                        if (!isset($byPosko[$pid])) {
+                            $byPosko[$pid] = ['regus' => [], 'names' => [], 'hadir_count' => 0];
+                        }
+                        if ($reguLabel !== '' && !in_array($reguLabel, $byPosko[$pid]['regus'], true)) {
+                            $byPosko[$pid]['regus'][] = $reguLabel;
+                        }
+                        $label = $nama . ($status !== 'HADIR' ? ' (' . ucfirst(strtolower($status)) . ')' : '');
+                        $byPosko[$pid]['names'][] = $label;
+                        if ($status === 'HADIR' && $item['is_included']) {
+                            $byPosko[$pid]['hadir_count']++;
+                        }
                     }
                 }
             }
         }
 
-        // Sertakan entri kehadiran tambahan yang tidak berasal dari jadwal (manual/sync)
+        // Sertakan entri kehadiran tambahan yang tidak berasal dari jadwal maupun laporan shift (hindari duplikat)
         foreach ($overrides as $normKey => $ov) {
-            if (isset($seen[$normKey])) continue;
-            $gNo = (int)$ov['grup_hadir_no'];
-            if (!isset($groups[$gNo])) {
-                $groups[$gNo] = [
-                    'grup_hadir_no' => $gNo,
-                    'grup_hadir_nama' => $gNo === 0 ? 'Pengawas, Humas dan Pilot Drone' : ('Unit #' . $gNo),
-                    'regus_active' => [],
-                    'items' => [],
-                ];
+            $cleanOvName = self::cleanDisplayName((string)$ov['nama_personil']);
+            $looseKey = self::normalizeLooseName($cleanOvName);
+            if (isset($seen[$normKey]) || ($looseKey !== '' && isset($seenLoose[$looseKey]))) continue;
+            $seen[$normKey] = true;
+            if ($looseKey !== '') {
+                $seenLoose[$looseKey] = true;
             }
+            $gNo = (int)$ov['grup_hadir_no'];
+            $gNama = $groupMetaByNo[$gNo]['grup_nama'] ?? ($gNo === 0 ? 'Pengawas, Humas dan Pilot Drone' : ('Unit #' . $gNo));
+            $ensureGroup($gNo, $gNama);
             $groups[$gNo]['items'][] = [
-                'nama' => (string)$ov['nama_personil'],
+                'nama' => $cleanOvName,
                 'peran' => '',
                 'id_regu' => $ov['id_regu'] !== null ? (int)$ov['id_regu'] : null,
                 'nama_regu' => 'TAMBAHAN',
-                'sub_satuan' => '',
+                'sub_satuan' => $groupMetaByNo[$gNo]['sub_satuan'] ?? '',
                 'kode_tugas' => 'SK',
                 'lokasi_tugas' => '',
                 'grup_hadir_no' => $gNo,
@@ -578,7 +817,10 @@ class SiagaKhususJadwalService {
         $totalTerjadwal = 0;
         $totalHadir = 0;
         $totalTidakHadir = 0;
-        foreach ($groups as $g) {
+        foreach ($groups as $gNo => &$g) {
+            $cat = self::classifyCategory((int)$g['grup_hadir_no'], (string)$g['grup_hadir_nama']);
+            $g['kategori'] = $cat;
+            $g['kategori_label'] = self::categoryLabel($cat);
             foreach ($g['items'] as $it) {
                 if (!$it['is_included']) continue;
                 $totalTerjadwal++;
@@ -586,6 +828,7 @@ class SiagaKhususJadwalService {
                 else $totalTidakHadir++;
             }
         }
+        unset($g);
 
         return [
             'tanggal' => $tanggal,
@@ -646,30 +889,33 @@ class SiagaKhususJadwalService {
         }
         $daily = self::getDailyAttendance($idPeriode, $tanggal);
         $regus = self::getRegus($idPeriode);
-        $defaultGrup = 1;
-        foreach ($regus as $r) {
-            if ((int)($r['id_posko'] ?? 0) === $idPosko) {
-                $defaultGrup = (int)$r['grup_hadir_no'];
+        $poskos = SiagaKhususModel::getPoskos($idPeriode, false);
+        $targetPosko = null;
+        foreach ($poskos as $p) {
+            if ((int)$p['id_posko'] === $idPosko) {
+                $targetPosko = $p;
                 break;
             }
         }
+        $defaultGrup = $targetPosko !== null
+            ? self::resolvePoskoAttendanceGroup($targetPosko, $regus)['grup_no']
+            : 1;
 
-        // Bangun index nama terjadwal hari ini untuk pencocokan longgar (tanpa gelar)
-        $cleanName = static fn(string $s): string => trim((string)preg_replace('/[^a-z0-9]+/', '', strtolower(explode(',', $s)[0])));
         $matchedBulk = [];
         foreach ($personilKehadiran as $pk) {
-            $rawNama = trim((string)($pk['nama'] ?? ''));
+            $rawNama = self::cleanDisplayName((string)($pk['nama'] ?? ''));
             if ($rawNama === '') continue;
             $st = strtoupper(trim((string)($pk['status'] ?? 'HADIR')));
             if (!in_array($st, self::VALID_STATUS, true)) $st = 'HADIR';
             $ket = trim((string)($pk['keterangan'] ?? ''));
-            $needle = $cleanName($rawNama);
+            $needleExact = strtolower($rawNama);
+            $needleLoose = self::normalizeLooseName($rawNama);
 
             $found = null;
             foreach ($daily['groups'] as $g) {
                 foreach ($g['items'] as $it) {
-                    $hay = $cleanName((string)$it['nama']);
-                    if ($needle !== '' && $hay !== '' && ($hay === $needle || str_contains($hay, $needle) || str_contains($needle, $hay))) {
+                    $itName = self::cleanDisplayName((string)$it['nama']);
+                    if (strtolower($itName) === $needleExact || ($needleLoose !== '' && self::normalizeLooseName($itName) === $needleLoose)) {
                         $found = $it;
                         break 2;
                     }
@@ -677,7 +923,7 @@ class SiagaKhususJadwalService {
             }
             if ($found) {
                 $matchedBulk[] = [
-                    'nama' => $found['nama'],
+                    'nama' => self::cleanDisplayName((string)$found['nama']),
                     'grup_hadir_no' => $found['grup_hadir_no'],
                     'id_regu' => $found['id_regu'],
                     'status' => $st,
@@ -701,7 +947,8 @@ class SiagaKhususJadwalService {
     }
 
     /**
-     * Format teks WhatsApp Rekap Kehadiran Personil sesuai format resmi 3 halaman.
+     * Format teks WhatsApp Rekap Kehadiran Personil terkategorisasi:
+     * I. KANTOR SAR | II. POS SAR | III. UNIT SIAGA SAR
      */
     public static function formatWaKehadiran(array $periode, string $tanggal, array $dailyAttendance): string {
         $labelHari = SiagaKhususComposerService::hitungLabelHari($tanggal, $periode['tanggal_puncak'] ?? null, (string)$periode['tanggal_mulai']);
@@ -712,15 +959,10 @@ class SiagaKhususJadwalService {
             "*Izin pimpinan, Rekap kehadiran personil {$namaPeriode} :*",
             '',
             "Hari/ tanggal : {$tglIndo} ({$labelHari})",
-            '',
-            'II. Kantor SAR Kendari',
-            '*Pengawas :*',
-            '1. Kepala Kantor Pencarian dan Pertolongan Kelas A Kendari',
-            '2. Kasi Operasi dan Siaga KPP Kendari',
         ];
 
         $formatStatus = static function (array $it): string {
-            $nama = (string)$it['nama'];
+            $nama = self::cleanDisplayName((string)$it['nama']);
             $st = strtoupper((string)($it['status'] ?? 'HADIR'));
             $ket = trim((string)($it['keterangan'] ?? ''));
             if ($st === 'HADIR') {
@@ -736,61 +978,122 @@ class SiagaKhususJadwalService {
             return $nama . ' (' . $lbl . ')';
         };
 
-        $groupsByNo = [];
+        $kantorGroups = [];
+        $posGroups = [];
+        $unitGroups = [];
+        $pengawasGroup = null;
+
         foreach (($dailyAttendance['groups'] ?? []) as $g) {
-            $groupsByNo[(int)$g['grup_hadir_no']] = $g;
+            $gNo = (int)($g['grup_hadir_no'] ?? 0);
+            if ($gNo === 0) {
+                $pengawasGroup = $g;
+                continue;
+            }
+            $included = array_values(array_filter((array)($g['items'] ?? []), static fn(array $x): bool => (bool)($x['is_included'] ?? true)));
+            if (empty($included)) {
+                continue;
+            }
+            $g['items'] = $included;
+            $cat = strtoupper((string)($g['kategori'] ?? self::classifyCategory($gNo, (string)($g['grup_hadir_nama'] ?? ''))));
+            if ($cat === 'KANTOR') {
+                $kantorGroups[] = $g;
+            } elseif ($cat === 'UNIT') {
+                $unitGroups[] = $g;
+            } else {
+                $posGroups[] = $g;
+            }
         }
 
-        // Pengawas tambahan / Humas / Pilot Drone (grup 0)
-        if (!empty($groupsByNo[0]['items'])) {
+        // I. KANTOR SAR
+        $lines[] = '';
+        $lines[] = '*I. KANTOR SAR*';
+        $lines[] = '*Pengawas :*';
+        $lines[] = '1. Kepala Kantor Pencarian dan Pertolongan Kelas A Kendari';
+        $lines[] = '2. Kasi Operasi dan Siaga KPP Kendari';
+        if ($pengawasGroup && !empty($pengawasGroup['items'])) {
             $pIdx = 3;
-            foreach ($groupsByNo[0]['items'] as $it) {
-                if (!$it['is_included']) continue;
+            foreach ($pengawasGroup['items'] as $it) {
+                if (empty($it['is_included'])) continue;
                 $low = strtolower((string)$it['nama']);
                 if (str_contains($low, 'amiruddin') || str_contains($low, 'syaiful wijanarta')) {
                     continue;
                 }
-                $lines[] = $pIdx++ . '. ' . $formatStatus($it) . ($it['peran'] !== '' ? ' (' . $it['peran'] . ')' : '');
+                $lines[] = $pIdx++ . '. ' . $formatStatus($it) . (!empty($it['peran']) ? ' (' . $it['peran'] . ')' : '');
             }
         }
 
-        // Grup 1: KPP Kendari per Regu (tampilkan semua regu piket yang diaktifkan/included)
-        if (!empty($groupsByNo[1]['items'])) {
-            $byRegu = [];
-            foreach ($groupsByNo[1]['items'] as $it) {
-                if (!$it['is_included']) continue;
-                $rKey = ($it['nama_regu'] ?: 'TEAM') . '|' . ($it['kode_tugas'] ?: '') . '|' . ($it['lokasi_tugas'] ?: '');
-                $byRegu[$rKey][] = $it;
-            }
-            foreach ($byRegu as $rKey => $items) {
-                [$rName, $kode, $lok] = explode('|', $rKey);
-                $tag = ($kode !== '' && $kode !== 'SK') ? " ({$kode} - {$lok})" : '';
+        foreach ($kantorGroups as $idxK => $g) {
+            $num = $idxK + 1;
+            $gNo = (int)$g['grup_hadir_no'];
+            $gNama = (string)$g['grup_hadir_nama'];
+            if ($gNo === 1) {
                 $lines[] = '';
-                $lines[] = "*Personil Team " . ucwords(strtolower($rName)) . "{$tag} :*";
-                foreach ($items as $i => $it) {
+                $lines[] = "*{$num}. {$gNama}*";
+                $byRegu = [];
+                foreach ($g['items'] as $it) {
+                    $rKey = ($it['nama_regu'] ?: 'TEAM') . '|' . ($it['kode_tugas'] ?: '') . '|' . ($it['lokasi_tugas'] ?: '');
+                    $byRegu[$rKey][] = $it;
+                }
+                foreach ($byRegu as $rKey => $items) {
+                    [$rName, $kode, $lok] = explode('|', $rKey);
+                    $cleanTeam = trim((string)preg_replace('/^(?:personil\s+)?(?:team|tim|regu|shift)\s+/iu', '', trim($rName)));
+                    if ($cleanTeam === '') {
+                        $cleanTeam = trim($rName) !== '' ? trim($rName) : 'Siaga';
+                    }
+                    $tag = '';
+                    if ($kode !== '' && $kode !== 'SK') {
+                        $tag = " ({$kode} - {$lok})";
+                    } elseif ($lok !== '') {
+                        $tag = " ({$lok})";
+                    }
+                    $lines[] = '';
+                    $lines[] = '*Personil Team ' . ucwords(strtolower($cleanTeam)) . "{$tag} :*";
+                    foreach ($items as $i => $it) {
+                        $lines[] = ($i + 1) . '. ' . $formatStatus($it);
+                    }
+                }
+            } else {
+                $reguNames = [];
+                foreach ($g['items'] as $it) {
+                    $rn = strtoupper(trim((string)($it['nama_regu'] ?? '')));
+                    if ($rn !== '' && $rn !== 'TAMBAHAN' && !preg_match('/^SHIFT\s*\d+$/i', $rn) && !in_array($rn, $reguNames, true)) {
+                        $reguNames[] = $rn;
+                    }
+                }
+                $headerSuffix = !empty($reguNames) ? (' (' . implode(', ', $reguNames) . ') :') : '';
+                $lines[] = '';
+                $lines[] = "*{$num}. {$gNama}{$headerSuffix}*";
+                foreach ($g['items'] as $i => $it) {
                     $lines[] = ($i + 1) . '. ' . $formatStatus($it);
                 }
             }
         }
 
-        // Grup 2..7: KN. SAR Pacitan, Kolaka & RB 307, Bau-Bau & RB 210, Wakatobi, Konawe Utara, USS Muna
-        foreach ($groupsByNo as $gNo => $g) {
-            if ($gNo <= 1) continue;
-            $included = array_values(array_filter($g['items'], static fn(array $x): bool => (bool)$x['is_included']));
-            if (empty($included)) continue;
-
-            $reguNames = [];
-            foreach ($included as $it) {
-                $rn = strtoupper((string)($it['nama_regu'] ?? ''));
-                if ($rn !== '' && $rn !== 'TAMBAHAN' && !in_array($rn, $reguNames, true)) {
-                    $reguNames[] = $rn;
+        // II. POS SAR
+        if (!empty($posGroups)) {
+            $lines[] = '';
+            $lines[] = '*II. POS SAR*';
+            foreach ($posGroups as $idxP => $g) {
+                $num = $idxP + 1;
+                $lines[] = '';
+                $lines[] = "*{$num}. " . (string)$g['grup_hadir_nama'] . '*';
+                foreach ($g['items'] as $i => $it) {
+                    $lines[] = ($i + 1) . '. ' . $formatStatus($it);
                 }
             }
-            $headerSuffix = ($gNo === 2 && !empty($reguNames)) ? (' ' . implode(',', $reguNames) . ' :') : '';
+        }
+
+        // III. UNIT SIAGA SAR
+        if (!empty($unitGroups)) {
             $lines[] = '';
-            $lines[] = '*' . $gNo . '.' . (string)$g['grup_hadir_nama'] . $headerSuffix . '*';
-            foreach ($included as $i => $it) {
-                $lines[] = ($i + 1) . '. ' . $formatStatus($it);
+            $lines[] = '*III. UNIT SIAGA SAR*';
+            foreach ($unitGroups as $idxU => $g) {
+                $num = $idxU + 1;
+                $lines[] = '';
+                $lines[] = "*{$num}. " . (string)$g['grup_hadir_nama'] . '*';
+                foreach ($g['items'] as $i => $it) {
+                    $lines[] = ($i + 1) . '. ' . $formatStatus($it);
+                }
             }
         }
 

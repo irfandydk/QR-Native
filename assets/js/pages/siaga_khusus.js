@@ -174,7 +174,24 @@
             return;
         }
 
-        box.innerHTML = groups.map((g) => {
+        const inferCategory = (g) => {
+            if (g.kategori) return String(g.kategori).toUpperCase();
+            const no = Number(g.grup_hadir_no || 0);
+            const nm = String(g.grup_hadir_nama || '').toLowerCase();
+            if (no === 0) return 'KANTOR';
+            if (nm.includes('unit siaga') || /\buss\b/i.test(nm)) return 'UNIT';
+            if (/\bpos\s+sar\b|\bpos\b/i.test(nm)) return 'POS';
+            if (no === 1 || no === 2 || nm.includes('kantor') || nm.includes('kpp') || nm.includes('pacitan')) return 'KANTOR';
+            return no === 7 ? 'UNIT' : 'POS';
+        };
+
+        const catDefs = [
+            { key: 'KANTOR', label: 'I. Kantor SAR', badge: 'bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300' },
+            { key: 'POS', label: 'II. Pos SAR', badge: 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300' },
+            { key: 'UNIT', label: 'III. Unit Siaga SAR', badge: 'bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300' },
+        ];
+
+        const renderGroupCard = (g, displayNo) => {
             const rows = (g.items || []).map((it, idx) => `
                 <tr class="sk-att-row"
                     data-grup="${g.grup_hadir_no}"
@@ -205,10 +222,14 @@
                 ? `<div class="flex flex-wrap gap-2">${reguSet.map((rn) => `<button type="button" class="sk-btn-toggle-regu px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-700 text-[10px] font-bold cursor-pointer" data-grup="1" data-regu="${esc(rn)}">Toggle ${esc(rn)}</button>`).join('')}</div>`
                 : '';
 
+            const titleText = g.grup_hadir_no === 0
+                ? 'Pengawas, Humas &amp; Pilot Drone'
+                : `${displayNo}. ${esc(g.grup_hadir_nama)}`;
+
             return `<div class="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
                 <div class="bg-slate-100 dark:bg-slate-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                     <div class="font-bold text-slate-800 dark:text-slate-100">
-                        ${g.grup_hadir_no === 0 ? 'Pengawas, Humas &amp; Pilot Drone' : `${g.grup_hadir_no}. ${esc(g.grup_hadir_nama)}`}
+                        ${titleText}
                         <span class="ml-1.5 text-[10px] font-normal text-slate-500">(${(g.items || []).length} personil)</span>
                     </div>
                     ${reguToggles}
@@ -228,7 +249,22 @@
                     </table>
                 </div>
             </div>`;
-        }).join('');
+        };
+
+        box.innerHTML = catDefs.map((cat) => {
+            const catGroups = groups.filter((g) => inferCategory(g) === cat.key);
+            if (!catGroups.length) return '';
+            const totalPers = catGroups.reduce((acc, g) => acc + (g.items || []).length, 0);
+            let subNo = 0;
+            const cardsHtml = catGroups.map((g) => renderGroupCard(g, g.grup_hadir_no === 0 ? 0 : ++subNo)).join('');
+            return `<div class="space-y-2">
+                <div class="flex items-center gap-2 pt-1">
+                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wide ${cat.badge}">${esc(cat.label)}</span>
+                    <span class="text-[11px] text-slate-500 dark:text-slate-400">${totalPers} personil</span>
+                </div>
+                ${cardsHtml}
+            </div>`;
+        }).filter(Boolean).join('');
 
         box.querySelectorAll('.sk-btn-toggle-regu').forEach((btn) => {
             btn.addEventListener('click', () => {
