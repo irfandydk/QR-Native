@@ -1,0 +1,583 @@
+<?php
+/**
+ * QR-SAR - REST API Controller Modul Siaga SAR Khusus
+ */
+
+declare(strict_types=1);
+
+class SiagaKhususApiController extends BaseApiController {
+    public static function handle(string $path, string $method, array $input): bool {
+        if ($path === '/siaga-khusus/dashboard' && $method === 'GET') {
+            self::dashboard();
+            return true;
+        }
+        if ($path === '/siaga-khusus/periode' && $method === 'POST') {
+            self::savePeriode($input);
+            return true;
+        }
+        if ($path === '/siaga-khusus/posko' && $method === 'POST') {
+            self::savePosko($input);
+            return true;
+        }
+        if (preg_match('#^/siaga-khusus/posko/(\d+)$#', $path, $m) && $method === 'DELETE') {
+            self::deletePosko((int)$m[1]);
+            return true;
+        }
+        if ($path === '/siaga-khusus/parse-wa' && $method === 'POST') {
+            self::parseWa($input);
+            return true;
+        }
+        if ($path === '/siaga-khusus/laporan' && $method === 'POST') {
+            self::saveLaporan($input);
+            return true;
+        }
+        if (preg_match('#^/siaga-khusus/laporan/(\d+)$#', $path, $m) && $method === 'DELETE') {
+            self::deleteLaporan((int)$m[1]);
+            return true;
+        }
+        if ($path === '/siaga-khusus/laporan/copy-prev' && $method === 'POST') {
+            self::copyPrev($input);
+            return true;
+        }
+        if ($path === '/siaga-khusus/upload-kolase' && $method === 'POST') {
+            self::uploadKolase();
+            return true;
+        }
+        if ($path === '/siaga-khusus/studio-kolase' && $method === 'GET') {
+            self::studioKolase();
+            return true;
+        }
+        if ($path === '/siaga-khusus/dokumen/draft' && $method === 'POST') {
+            self::saveDraft($input);
+            return true;
+        }
+        if ($path === '/siaga-khusus/dokumen/dokumentasi' && $method === 'POST') {
+            self::manageDokumenDokumentasi($input);
+            return true;
+        }
+        if ($path === '/siaga-khusus/dokumen/publish' && $method === 'POST') {
+            self::publishDokumen($input);
+            return true;
+        }
+        if (preg_match('#^/siaga-khusus/dokumen/(\d+)$#', $path, $m) && $method === 'DELETE') {
+            self::deletePublishedDokumen((int)$m[1]);
+            return true;
+        }
+        if ($path === '/siaga-khusus/kehadiran' && $method === 'GET') {
+            self::getKehadiran();
+            return true;
+        }
+        if ($path === '/siaga-khusus/kehadiran' && $method === 'POST') {
+            self::saveKehadiran($input);
+            return true;
+        }
+        if ($path === '/siaga-khusus/jadwal' && $method === 'GET') {
+            self::getJadwal();
+            return true;
+        }
+        if ($path === '/siaga-khusus/jadwal/seed-nataru' && $method === 'POST') {
+            self::seedNataru($input);
+            return true;
+        }
+        if ($path === '/siaga-khusus/jadwal/regu' && $method === 'POST') {
+            self::saveRegu($input);
+            return true;
+        }
+        if (preg_match('#^/siaga-khusus/jadwal/regu/(\d+)$#', $path, $m) && $method === 'DELETE') {
+            self::deleteRegu((int)$m[1]);
+            return true;
+        }
+        if ($path === '/siaga-khusus/jadwal/cells' && $method === 'POST') {
+            self::saveJadwalCells($input);
+            return true;
+        }
+        if ($path === '/siaga-khusus/jadwal/import-ai' && $method === 'POST') {
+            self::importJadwalAi($input);
+            return true;
+        }
+        return false;
+    }
+
+    private static function dashboard(): void {
+        self::requireAuth();
+        $idPeriode = (int)($_GET['id_periode'] ?? 0);
+        $tanggal = trim((string)($_GET['tanggal'] ?? date('Y-m-d')));
+        $periode = SiagaKhususModel::getPeriodeById($idPeriode);
+        if (!$periode) {
+            self::error('Periode tidak ditemukan.', 404);
+        }
+        $poskos = SiagaKhususModel::getPoskos($idPeriode, true);
+        $allLaporan = SiagaKhususModel::getLaporanByTanggal($idPeriode, $tanggal);
+        $waGabungan = SiagaKhususComposerService::formatWaGabungan($periode, $tanggal, $poskos, $allLaporan);
+        $doc = SiagaKhususComposerService::resolveDocument($idPeriode, $tanggal);
+        $terbit = SiagaKhususDokumenModel::getLatestTerbit($idPeriode, $tanggal);
+
+        $waUnits = [];
+        foreach ($allLaporan as $lap) {
+            foreach ($poskos as $p) {
+                if ((int)$p['id_posko'] === (int)$lap['id_posko']) {
+                    $waUnits[(int)$lap['id_laporan']] = SiagaKhususComposerService::formatWaUnit($periode, $p, $lap);
+                    break;
+                }
+            }
+        }
+
+        self::json([
+            'periode' => $periode,
+            'tanggal' => $tanggal,
+            'label_hari' => SiagaKhususComposerService::hitungLabelHari($tanggal, $periode['tanggal_puncak'] ?? null, (string)$periode['tanggal_mulai']),
+            'poskos' => $poskos,
+            'laporan' => $allLaporan,
+            'wa_units' => $waUnits,
+            'wa_gabungan' => $waGabungan,
+            'doc_preview' => $doc,
+            'terbit' => $terbit ? ['versi' => (int)$terbit['versi'], 'token' => $terbit['token']] : null,
+        ]);
+    }
+
+    private static function savePeriode(array $input): void {
+        self::requireAuth();
+        try {
+            $user = AuthHelper::getCurrentUser();
+            $id = SiagaKhususModel::savePeriode($input, (string)($user['id'] ?? $user['username'] ?? ''));
+            self::json(['id_periode' => $id, 'periode' => SiagaKhususModel::getPeriodeById($id)]);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal menyimpan periode: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private static function savePosko(array $input): void {
+        self::requireAuth();
+        try {
+            $id = SiagaKhususModel::savePosko($input);
+            self::json(['id_posko' => $id]);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal menyimpan posko: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private static function deletePosko(int $idPosko): void {
+        self::requireAuth();
+        $ok = SiagaKhususModel::deletePosko($idPosko);
+        self::json(['deleted' => $ok]);
+    }
+
+    private static function parseWa(array $input): void {
+        self::requireAuth();
+        $rawText = trim((string)($input['raw_text'] ?? ''));
+        if ($rawText === '') {
+            self::error('Tempelkan teks laporan WA terlebih dahulu.', 400);
+        }
+        $idPeriode = (int)($input['id_periode'] ?? 0);
+        $mode = strtolower(trim((string)($input['mode'] ?? 'regex')));
+        $lockedPoskoId = !empty($input['locked_posko_id']) ? (int)$input['locked_posko_id'] : null;
+        $poskos = $idPeriode > 0 ? SiagaKhususModel::getPoskos($idPeriode, true) : [];
+
+        if ($mode === 'ai') {
+            self::checkAiRateLimit();
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+            $aiRes = AiHelper::parseSiagaKhususWa($rawText, $poskos, $lockedPoskoId);
+            self::json($aiRes);
+            return;
+        }
+
+        $parsed = SiagaKhususWaParserService::parse($rawText, $poskos);
+        if ($lockedPoskoId !== null && $lockedPoskoId > 0) {
+            $parsed['matched_posko_id'] = $lockedPoskoId;
+        }
+        self::json([
+            'parsed' => $parsed,
+            'engine' => 'regex',
+            'provider_label' => 'Parser Lokal (Regex)',
+            'model' => '',
+            'notice' => '',
+        ]);
+    }
+
+    private static function saveLaporan(array $input): void {
+        self::requireAuth();
+        try {
+            $user = AuthHelper::getCurrentUser();
+            $id = SiagaKhususModel::saveLaporan($input, (string)($user['id'] ?? $user['username'] ?? ''));
+            $laporan = SiagaKhususModel::getLaporanById($id);
+            $periode = SiagaKhususModel::getPeriodeById((int)$laporan['id_periode']);
+            $poskos = SiagaKhususModel::getPoskos((int)$laporan['id_periode'], true);
+            $waUnit = '';
+            foreach ($poskos as $p) {
+                if ((int)$p['id_posko'] === (int)$laporan['id_posko']) {
+                    $waUnit = SiagaKhususComposerService::formatWaUnit($periode, $p, $laporan);
+                    break;
+                }
+            }
+            // Sinkronisasi otomatis status kehadiran dari daftar personil laporan shift (mis. sakit/cuti/izin)
+            $kehadiranSync = [];
+            if (is_array($input['personil_kehadiran'] ?? null) && !empty($input['personil_kehadiran'])) {
+                $kehadiranSync = $input['personil_kehadiran'];
+            } else {
+                foreach (($laporan['personil_nama'] ?? []) as $nmRaw) {
+                    $nmRaw = trim((string)$nmRaw);
+                    if ($nmRaw === '') continue;
+                    $st = 'HADIR';
+                    $ket = '';
+                    $nm = $nmRaw;
+                    if (preg_match('/^(.*?)\s*\(([^)]+)\)\s*$/u', $nmRaw, $sm)) {
+                        $nm = trim($sm[1]);
+                        $note = strtolower(trim($sm[2]));
+                        $ket = trim($sm[2]);
+                        if (str_contains($note, 'sakit')) $st = 'SAKIT';
+                        elseif (str_contains($note, 'cuti')) $st = 'CUTI';
+                        elseif (str_contains($note, 'izin') || str_contains($note, 'ijin')) $st = 'IZIN';
+                        elseif (str_contains($note, 'dinas') || $note === 'dl') $st = 'DINAS_LUAR';
+                    }
+                    $kehadiranSync[] = ['nama' => $nm, 'status' => $st, 'keterangan' => $ket];
+                }
+            }
+            if (!empty($kehadiranSync) && class_exists('SiagaKhususJadwalService')) {
+                try {
+                    SiagaKhususJadwalService::syncAttendanceFromLaporan(
+                        (int)$laporan['id_periode'],
+                        (int)$laporan['id_posko'],
+                        (string)$laporan['tanggal'],
+                        $kehadiranSync
+                    );
+                } catch (Throwable) {
+                    // Non-fatal: jangan gagalkan penyimpanan laporan shift bila roster belum diisi
+                }
+            }
+
+            if (class_exists('AuditHelper')) {
+                AuditHelper::log('SIAGA_KHUSUS_SAVE', "Menyimpan laporan shift Siaga Khusus #{$id} ({$laporan['tanggal']})", 'SiagaKhususLaporan', (string)$id);
+            }
+            self::json(['id_laporan' => $id, 'laporan' => $laporan, 'wa_unit' => $waUnit]);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal menyimpan laporan shift: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private static function deleteLaporan(int $idLaporan): void {
+        self::requireAuth();
+        $ok = SiagaKhususModel::deleteLaporan($idLaporan);
+        self::json(['deleted' => $ok]);
+    }
+
+    private static function copyPrev(array $input): void {
+        self::requireAuth();
+        $idPeriode = (int)($input['id_periode'] ?? 0);
+        $idPosko = (int)($input['id_posko'] ?? 0);
+        $tanggal = trim((string)($input['tanggal'] ?? date('Y-m-d')));
+        $prev = SiagaKhususModel::getLatestPreviousLaporan($idPeriode, $idPosko, $tanggal);
+        if (!$prev) {
+            self::error('Belum ada laporan hari sebelumnya untuk posko ini.', 404);
+        }
+        self::json(['laporan' => $prev]);
+    }
+
+    private static function uploadKolase(): void {
+        self::requireAuth();
+        try {
+            if (!isset($_FILES['file']) || !is_array($_FILES['file'])) {
+                throw new InvalidArgumentException('Berkas gambar kolase (field file) wajib diunggah.');
+            }
+            $saved = SiagaKhususModel::storeKolaseUpload($_FILES['file']);
+            self::json(['file' => $saved]);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal mengunggah kolase: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private static function studioKolase(): void {
+        self::requireAuth();
+        self::json(['items' => SiagaKhususModel::getStudioDokumentasiOptions(null)]);
+    }
+
+    private static function manageDokumenDokumentasi(array $input): void {
+        self::requireAuth();
+        try {
+            $user = AuthHelper::getCurrentUser();
+            $userId = (string)($user['id'] ?? $user['username'] ?? '');
+            $idPeriode = (int)($input['id_periode'] ?? 0);
+            $tanggal = trim((string)($input['tanggal'] ?? ''));
+            $idPosko = (int)($input['id_posko'] ?? 0);
+            $idLaporan = !empty($input['id_laporan']) ? (int)$input['id_laporan'] : null;
+            $op = strtolower(trim((string)($input['op'] ?? 'attach')));
+
+            $res = SiagaKhususModel::manageLaporanDokumentasi(
+                $idPeriode,
+                $tanggal,
+                $idPosko,
+                $idLaporan,
+                $op,
+                [
+                    'path' => (string)($input['path'] ?? ''),
+                    'lokasi' => $input['lokasi'] ?? '',
+                    'judul' => $input['judul'] ?? '',
+                    'source' => (string)($input['source'] ?? 'upload'),
+                ],
+                $userId
+            );
+
+            if (class_exists('AuditHelper')) {
+                AuditHelper::log('SIAGA_KHUSUS_DOK_MEDIA', "Aksi dokumentasi '{$op}' pada shift #{$res['id_laporan']} posko #{$idPosko} ({$tanggal})", 'SiagaKhususLaporan', (string)$res['id_laporan']);
+            }
+
+            $doc = SiagaKhususComposerService::resolveDocument($idPeriode, $tanggal);
+            self::json([
+                'id_laporan' => $res['id_laporan'],
+                'id_posko' => $res['id_posko'],
+                'dokumentasi' => $res['dokumentasi'],
+                'bagian_d' => $doc['bagian_d'] ?? [],
+            ]);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal memperbarui dokumentasi dokumen: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private static function saveDraft(array $input): void {
+        self::requireAuth();
+        try {
+            $user = AuthHelper::getCurrentUser();
+            $userId = (string)($user['id'] ?? $user['username'] ?? '');
+            $idPeriode = (int)($input['id_periode'] ?? 0);
+            $tanggal = trim((string)($input['tanggal'] ?? ''));
+            $expectedRev = (int)($input['rev'] ?? 0);
+            if ($idPeriode <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal)) {
+                throw new InvalidArgumentException('Parameter periode/tanggal tidak valid.');
+            }
+
+            $syncedPoskos = [];
+            $waGabungan = null;
+            if (!empty($input['inline_edits']) && is_array($input['inline_edits'])) {
+                $syncRes = SiagaKhususComposerService::applyInlineDocumentEdits($idPeriode, $tanggal, $input['inline_edits'], $userId);
+                $syncedPoskos = $syncRes['synced_posko_ids'];
+                $waGabungan = $syncRes['wa_gabungan'];
+            }
+
+            $patch = [
+                'sections' => is_array($input['sections'] ?? null) ? $input['sections'] : [],
+                'siaga_khusus_map' => is_array($input['siaga_khusus_map'] ?? null) ? $input['siaga_khusus_map'] : [],
+            ];
+            if (array_key_exists('styles', $input) && is_array($input['styles'])) {
+                $patch['styles'] = $input['styles'];
+            }
+            $newRev = SiagaKhususDokumenModel::saveDraft($idPeriode, $tanggal, $patch, $expectedRev);
+            if ($newRev === null) {
+                self::error('Draf telah diperbarui sesi lain. Muat ulang halaman sebelum menyimpan.', 409, 'DRAFT_CONFLICT');
+            }
+            self::json([
+                'rev' => $newRev,
+                'synced_poskos' => $syncedPoskos,
+                'wa_gabungan' => $waGabungan,
+            ]);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal menyimpan draf dokumen: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private static function getKehadiran(): void {
+        self::requireAuth();
+        $idPeriode = (int)($_GET['id_periode'] ?? 0);
+        $tanggal = trim((string)($_GET['tanggal'] ?? date('Y-m-d')));
+        $periode = SiagaKhususModel::getPeriodeById($idPeriode);
+        if (!$periode) {
+            self::error('Periode tidak ditemukan.', 404);
+        }
+        $daily = SiagaKhususJadwalService::getDailyAttendance($idPeriode, $tanggal);
+        $wa = SiagaKhususJadwalService::formatWaKehadiran($periode, $tanggal, $daily);
+        self::json(['kehadiran' => $daily, 'wa_kehadiran' => $wa]);
+    }
+
+    private static function saveKehadiran(array $input): void {
+        self::requireAuth();
+        try {
+            $idPeriode = (int)($input['id_periode'] ?? 0);
+            $tanggal = trim((string)($input['tanggal'] ?? ''));
+            $items = is_array($input['items'] ?? null) ? $input['items'] : [];
+            $periode = SiagaKhususModel::getPeriodeById($idPeriode);
+            if (!$periode) {
+                self::error('Periode tidak ditemukan.', 404);
+            }
+            $saved = SiagaKhususJadwalService::saveAttendanceBulk($idPeriode, $tanggal, $items);
+            $daily = SiagaKhususJadwalService::getDailyAttendance($idPeriode, $tanggal);
+            $wa = SiagaKhususJadwalService::formatWaKehadiran($periode, $tanggal, $daily);
+            self::json(['saved' => $saved, 'kehadiran' => $daily, 'wa_kehadiran' => $wa]);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal menyimpan daftar hadir: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private static function getJadwal(): void {
+        self::requireAuth();
+        $idPeriode = (int)($_GET['id_periode'] ?? 0);
+        if ($idPeriode <= 0) {
+            self::error('Periode tidak valid.', 400);
+        }
+        self::json(SiagaKhususJadwalService::getJadwalMatrix($idPeriode));
+    }
+
+    private static function seedNataru(array $input): void {
+        self::requireAuth();
+        try {
+            $idPeriode = (int)($input['id_periode'] ?? 0);
+            $overwrite = !empty($input['overwrite']);
+            $res = SiagaKhususJadwalService::seedNataru2026Preset($idPeriode, $overwrite);
+            self::json($res);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal memuat preset jadwal: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private static function saveRegu(array $input): void {
+        self::requireAuth();
+        try {
+            $id = SiagaKhususJadwalService::saveRegu($input);
+            self::json(['id_regu' => $id]);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal menyimpan regu: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private static function deleteRegu(int $idRegu): void {
+        self::requireAuth();
+        $ok = SiagaKhususJadwalService::deleteRegu($idRegu);
+        self::json(['deleted' => $ok]);
+    }
+
+    private static function saveJadwalCells(array $input): void {
+        self::requireAuth();
+        try {
+            $idPeriode = (int)($input['id_periode'] ?? 0);
+            $cells = is_array($input['cells'] ?? null) ? $input['cells'] : [];
+            if ($idPeriode <= 0) {
+                throw new InvalidArgumentException('Periode tidak valid.');
+            }
+            $count = SiagaKhususJadwalService::saveJadwalCells($idPeriode, $cells);
+            self::json(['saved' => $count]);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal menyimpan matriks jadwal: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private static function importJadwalAi(array $input): void {
+        self::requireAuth();
+        self::checkAiRateLimit();
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+        try {
+            $idPeriode = (int)($input['id_periode'] ?? ($_POST['id_periode'] ?? 0));
+            if ($idPeriode <= 0) {
+                throw new InvalidArgumentException('Periode tidak valid.');
+            }
+            $rawText = trim((string)($input['raw_text'] ?? ($_POST['raw_text'] ?? '')));
+            $apply = !empty($input['apply'] ?? ($_POST['apply'] ?? false));
+            $replace = !empty($input['replace'] ?? ($_POST['replace'] ?? false));
+
+            $pdfBytes = null;
+            if (isset($_FILES['file']) && is_array($_FILES['file']) && (int)($_FILES['file']['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+                $size = (int)($_FILES['file']['size'] ?? 0);
+                if ($size <= 0 || $size > 10 * 1024 * 1024) {
+                    throw new InvalidArgumentException('Ukuran berkas PDF jadwal maksimal 10 MB.');
+                }
+                $tmp = (string)$_FILES['file']['tmp_name'];
+                $finfo = new finfo(FILEINFO_MIME_TYPE);
+                $mime = (string)$finfo->file($tmp);
+                if ($mime !== 'application/pdf') {
+                    throw new InvalidArgumentException('Berkas jadwal harus berformat PDF.');
+                }
+                $pdfBytes = (string)file_get_contents($tmp);
+            }
+
+            $poskos = SiagaKhususModel::getPoskos($idPeriode, false);
+            $aiRes = AiHelper::parseSiagaKhususJadwal($rawText, $pdfBytes, $poskos);
+            if (empty($aiRes['success'])) {
+                self::error((string)($aiRes['error'] ?? 'Gagal mengekstrak jadwal dengan AI.'), 422);
+            }
+
+            $result = [
+                'parsed' => $aiRes['data'],
+                'provider_label' => $aiRes['provider_label'] ?? 'AI',
+                'model' => $aiRes['model'] ?? '',
+            ];
+            if ($apply) {
+                $result['applied'] = SiagaKhususJadwalService::applyImportedSchedule($idPeriode, $aiRes['data'], $replace);
+            }
+            self::json($result);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal mengimpor jadwal via AI: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private static function deletePublishedDokumen(int $idDokumen): void {
+        self::requireAuth();
+        try {
+            $res = SiagaKhususDokumenModel::deletePublishedVersion($idDokumen);
+            if ($res === null) {
+                self::error('Dokumen terbit tidak ditemukan atau sudah dihapus.', 404);
+            }
+            if (class_exists('AuditHelper')) {
+                AuditHelper::log(
+                    'SIAGA_KHUSUS_DOC_DELETE',
+                    "Menghapus dokumen terbit Siaga Khusus {$res['tanggal']} v{$res['versi']} (token: {$res['token']})",
+                    'SiagaKhususDokumen',
+                    (string)$res['token']
+                );
+            }
+            self::json(['deleted' => $res]);
+        } catch (Throwable $e) {
+            self::error('Gagal menghapus dokumen terbit: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private static function publishDokumen(array $input): void {
+        self::requireAuth();
+        $user = AuthHelper::getCurrentUser();
+        $userId = (string)($user['id'] ?? $user['username'] ?? '');
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+        try {
+            $idPeriode = (int)($input['id_periode'] ?? 0);
+            $tanggal = trim((string)($input['tanggal'] ?? ''));
+            $expectedRev = (int)($input['rev'] ?? 0);
+            if ($idPeriode <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal)) {
+                throw new InvalidArgumentException('Parameter periode/tanggal tidak valid.');
+            }
+            $res = SiagaKhususPublisherService::publish($idPeriode, $tanggal, $userId, $expectedRev);
+            if ($res === null) {
+                self::error('Draf berubah sebelum diterbitkan. Muat ulang halaman lalu coba kembali.', 409, 'PUBLISH_CONFLICT');
+            }
+            if (class_exists('AuditHelper')) {
+                AuditHelper::log('SIAGA_KHUSUS_PUBLISH', "Menerbitkan Laporan Harian Siaga Khusus {$tanggal} v{$res['versi']} (token: {$res['token']})", 'SiagaKhususDokumen', $res['token']);
+            }
+            self::json(['published' => $res]);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal menerbitkan dokumen: ' . $e->getMessage(), 500);
+        }
+    }
+}

@@ -32,6 +32,8 @@ class Router {
         '/dokumentasi' => 'dokumentasi.php',
         '/dokumentasi/create' => 'dokumentasi.php',
         '/dokumentasi/edit' => 'dokumentasi.php',
+        '/siaga-khusus' => 'siaga_khusus.php',
+        '/siaga_khusus' => 'siaga_khusus.php',
         '/gis' => 'gis.php',
         '/master' => 'master.php',
         '/admin' => 'admin.php',

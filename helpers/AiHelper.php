@@ -874,4 +874,217 @@ INSTRUCTION;
         }
         return "{$providerName} mengembalikan HTTP {$httpCode}" . ($apiMsg !== '' ? ': ' . mb_substr($apiMsg, 0, 160, 'UTF-8') : '.');
     }
+
+    /**
+     * Ringkasan status ketersediaan API Key AI (tanpa membocorkan rahasia) untuk badge UI.
+     */
+    public static function hasConfiguredAi(): array {
+        $plan = self::resolvePlan();
+        if (empty($plan)) {
+            return ['configured' => false, 'provider' => '', 'provider_label' => '', 'model' => ''];
+        }
+        $first = $plan[0];
+        return [
+            'configured' => true,
+            'provider' => (string)($first['provider'] ?? ''),
+            'provider_label' => (string)($first['provider_label'] ?? ''),
+            'model' => (string)($first['model'] ?? ''),
+        ];
+    }
+
+    /**
+     * Smart Parse AI untuk laporan WA Siaga SAR Khusus (Gemini/DeepSeek + fallback regex otomatis).
+     */
+    public static function parseSiagaKhususWa(string $rawText, array $poskos = [], ?int $lockedPoskoId = null): array {
+        $regexParsed = SiagaKhususWaParserService::parse($rawText, $poskos);
+        if ($lockedPoskoId !== null && $lockedPoskoId > 0) {
+            $regexParsed['matched_posko_id'] = $lockedPoskoId;
+        }
+
+        $plan = self::resolvePlan();
+        if (empty($plan)) {
+            return [
+                'parsed' => $regexParsed,
+                'engine' => 'regex_fallback',
+                'provider_label' => 'Parser Lokal (Regex)',
+                'model' => '',
+                'notice' => 'API Key AI belum dikonfigurasi di Pengaturan; menggunakan parser lokal.',
+            ];
+        }
+
+        $poskoCatalog = array_map(static fn(array $p): array => [
+            'id_posko' => (int)$p['id_posko'],
+            'nama_unit_wa' => (string)($p['nama_unit_wa'] ?? ''),
+            'lokasi_default' => (string)($p['lokasi_default'] ?? ''),
+            'tipe_update' => (string)($p['tipe_update'] ?? 'pelabuhan'),
+        ], $poskos);
+
+        $sysPrompt = "Anda adalah parser data operasional Basarnas KPP Kelas A Kendari. "
+            . "Ekstrak teks laporan WhatsApp Siaga SAR Khusus menjadi JSON MURNI tanpa markdown atau teks pengantar.\n"
+            . "ATURAN KRITIS:\n"
+            . "1. matched_posko_id WAJIB dipilih berdasarkan NAMA UNIT PELAPOR di header/judul/Tempat, "
+            . "JANGAN PERNAH salah memilih posko karena kota tujuan kapal/pesawat (misal laporan KN. SAR Pacitan berisi 'Tujuan: Raha-Bau' tetap milik KN. SAR Pacitan!).\n"
+            . "2. Jika locked_posko_id diberikan (>0), gunakan tepat nilai itu untuk matched_posko_id.\n"
+            . "3. update_mode salah satu dari: bandara, pelabuhan, terminal.\n"
+            . "4. Deteksi status kehadiran pada nama personil seperti (sakit), (cuti), (izin), (dl) ke field personil_kehadiran dengan status HURUF BESAR: HADIR, SAKIT, CUTI, IZIN, DINAS_LUAR, TIDAK_HADIR.\n"
+            . "5. Format keluaran JSON wajib persis seperti skema:\n"
+            . '{"matched_posko_id":int|null,"tanggal":"YYYY-MM-DD"|null,"tempat":"","waktu_mulai":"08.00","waktu_selesai":"16.00",'
+            . '"timeline":[{"jam":"08.00","uraian":""}],"potensi":[{"instansi":"","jumlah":0}],'
+            . '"personil_regu":"","personil_nama":[""],"personil_kehadiran":[{"nama":"","status":"HADIR","keterangan":""}],'
+            . '"update_mode":"pelabuhan","update":{"kedatangan_pesawat":"","kedatangan_penumpang":"","keberangkatan_pesawat":"","keberangkatan_penumpang":"","extra_pesawat":"","extra_penumpang":"","narasi":"","kapal":[{"nama":"","status":"Berangkat","jam":"","rute":"","naik":"","turun":"","lanjut":"","kendaraan":""}],"catatan":""},'
+            . '"alut":[{"nama":"","jumlah":1,"satuan":"Unit"}],"cuaca":"Cerah","hasil_kegiatan":"","kondisi_kesehatan":"Personil PAM dalam keadaan baik dan sehat."}';
+
+        $userPrompt = "Daftar Posko Resmi:\n" . json_encode($poskoCatalog, JSON_UNESCAPED_UNICODE)
+            . "\nlocked_posko_id: " . ($lockedPoskoId && $lockedPoskoId > 0 ? $lockedPoskoId : 'null')
+            . "\n\nTeks WA:\n" . $rawText;
+
+        $aiRes = self::callConfiguredAi($sysPrompt, $userPrompt, $plan);
+        if (!$aiRes || empty($aiRes['text'])) {
+            return [
+                'parsed' => $regexParsed,
+                'engine' => 'regex_fallback',
+                'provider_label' => 'Fallback Regex',
+                'model' => '',
+                'notice' => 'Layanan AI sedang tidak merespons; hasil diisi menggunakan parser lokal.',
+            ];
+        }
+
+        $clean = (string)preg_replace('/<think>.*?<\/think>\s*/is', '', (string)$aiRes['text']);
+        $clean = trim((string)preg_replace('/^```(?:json)?\s*|\s*```$/im', '', $clean));
+        $decoded = json_decode($clean, true);
+        if (!is_array($decoded)) {
+            if (preg_match('/\{[\s\S]*\}/', $clean, $jm)) {
+                $decoded = json_decode($jm[0], true);
+            }
+        }
+        if (!is_array($decoded)) {
+            return [
+                'parsed' => $regexParsed,
+                'engine' => 'regex_fallback',
+                'provider_label' => 'Fallback Regex',
+                'model' => (string)($aiRes['model'] ?? ''),
+                'notice' => 'Format JSON dari AI tidak terbaca; menggunakan parser lokal.',
+            ];
+        }
+
+        $merged = array_merge($regexParsed, array_intersect_key($decoded, $regexParsed));
+        if ($lockedPoskoId !== null && $lockedPoskoId > 0) {
+            $merged['matched_posko_id'] = $lockedPoskoId;
+        }
+        $merged['update_mode'] = in_array($merged['update_mode'] ?? '', ['bandara', 'pelabuhan', 'terminal'], true)
+            ? $merged['update_mode']
+            : ($regexParsed['update_mode'] ?? 'pelabuhan');
+        $merged['update'] = is_array($merged['update'] ?? null) ? $merged['update'] : $regexParsed['update'];
+        $merged['timeline'] = is_array($merged['timeline'] ?? null) ? $merged['timeline'] : $regexParsed['timeline'];
+        $merged['potensi'] = is_array($merged['potensi'] ?? null) ? $merged['potensi'] : $regexParsed['potensi'];
+        $merged['alut'] = is_array($merged['alut'] ?? null) ? $merged['alut'] : $regexParsed['alut'];
+        $merged['personil_nama'] = is_array($merged['personil_nama'] ?? null) ? $merged['personil_nama'] : $regexParsed['personil_nama'];
+        $merged['personil_kehadiran'] = is_array($merged['personil_kehadiran'] ?? null) ? $merged['personil_kehadiran'] : $regexParsed['personil_kehadiran'];
+
+        return [
+            'parsed' => $merged,
+            'engine' => 'ai',
+            'provider_label' => (string)($aiRes['provider_label'] ?? 'AI'),
+            'model' => (string)($aiRes['model'] ?? ''),
+            'notice' => !empty($aiRes['used_fallback']) ? 'Menggunakan API Key AI cadangan.' : '',
+        ];
+    }
+
+    /**
+     * Impor Jadwal Siaga SAR Khusus (PDF atau teks tabel) memakai AI untuk periode mendatang.
+     */
+    public static function parseSiagaKhususJadwal(string $rawText, ?string $pdfBytes = null, array $poskos = []): array {
+        $plan = self::resolvePlan();
+        if (empty($plan)) {
+            return ['success' => false, 'error' => 'API Key AI belum dikonfigurasi di menu Pengaturan > AI.'];
+        }
+
+        $extractedText = trim($rawText);
+        $sysPrompt = "Anda adalah ekstraktor jadwal piket Siaga SAR Khusus Basarnas. "
+            . "Ubah data jadwal (PDF atau teks tabel) menjadi JSON MURNI tanpa markdown:\n"
+            . '{"regus":[{"grup_hadir_no":1,"grup_hadir_nama":"Kantor SAR Kendari","sub_satuan":"KPP Kendari","nama_regu":"ALFA",'
+            . '"anggota":[{"nama":"","peran":""}],"jadwal":[{"tanggal":"YYYY-MM-DD","kode_tugas":"SK1"}]}]}' . "\n"
+            . "Pemetaan grup_hadir_no resmi: 0=Pengawas/Humas/Pilot Drone, 1=Kantor SAR Kendari, 2=KN SAR Pacitan, "
+            . "3=Pos SAR Kolaka dan ABK RB 307, 4=Pos SAR BauBau dan RB 210, 5=Pos SAR Wakatobi, 6=Pos SAR Konawe Utara, 7=Unit Siaga SAR Muna.";
+
+        // Jika PDF diunggah dan ada key Gemini, kirim inlineData PDF langsung; jika tidak, fallback ke pdftotext jika ada.
+        if ($pdfBytes !== null && $pdfBytes !== '') {
+            foreach ($plan as $entry) {
+                if (strtolower((string)($entry['provider'] ?? '')) === 'gemini' && !empty($entry['api_key'])) {
+                    $model = trim((string)($entry['model'] ?? '')) ?: 'gemini-2.5-flash';
+                    $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent';
+                    $payload = [
+                        'systemInstruction' => ['parts' => [['text' => $sysPrompt]]],
+                        'contents' => [['role' => 'user', 'parts' => [
+                            ['text' => 'Ekstrak seluruh regu, anggota, dan tanggal tugas (kode SK/SK1/SK2/SK3/SK4) dari PDF jadwal berikut. ' . ($extractedText !== '' ? "\nCatatan operator: {$extractedText}" : '')],
+                            ['inlineData' => ['mimeType' => 'application/pdf', 'data' => base64_encode($pdfBytes)]],
+                        ]]],
+                        'generationConfig' => ['temperature' => 0.1, 'maxOutputTokens' => 8192],
+                    ];
+                    $resp = self::requestJson('POST', $url, ['Content-Type: application/json', 'x-goog-api-key: ' . $entry['api_key']], $payload, 60);
+                    if ($resp['http_code'] === 200 && $resp['body'] !== '') {
+                        $data = json_decode($resp['body'], true);
+                        $txt = '';
+                        foreach (($data['candidates'][0]['content']['parts'] ?? []) as $pt) {
+                            if (is_array($pt) && !empty($pt['text']) && empty($pt['thought'])) {
+                                $txt .= (string)$pt['text'] . "\n";
+                            }
+                        }
+                        $parsed = self::decodeJsonBlock($txt);
+                        if (is_array($parsed) && !empty($parsed['regus'])) {
+                            return ['success' => true, 'data' => $parsed, 'provider_label' => 'Google Gemini (PDF)', 'model' => $model];
+                        }
+                    }
+                    break;
+                }
+            }
+
+            if ($extractedText === '') {
+                $tmpPdf = tempnam(sys_get_temp_dir(), 'sk_jad_');
+                if ($tmpPdf !== false) {
+                    @file_put_contents($tmpPdf, $pdfBytes);
+                    $pdftotext = trim((string)@shell_exec('command -v pdftotext 2>/dev/null'));
+                    if ($pdftotext !== '') {
+                        $extractedText = trim((string)@shell_exec(escapeshellarg($pdftotext) . ' ' . escapeshellarg($tmpPdf) . ' - 2>/dev/null'));
+                    }
+                    @unlink($tmpPdf);
+                }
+            }
+        }
+
+        if ($extractedText === '') {
+            return ['success' => false, 'error' => 'Teks jadwal kosong atau PDF tidak dapat dibaca otomatis (tambahkan API Key Gemini atau tempel teks/tabel jadwal).'];
+        }
+
+        $aiRes = self::callConfiguredAi($sysPrompt, "Teks/Tabel Jadwal:\n" . $extractedText, $plan);
+        if (!$aiRes || empty($aiRes['text'])) {
+            return ['success' => false, 'error' => 'Layanan AI gagal memproses jadwal.'];
+        }
+        $parsed = self::decodeJsonBlock((string)$aiRes['text']);
+        if (!is_array($parsed) || empty($parsed['regus'])) {
+            return ['success' => false, 'error' => 'AI tidak mengembalikan struktur jadwal regu yang valid.'];
+        }
+        return [
+            'success' => true,
+            'data' => $parsed,
+            'provider_label' => (string)($aiRes['provider_label'] ?? 'AI'),
+            'model' => (string)($aiRes['model'] ?? ''),
+        ];
+    }
+
+    private static function decodeJsonBlock(string $raw): ?array {
+        $clean = (string)preg_replace('/<think>.*?<\/think>\s*/is', '', $raw);
+        $clean = trim((string)preg_replace('/^```(?:json)?\s*|\s*```$/im', '', $clean));
+        $decoded = json_decode($clean, true);
+        if (is_array($decoded)) {
+            return $decoded;
+        }
+        if (preg_match('/\{[\s\S]*\}/', $clean, $jm)) {
+            $decoded = json_decode($jm[0], true);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
+        }
+        return null;
+    }
 }

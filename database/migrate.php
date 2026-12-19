@@ -152,6 +152,13 @@ try {
         echo "[OK] AI multi-provider config column validated.\n";
     }
 
+    // 1c-7. Ensure Siaga SAR Khusus tables exist
+    if (class_exists('SiagaKhususModel')) {
+        echo "[RUN] Checking Siaga SAR Khusus tables...\n";
+        SiagaKhususModel::ensureSchemaUpdated(true);
+        echo "[OK] Siaga SAR Khusus schema validated.\n";
+    }
+
     // 1d. Validate and Apply Composite Indexes for High Performance
     echo "[RUN] Checking Composite Indexes (Korban, Operasi, Renops, LaporanHarian)...\n";
     $compositeIndexes = [

@@ -42,11 +42,15 @@ class BackupArchiveService {
         'LaporanHarian' => ['detail_unsur', 'detail_alut'],
         'DokumenPetaSnapshot' => ['komponen_json'],
         'GisRoute' => ['route_meta'],
+        'SiagaKhususLaporan' => ['dokumentasi_json'],
+        'SiagaKhususDokumen' => ['konten_json'],
     ];
 
     public const MEDIA_CATEGORIES = [
         'operasi_dokumentasi' => 'Dokumentasi Operasi (Foto/Kolase/Video)',
         'renops_dokumen' => 'Dokumen RENOPS (PDF)',
+        'siaga_khusus' => 'Dokumentasi Siaga SAR Khusus',
+        'siaga_khusus_dokumen' => 'Dokumen Siaga SAR Khusus (Beku)',
         'map_snapshots' => 'Snapshot Peta Operasi',
         'renops_foto' => 'Foto Lampiran RENOPS',
         'satker_logo' => 'Logo Satker & Instansi',
@@ -141,6 +145,8 @@ class BackupArchiveService {
         $lower = strtolower($relPath);
         if (str_starts_with($lower, 'uploads/operasi_dokumentasi/')) return 'operasi_dokumentasi';
         if (str_starts_with($lower, 'uploads/renops_dokumen/')) return 'renops_dokumen';
+        if (str_starts_with($lower, 'uploads/siaga_khusus_dokumen/')) return 'siaga_khusus_dokumen';
+        if (str_starts_with($lower, 'uploads/siaga_khusus/')) return 'siaga_khusus';
         if (str_starts_with($lower, 'uploads/map_snapshots/')) return 'map_snapshots';
         if (str_starts_with($lower, 'uploads/renops_foto/')) return 'renops_foto';
         if (str_starts_with($lower, 'uploads/avatars/')) return 'avatars';

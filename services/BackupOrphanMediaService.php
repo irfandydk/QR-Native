@@ -68,10 +68,7 @@ class BackupOrphanMediaService {
                     throw new RuntimeException("Gagal memindai isi tabel {$table}");
                 }
                 while (($row = $rowStmt->fetch(PDO::FETCH_ASSOC)) !== false) {
-                    if ($table === 'RenopsDokumen' && !empty($row['token'])) {
-                        $renopsTokens[(string)$row['token']] = true;
-                    }
-                    if ($table === 'DokumenToken' && !empty($row['token'])) {
+                    if (($table === 'RenopsDokumen' || $table === 'SiagaKhususDokumen' || $table === 'DokumenToken') && !empty($row['token'])) {
                         $renopsTokens[(string)$row['token']] = true;
                     }
                     foreach ($row as $colName => $val) {
@@ -81,7 +78,7 @@ class BackupOrphanMediaService {
                         foreach (BackupArchiveService::extractUploadRefsFromValue($val) as $ref) {
                             $sourceTag = "{$table}.{$colName}";
                             $protectedPaths[$ref][$sourceTag] = true;
-                            if ($table === 'RenopsDokumen') {
+                            if ($table === 'RenopsDokumen' || $table === 'SiagaKhususDokumen') {
                                 $renopsDocPaths[$ref] = true;
                             }
                         }
@@ -152,7 +149,7 @@ class BackupOrphanMediaService {
                 return true;
             }
         }
-        if (str_starts_with($lower, 'uploads/renops_dokumen/') && !empty($protected['renops_tokens'])) {
+        if ((str_starts_with($lower, 'uploads/renops_dokumen/') || str_starts_with($lower, 'uploads/siaga_khusus_dokumen/')) && !empty($protected['renops_tokens'])) {
             $base = basename($relPath);
             foreach (array_keys($protected['renops_tokens']) as $tok) {
                 if ($tok !== '' && str_contains($base, (string)$tok)) {
@@ -244,7 +241,7 @@ class BackupOrphanMediaService {
                 'age_seconds' => $graceInfo['age_seconds'],
                 'age_label' => self::formatAge($graceInfo['age_seconds']),
                 'reason' => $reason,
-                'default_selected' => ($category !== 'renops_dokumen'),
+                'default_selected' => !in_array($category, ['renops_dokumen', 'siaga_khusus_dokumen'], true),
             ];
         }
 

@@ -22,6 +22,8 @@ class BackupService {
         'GisPoint', 'GisPolygon', 'GisPolygonPoint', 'GisRoute', 'GisRoutePoint',
         'GisSearchPattern', 'GisSearchPatternWaypoint', 'GisCustomIcon',
         'DokumenPetaSnapshot', 'DokumenToken',
+        'SiagaKhususPeriode', 'SiagaKhususPosko', 'SiagaKhususLaporan', 'SiagaKhususDokumen',
+        'SiagaKhususRegu', 'SiagaKhususJadwal', 'SiagaKhususKehadiran',
         'Users', 'AuditLog'
     ];
 
@@ -60,6 +62,7 @@ class BackupService {
             'total_renops_foto' => $safeCount('RenopsFoto'),
             'total_dokumentasi' => $safeCount('OperasiDokumentasi'),
             'total_peta_snapshots' => $safeCount('DokumenPetaSnapshot'),
+            'total_siaga_khusus' => $safeCount('SiagaKhususLaporan'),
             'total_users' => $safeCount('Users'),
             'total_audit_logs' => $safeCount('AuditLog')
         ];

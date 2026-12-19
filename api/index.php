@@ -124,6 +124,11 @@ try {
         if (BackupApiController::handle($path, $method, $input)) exit;
     }
 
+    // 10. Siaga SAR Khusus
+    if (str_starts_with($path, '/siaga-khusus')) {
+        if (SiagaKhususApiController::handle($path, $method, $input)) exit;
+    }
+
     // 404 Route Not Found
     BaseApiController::error("Endpoint API tidak ditemukan: {$path}", 404, 'NOT_FOUND');
 } catch (Throwable $e) {

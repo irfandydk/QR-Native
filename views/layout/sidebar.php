@@ -148,6 +148,20 @@ $isGisRoute = ($currentRoute === 'gis');
         </div>
         <div class="sidebar-tooltip" role="tooltip">Dokumentasi</div>
       </a>
+
+      <!-- 6. Siaga SAR Khusus -->
+      <a
+        href="<?= BASE_URL ?>/siaga_khusus.php"
+        title="Siaga SAR Khusus"
+        <?= $currentRoute === 'siaga_khusus' ? 'aria-current="page"' : '' ?>
+        class="sidebar-nav-item w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl text-[13px] transition-all group relative cursor-pointer <?= $currentRoute === 'siaga_khusus' ? 'sidebar-active font-semibold' : 'font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white' ?>"
+      >
+        <svg class="sidebar-nav-icon w-[18px] h-[18px] shrink-0 transition-colors <?= $currentRoute === 'siaga_khusus' ? '' : 'text-slate-400 dark:text-slate-500 group-hover:text-slate-700 dark:group-hover:text-slate-200' ?>" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>
+        <div class="sidebar-item-label flex-1 flex items-center justify-between min-w-0 text-left">
+          <span class="truncate">Siaga SAR Khusus</span>
+        </div>
+        <div class="sidebar-tooltip" role="tooltip">Siaga SAR Khusus</div>
+      </a>
     </div>
 
     <!-- Cluster 2: Data & Pengaturan -->
