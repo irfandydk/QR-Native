@@ -669,8 +669,9 @@ class SiagaKhususComposerService {
 
                     foreach ($agg['dokumentasi'] as $dk) {
                         $p = (string)($dk['path'] ?? '');
-                        if ($p !== '' && !isset($seenCollage[$p])) {
-                            $seenCollage[$p] = true;
+                        $seenKey = $pid . '|' . $p;
+                        if ($p !== '' && !isset($seenCollage[$seenKey])) {
+                            $seenCollage[$seenKey] = true;
                             $rawDokLokasi = trim((string)($dk['lokasi'] ?? ''));
                             $rawDokJudul = trim((string)($dk['judul'] ?? ''));
                             $bagianD[] = [

@@ -23,6 +23,28 @@ $draft = $mode === 'draft';
 $pratinjau = $mode === 'pratinjau';
 $meta = $doc['meta'] ?? [];
 $S = $doc['sections'] ?? [];
+$docStyles = RenopsDokumenModel::sanitizeStyles(is_array($doc['styles'] ?? null) ? $doc['styles'] : []);
+$globalCssVars = RenopsDokumenModel::globalStylesToCssVars($docStyles['global']);
+$elStyles = $docStyles['elements'];
+$styleAttr = static function (string $styleKey, string $label = '') use ($draft, $elStyles): string {
+    $out = '';
+    if ($draft && $styleKey !== '') {
+        $out .= ' data-style-key="' . e($styleKey) . '"';
+        if ($label !== '') {
+            $out .= ' data-style-label="' . e($label) . '"';
+        }
+    }
+    if (isset($elStyles[$styleKey])) {
+        $mapped = RenopsDokumenModel::stylePropsToCssVars($elStyles[$styleKey]);
+        if ($mapped['style'] !== '') {
+            $out .= ' style="' . e($mapped['style']) . '"';
+        }
+        foreach ($mapped['attrs'] as $attrName => $attrVal) {
+            $out .= ' ' . $attrName . '="' . e($attrVal) . '"';
+        }
+    }
+    return $out;
+};
 $edited = array_flip($doc['edited'] ?? []);
 $hariLabel = (string)($meta['hari_label'] ?? '');
 $hariNum = (int)($meta['hari_num'] ?? 0);
@@ -60,36 +82,54 @@ $row = $draft ? ' data-row' : '';
 
 /** Teks multi-paragraf: paragraf dipisah baris kosong, baris tunggal jadi <br>. */
 $paras = function (string $t): string {
-    $parts = preg_split('/\n\s*\n/', trim(str_replace(["\r\n", "\r"], "\n", $t))) ?: [''];
-    return implode('', array_map(function ($p) {
-        $trimmed = trim($p);
+    $clean = str_replace(["\r\n", "\r"], "\n", $t);
+    $clean = implode("\n", array_map('rtrim', explode("\n", $clean)));
+    $clean = (string)preg_replace('/\n{3,}/', "\n\n", trim($clean));
+    if ($clean === '') {
+        return '<p></p>';
+    }
+    $parts = preg_split('/\n\s*\n/', $clean) ?: [];
+    $parts = array_values(array_filter(array_map('trim', $parts), static fn(string $p): bool => $p !== ''));
+    if (empty($parts)) {
+        return '<p></p>';
+    }
+    return implode('', array_map(function ($trimmed) {
         if (preg_match('/^Hari\s+(Pertama|Kedua|Ketiga|Keempat|Kelima|Keenam|Ketujuh|ke-[\d\s\+]+)\s*(\([^\)]+\))?$/ui', $trimmed)) {
             return '<p class="hari">' . e($trimmed) . '</p>';
         }
         return '<p>' . nl2br(e($trimmed)) . '</p>';
     }, $parts));
 };
-$text = function (string $key, string $class = '') use ($S, $sec, $badge, $paras): string {
+$text = function (string $key, string $class = '', string $label = '') use ($S, $sec, $badge, $paras, $styleAttr): string {
+    $lbl = $label !== '' ? $label : ('Bagian ' . str_replace('_', ' ', $key));
     return '<div class="sec ' . $class . '"' . $sec($key, 'text') . '>' . $badge($key)
-        . '<div class="sec-body">' . $paras((string)($S[$key] ?? '')) . '</div></div>';
+        . '<div class="sec-body"' . $styleAttr('sec_' . $key, $lbl) . '>' . $paras((string)($S[$key] ?? '')) . '</div></div>';
 };
-$list = function (string $key, string $style) use ($S, $sec, $badge): string {
+$list = function (string $key, string $style, string $label = '') use ($S, $sec, $badge, $styleAttr): string {
     $items = $S[$key] ?? [];
-    $li = implode('', array_map(fn($x) => '<li>' . e((string)$x) . '</li>', $items));
+    $lblBase = $label !== '' ? $label : ('Daftar ' . str_replace('_', ' ', $key));
+    $liParts = [];
+    foreach (array_values($items) as $idx => $x) {
+        $liParts[] = '<li' . $styleAttr('sec_' . $key . '_' . $idx, $lblBase . ' #' . ($idx + 1)) . '>' . e((string)$x) . '</li>';
+    }
+    $li = implode('', $liParts);
     return '<div class="sec"' . $sec($key, 'list') . '>' . $badge($key) . '<ol class="lst ' . $style . '">' . $li . '</ol>'
         . ($items ? '' : '<p class="sec-empty">-</p>') . '</div>';
 };
 /** Baris tabel: $cols = [kolom => kelas sel]; kolom berkelas 'hidden' hanya ada di draft (kolom kontrak tak tampil). */
-$rows = function (array $data, array $cols, bool $nomor = false) use ($col, $row, $draft): string {
+$rows = function (array $data, array $cols, bool $nomor = false, string $tableKey = '', string $tableLabel = '', array $justifyCols = [], int $rowOffset = 0) use ($col, $row, $draft, $styleAttr): string {
     $out = '';
     foreach ($data as $i => $r) {
-        $out .= '<tr' . $row . '>' . ($nomor ? '<td class="c">' . ($i + 1) . '</td>' : '');
+        $absIdx = $rowOffset + (int)$i;
+        $out .= '<tr' . $row . '>' . ($nomor ? '<td class="c">' . ($absIdx + 1) . '</td>' : '');
         foreach ($cols as $c => $cls) {
             if ($cls === 'hidden') {
                 $out .= $draft ? '<td' . $col($c) . ' hidden>' . e((string)($r[$c] ?? '')) . '</td>' : '';
                 continue;
             }
-            $out .= '<td class="' . $cls . '"' . $col($c) . '>' . nl2br(e((string)($r[$c] ?? ''))) . '</td>';
+            $cellCls = trim($cls . (in_array($c, $justifyCols, true) ? ' cell-j' : ''));
+            $sa = $tableKey !== '' ? $styleAttr('tbl_' . $tableKey . '_' . $absIdx . '_' . $c, ($tableLabel ?: $tableKey) . ' B' . ($absIdx + 1) . ' ' . $c) : '';
+            $out .= '<td class="' . $cellCls . '"' . $col($c) . $sa . '>' . nl2br(e((string)($r[$c] ?? ''))) . '</td>';
         }
         $out .= '</tr>';
     }
@@ -144,6 +184,11 @@ $peng = $doc['pengesahan'] ?? [];
         }
     }
 <?php endforeach; ?>
+    .renops-doc-wrap {
+        --renops-font-family: Arial, Helvetica, sans-serif;
+        --renops-font-size: 10.5pt;
+        --renops-line-height: 1.25;
+    }
     /* !important + selektor .page-sheet.renops-smeac: menimpa gaya Times yang disuntik exporter PDF. */
     .page-sheet.renops-smeac {
         position: relative;
@@ -155,24 +200,45 @@ $peng = $doc['pengesahan'] ?? [];
         padding: 20mm 20mm 18mm 20mm;
         box-sizing: border-box;
         box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3);
-        font-family: Arial, Helvetica, sans-serif !important;
-        font-size: 10.5pt !important;
-        line-height: 1.15 !important;
+        font-family: var(--renops-font-family) !important;
+        font-size: var(--renops-font-size) !important;
+        line-height: var(--renops-line-height) !important;
         text-align: left !important;
     }
     /* Lembar terakhir (struktur organisasi + pengesahan): landscape, halaman cetak sendiri. */
     .page-sheet.renops-smeac.lanskap { width: 297mm; min-height: 210mm; page: lanskap; break-before: page; page-break-before: always; }
     .page-sheet.renops-smeac *, .page-sheet.renops-smeac *::before, .page-sheet.renops-smeac *::after {
-        font-family: Arial, Helvetica, sans-serif !important;
+        font-family: inherit;
         box-sizing: border-box;
     }
     .page-sheet.renops-smeac [hidden] { display: none !important; }
     .page-sheet.renops-smeac p, .page-sheet.renops-smeac li {
-        font-size: 10.5pt !important;
-        line-height: 1.15 !important;
-        text-align: justify !important;
-        margin: 0 0 5pt 0;
+        font-size: var(--renops-font-size) !important;
+        line-height: var(--renops-line-height) !important;
+        text-align: justify;
+        text-justify: inter-word;
+        margin: 0 0 4pt 0;
     }
+    .page-sheet.renops-smeac .sec-body p:last-child { margin-bottom: 0; }
+    .page-sheet.renops-smeac .sec-body { margin: 0 0 4pt 0; }
+    /* Override gaya per-elemen hasil Floating Format Toolbar (aman via CSS custom properties whitelist) */
+    .page-sheet.renops-smeac [data-s-ff],
+    .page-sheet.renops-smeac [data-s-ff] p,
+    .page-sheet.renops-smeac [data-s-ff] span { font-family: var(--el-ff) !important; }
+    .page-sheet.renops-smeac [data-s-fs],
+    .page-sheet.renops-smeac [data-s-fs] p { font-size: var(--el-fs) !important; }
+    .page-sheet.renops-smeac [data-s-lh],
+    .page-sheet.renops-smeac [data-s-lh] p { line-height: var(--el-lh) !important; }
+    .page-sheet.renops-smeac [data-s-fw],
+    .page-sheet.renops-smeac [data-s-fw] p { font-weight: var(--el-fw) !important; }
+    .page-sheet.renops-smeac [data-s-fst],
+    .page-sheet.renops-smeac [data-s-fst] p { font-style: var(--el-fst) !important; }
+    .page-sheet.renops-smeac [data-s-td],
+    .page-sheet.renops-smeac [data-s-td] p { text-decoration: var(--el-td) !important; }
+    .page-sheet.renops-smeac [data-s-ta],
+    .page-sheet.renops-smeac [data-s-ta] p { text-align: var(--el-ta) !important; }
+    .page-sheet.renops-smeac [data-s-ta="justify"],
+    .page-sheet.renops-smeac [data-s-ta="justify"] p { text-justify: inter-word !important; }
     /* Lebar tabel di pembungkus: exporter PDF memaksa table { width: 100% !important } dengan selektor sangat spesifik. */
     .renops-smeac .kop-wrap { width: 170mm; max-width: 100%; margin: 0 auto; }
     .renops-smeac .kop { width: 100%; border-collapse: collapse; table-layout: fixed !important; }
@@ -231,11 +297,12 @@ $peng = $doc['pengesahan'] ?? [];
     .page-sheet.renops-smeac .table-dinas tr { break-inside: avoid; page-break-inside: avoid; }
     .page-sheet.renops-smeac .table-dinas th, .page-sheet.renops-smeac .table-dinas td {
         border: 0.75pt solid #000000 !important; color: #000000 !important; padding: 3pt 5pt !important; font-size: 9.5pt !important;
-        line-height: 1.25 !important; vertical-align: top !important; text-align: left; text-transform: none !important;
-        word-wrap: break-word; overflow-wrap: break-word;
+        line-height: var(--renops-line-height); vertical-align: top !important; text-align: left; text-transform: none !important;
+        word-wrap: break-word; overflow-wrap: break-word; white-space: pre-line;
     }
     .page-sheet.renops-smeac .table-dinas th { background: #ffffff !important; color: #000000 !important; font-weight: bold !important; text-align: center !important; vertical-align: middle !important; }
     .page-sheet.renops-smeac .table-dinas td.c { text-align: center; }
+    .page-sheet.renops-smeac .table-dinas td.cell-j { text-align: justify; text-justify: inter-word; }
     .page-sheet.renops-smeac .table-dinas td.lb { background: #ffffff !important; font-weight: bold; }
     .renops-smeac .tw { max-width: 100%; }
     .renops-smeac .tw > table { width: 100%; }
@@ -282,9 +349,30 @@ $peng = $doc['pengesahan'] ?? [];
         text-align: center !important;
         margin: 0;
     }
-    .renops-smeac .foto-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3.5mm 5mm; margin-top: 3pt; }
-    .renops-smeac .foto-grid img { width: 100%; height: 48mm; object-fit: contain; display: block; }
-    .page-sheet.renops-smeac.hal-lampiran-foto .cap-gambar { margin: 2pt 0 0 !important; font-size: 9.5pt !important; line-height: 1.25 !important; }
+    .renops-smeac .foto-grid { display: block; margin-top: 4pt; }
+    .renops-smeac .renops-doc-frame {
+        margin-top: 4pt;
+        border: 1.5px solid #0f172a;
+        padding: 6px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        min-height: 205mm;
+        background: #f8fafc;
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+    }
+    .renops-smeac .renops-doc-frame img {
+        width: 100%;
+        max-width: 100%;
+        max-height: 200mm;
+        height: auto;
+        object-fit: contain;
+        display: block;
+    }
+    .renops-smeac .foto-grid figure.foto { margin: 0; }
+    .page-sheet.renops-smeac.hal-lampiran-foto .cap-gambar { margin: 6pt 0 0 !important; font-size: 9.5pt !important; line-height: 1.25 !important; text-align: center !important; }
     .renops-smeac figure.foto {
         position: relative;
         break-inside: avoid !important;
@@ -338,6 +426,7 @@ $peng = $doc['pengesahan'] ?? [];
         .page-sheet.renops-smeac.hal-lampiran-foto { width: auto; min-height: 0; }
     }
 </style>
+<div class="renops-doc-wrap" id="renopsDocWrap"<?= $globalCssVars !== '' ? ' style="' . e($globalCssVars) . '"' : '' ?>>
 <article id="renopsSmeacDoc" class="page-sheet renops-smeac<?= $draft ? ' is-draft' : '' ?>" data-pdf-orientation="portrait" data-pdf-header="<?= e($headerBerjalan) ?>">
     <?php if ($draft || $pratinjau): ?><div class="renops-watermark" aria-hidden="true">DRAF</div><?php endif; ?>
 
@@ -347,7 +436,7 @@ $peng = $doc['pengesahan'] ?? [];
             <td class="kop-judul">
                 <p class="k1">RENCANA OPERASI SAR HARI KE-<?= e(mb_strtoupper($hariLabel)) ?></p>
                 <p class="k2"><?= e(mb_strtoupper($satker)) ?></p>
-                <p class="k3 sec"<?= $sec('judul_operasi', 'text') ?>><span class="sec-body"><?= e($kopBaris3) ?></span></p>
+                <p class="k3 sec"<?= $sec('judul_operasi', 'text') ?>><span class="sec-body"<?= $styleAttr('sec_judul_operasi', 'Judul Operasi (Kop)') ?>><?= e($kopBaris3) ?></span></p>
             </td>
             <td class="kop-logo"><img src="<?= e(getAppLogo2DataUri()) ?>" alt="Logo SAR Nasional"></td>
         </tr>
@@ -365,7 +454,7 @@ $peng = $doc['pengesahan'] ?? [];
         <?= $text('kronologi', 'sec-kronologi') ?>
     </div>
     <div class="ind2">
-        <p class="sec"<?= $sec('jenis_operasi', 'text') ?>><?= $badge('jenis_operasi') ?><span class="lbl">Jenis Operasi: </span><span class="sec-body"><?= e($jenisOps) ?></span></p>
+        <p class="sec"<?= $sec('jenis_operasi', 'text') ?>><?= $badge('jenis_operasi') ?><span class="lbl">Jenis Operasi: </span><span class="sec-body"<?= $styleAttr('sec_jenis_operasi', 'Jenis Operasi') ?>><?= e($jenisOps) ?></span></p>
     </div>
     <div class="ind2">
         <div class="sec"<?= $sec('data_kejadian', 'table') ?>>
@@ -373,7 +462,7 @@ $peng = $doc['pengesahan'] ?? [];
                 <?= $tabel('Data Kejadian') ?>
                 <div class="tw t-kejadian"><table class="table-dinas">
                     <colgroup><col style="width:30.6%"><col></colgroup>
-                    <tbody><?= $rows($S['data_kejadian'] ?? [], ['label' => 'lb', 'value' => '']) ?></tbody>
+                    <tbody><?= $rows($S['data_kejadian'] ?? [], ['label' => 'lb', 'value' => ''], false, 'data_kejadian', 'Tabel Data Kejadian', ['value']) ?></tbody>
                 </table></div>
             </div>
     </div>
@@ -462,17 +551,17 @@ $peng = $doc['pengesahan'] ?? [];
             <div class="sec"<?= $sec('aset', 'table') ?>>
                 <?= $badge('aset') ?>
                 <ol class="lst lst-num">
-                    <?php foreach ($asetGrup as $grup => $asetRows): $label = trim('Aset ' . $grup); ?>
+                    <?php $asetOffset = 0; foreach ($asetGrup as $grup => $asetRows): $label = trim('Aset ' . $grup); ?>
                         <li class="aset-grup">
                             <span class="lbl"><?= e($label) ?></span>
                             <?= $tabel('Alokasi ' . $label) ?>
                             <div class="tw t-aset"><table class="table-dinas">
                                 <colgroup><col style="width:57%"><col></colgroup>
                                 <thead><tr><th>Aset</th><th>Jumlah</th></tr></thead>
-                                <tbody><?= $rows($asetRows, ['grup' => 'hidden', 'aset' => '', 'jumlah' => 'c']) ?></tbody>
+                                <tbody><?= $rows($asetRows, ['grup' => 'hidden', 'aset' => '', 'jumlah' => 'c'], false, 'aset', 'Tabel Aset', [], $asetOffset) ?></tbody>
                             </table></div>
                         </li>
-                    <?php endforeach; ?>
+                    <?php $asetOffset += count($asetRows); endforeach; ?>
                 </ol>
             </div>
         </div>
@@ -486,7 +575,7 @@ $peng = $doc['pengesahan'] ?? [];
                 <div class="tw t-sru"><table class="table-dinas">
                     <colgroup><col style="width:6.9%"><col style="width:18.5%"><col style="width:18%"><col style="width:29.7%"><col style="width:14.5%"><col></colgroup>
                     <thead><tr><th>No</th><th>Unsur</th><th>Tugas</th><th>Area</th><th>Pola Pencarian</th><th>Track Spacing</th></tr></thead>
-                    <tbody><?= $rows($S['sru'] ?? [], ['unsur' => '', 'tugas' => '', 'area' => '', 'pola' => 'c', 'track_spacing' => 'c'], true) ?></tbody>
+                    <tbody><?= $rows($S['sru'] ?? [], ['unsur' => '', 'tugas' => '', 'area' => '', 'pola' => 'c', 'track_spacing' => 'c'], true, 'sru', 'Tabel SRU', ['tugas', 'area']) ?></tbody>
                 </table></div>
             </div>
         </div>
@@ -564,11 +653,11 @@ $peng = $doc['pengesahan'] ?? [];
     </section>
 </article>
 <?php if ($draft || !empty($fotoList)): ?>
-<!-- HALAMAN LAMPIRAN DOKUMENTASI FOTO (SETELAH TTD SMC, MAKS 6 FOTO PER HALAMAN) -->
+<!-- HALAMAN LAMPIRAN DOKUMENTASI FOTO (SETELAH TTD SMC, 1 DOKUMENTASI FULL-PAGE PER LEMBAR A4 PORTRAIT) -->
 <?php
 $fotoValues = array_values($fotoList);
 $totalFotos = count($fotoValues);
-$fotoPages = $totalFotos > 0 ? array_chunk($fotoValues, 6, true) : [[]];
+$fotoPages = $totalFotos > 0 ? array_chunk($fotoValues, 1, true) : [[]];
 $totalFotoPages = count($fotoPages);
 foreach ($fotoPages as $pageIdx => $fotoChunk):
     $isLastFotoPage = ($pageIdx === $totalFotoPages - 1);
@@ -576,23 +665,25 @@ foreach ($fotoPages as $pageIdx => $fotoChunk):
 <article class="page-sheet renops-smeac hal-lampiran-foto<?= $draft ? ' is-draft' : '' ?>" data-pdf-orientation="portrait" data-pdf-header="<?= e($headerBerjalan) ?>">
     <div class="sheet-inner">
         <header class="doc-header border-b pb-2 mb-3">
-            <h2 class="h1 text-center font-bold">LAMPIRAN: DOKUMENTASI OPERASI SAR</h2>
+            <h2 class="h1 text-center font-bold"><?= $pageIdx === 0 ? 'LAMPIRAN: DOKUMENTASI OPERASI SAR' : 'LAMPIRAN: DOKUMENTASI OPERASI SAR (LANJUTAN ' . ($pageIdx + 1) . ')' ?></h2>
             <p class="text-xs text-center text-slate-500">Rencana Operasi SAR — <?= htmlspecialchars($namaOps !== '' ? $namaOps : 'Operasi SAR') ?></p>
         </header>
         <div class="foto-grid" data-base-gambar="<?= (int)$nGambar ?>">
-            <?php foreach ($fotoChunk as $iFoto => $f): $ket = trim((string)($f['keterangan'] ?? '')) ?: 'Dokumentasi Operasi SAR'; ?>
-                <figure class="foto"<?= $draft ? ' data-id-foto="' . (int)($f['id_foto'] ?? 0) . '"' : '' ?>>
-                    <img src="<?= $img((string)($f['path'] ?? '')) ?>" alt="<?= e($ket) ?>">
+            <?php foreach ($fotoChunk as $iFoto => $f): $ket = trim((string)($f['keterangan'] ?? '')) ?: 'Dokumentasi Operasi SAR'; $fid = (int)($f['id_foto'] ?? 0); ?>
+                <figure class="foto"<?= $draft ? ' data-id-foto="' . $fid . '"' : '' ?>>
+                    <div class="renops-doc-frame">
+                        <img src="<?= $img((string)($f['path'] ?? '')) ?>" alt="<?= e($ket) ?>">
+                    </div>
                     <?php if ($draft): ?>
                         <label class="foto-select-wrap no-print" title="Pilih foto untuk hapus massal">
-                            <input type="checkbox" class="foto-select-cb" data-foto-pilih value="<?= (int)($f['id_foto'] ?? 0) ?>" aria-label="Pilih foto">
+                            <input type="checkbox" class="foto-select-cb" data-foto-pilih value="<?= $fid ?>" aria-label="Pilih foto">
                             <span>Pilih</span>
                         </label>
                         <div class="foto-ctl no-print">
                             <span class="foto-drag-handle" data-foto-drag title="Tarik untuk mengubah urutan foto" aria-label="Tarik untuk mengubah urutan foto">&#8942;&#8942;</span>
                             <button type="button" data-foto-hapus title="Hapus foto" aria-label="Hapus foto"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></button>
                         </div>
-                        <figcaption class="cap-gambar"><span class="foto-num">Gambar <?= ++$nGambar ?>. </span><span class="foto-ket" data-foto-ket="<?= e(trim((string)($f['keterangan'] ?? ''))) ?>"><?= e($ket) ?></span></figcaption>
+                        <figcaption class="cap-gambar"><span class="foto-num">Gambar <?= ++$nGambar ?>. </span><span class="foto-ket" data-foto-ket="<?= e(trim((string)($f['keterangan'] ?? ''))) ?>"<?= $styleAttr('foto_ket_' . $fid, 'Keterangan Foto #' . ($iFoto + 1)) ?>><?= e($ket) ?></span></figcaption>
                     <?php else: ?>
                         <?= $gambar($ket) ?>
                     <?php endif; ?>
@@ -610,16 +701,22 @@ foreach ($fotoPages as $pageIdx => $fotoChunk):
                         Hapus Foto Terpilih
                     </button>
                 </div>
-                <button type="button" id="btnUploadFoto" class="px-4 py-2 bg-orange-600 hover:bg-orange-500 text-white rounded-lg font-bold text-xs cursor-pointer">
-                    + Upload Foto Dokumentasi
-                </button>
-                <small class="block text-slate-500 text-xs mt-1">JPG/PNG/WebP, maksimal 5 MB per foto, maksimal 12 foto. Tarik foto untuk mengatur urutan; keterangan diedit langsung di bawah foto.</small>
+                <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px;">
+                    <button type="button" id="btnUploadFoto" class="px-4 py-2 bg-orange-600 hover:bg-orange-500 text-white rounded-lg font-bold text-xs cursor-pointer">
+                        + Upload Foto Dokumentasi
+                    </button>
+                    <button type="button" id="btnPilihStudioFoto" class="px-4 py-2 bg-violet-600 hover:bg-violet-500 text-white rounded-lg font-bold text-xs cursor-pointer">
+                        Pilih dari Studio Dokumentasi
+                    </button>
+                </div>
+                <small class="block text-slate-500 text-xs mt-1">JPG/PNG/WebP, maks. 5 MB/foto, maks. 12 dokumentasi (1 halaman penuh per gambar). Pilih langsung dari Studio Dokumentasi operasi ini atau unggah baru; keterangan dapat disunting langsung.</small>
             </div>
         <?php endif; ?>
     </div>
 </article>
 <?php endforeach; ?>
 <?php endif; ?>
+</div>
 <script>
 (function () {
     function isHeadingBlock(el) {

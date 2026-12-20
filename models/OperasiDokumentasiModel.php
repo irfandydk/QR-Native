@@ -11,7 +11,7 @@
 declare(strict_types=1);
 
 class OperasiDokumentasiModel {
-    public const MIN_SLOTS = 4;
+    public const MIN_SLOTS = 1;
     public const MAX_SLOTS = 12;
     public const MAX_FINAL_BYTES = 157286400; // 150 MB (batas ukuran hasil kolase foto & video)
     public const MAX_IMAGE_BYTES = 157286400; // 150 MB (selaras batas hasil kolase)
@@ -672,7 +672,9 @@ class OperasiDokumentasiModel {
                     continue;
                 }
                 $rel = ltrim(str_replace('\\', '/', (string)$slot['path']), '/');
-                if (!str_starts_with($rel, self::REL_DIR . '/') || !is_file(ROOT_DIR . '/' . $rel)) {
+                $isAllowedDir = str_starts_with($rel, self::REL_DIR . '/')
+                    || str_starts_with($rel, 'uploads/siaga_khusus/');
+                if (!$isAllowedDir || str_contains($rel, '..') || !is_file(ROOT_DIR . '/' . $rel)) {
                     $decoded['slots'][$idx] = null;
                     continue;
                 }
@@ -894,7 +896,8 @@ class OperasiDokumentasiModel {
         }
 
         $safeSlots = [];
-        $pathRegex = '#^' . preg_quote(self::REL_DIR, '#') . '/src_\d+_[A-Za-z0-9_\-]+\.(?:jpg|jpeg|png|webp|webm|mp4)\z#i';
+        $dokPathRegex = '#^' . preg_quote(self::REL_DIR, '#') . '/(?:src|dok)_\d+_[A-Za-z0-9_\-]+\.(?:jpg|jpeg|png|webp|webm|mp4)\z#i';
+        $skPathRegex = '#^uploads/siaga_khusus/sk_[A-Za-z0-9_\-]+\.(?:jpg|jpeg|png|webp)\z#i';
         if (isset($decoded['slots']) && is_array($decoded['slots'])) {
             foreach (array_slice($decoded['slots'], 0, self::MAX_SLOTS) as $slot) {
                 if (!is_array($slot) || empty($slot['path'])) {
@@ -902,7 +905,8 @@ class OperasiDokumentasiModel {
                     continue;
                 }
                 $rel = ltrim(str_replace('\\', '/', trim((string)$slot['path'])), '/');
-                if (!preg_match($pathRegex, $rel) || !is_file(ROOT_DIR . '/' . $rel)) {
+                $pathOk = (preg_match($dokPathRegex, $rel) === 1) || (preg_match($skPathRegex, $rel) === 1);
+                if (!$pathOk || !is_file(ROOT_DIR . '/' . $rel)) {
                     $safeSlots[] = null;
                     continue;
                 }
@@ -919,10 +923,15 @@ class OperasiDokumentasiModel {
                 $durationVal = isset($slot['duration']) && is_numeric($slot['duration'])
                     ? max(0.0, round((float)$slot['duration'], 2))
                     : null;
+                $slotFitMode = in_array((string)($slot['fitMode'] ?? ''), ['cover', 'contain'], true)
+                    ? (string)$slot['fitMode']
+                    : '';
                 $entry = [
                     'type' => $type,
                     'path' => $rel,
                     'name' => mb_substr(trim((string)($slot['name'] ?? '')), 0, 120),
+                    'label' => mb_substr(trim((string)($slot['label'] ?? '')), 0, 80),
+                    'fitMode' => $slotFitMode,
                     'zoom' => max(1.0, min(3.0, round((float)($slot['zoom'] ?? 1.0), 3))),
                     'offsetX' => max(-100, min(100, (int)round((float)($slot['offsetX'] ?? 0)))),
                     'offsetY' => max(-100, min(100, (int)round((float)($slot['offsetY'] ?? 0)))),
@@ -948,9 +957,19 @@ class OperasiDokumentasiModel {
             ? max(0.7, min(1.6, round((float)$decoded['titleScale'], 2)))
             : 1.0;
 
+        $collageModeRaw = strtolower(trim((string)($decoded['collageMode'] ?? '')));
+        $collageMode = in_array($collageModeRaw, ['biasa', 'gabungan', 'berlabel'], true) ? $collageModeRaw : 'biasa';
+        $slotOrientationRaw = strtolower(trim((string)($decoded['slotOrientation'] ?? '')));
+        $slotOrientation = in_array($slotOrientationRaw, ['portrait', 'landscape'], true) ? $slotOrientationRaw : 'landscape';
+        $fitModeRaw = strtolower(trim((string)($decoded['fitMode'] ?? '')));
+        $fitMode = in_array($fitModeRaw, ['cover', 'contain'], true) ? $fitModeRaw : 'cover';
+
         $clean = [
             'version' => 1,
             'styleId' => in_array((string)($decoded['styleId'] ?? ''), ['klasik_kpp', 'editorial_modern'], true) ? (string)$decoded['styleId'] : 'klasik_kpp',
+            'collageMode' => $collageMode,
+            'slotOrientation' => $slotOrientation,
+            'fitMode' => $fitMode,
             'orientation' => in_array((string)($decoded['orientation'] ?? ''), ['vertical', 'horizontal', 'square'], true) ? (string)$decoded['orientation'] : 'vertical',
             'canvasPresetId' => $cleanStr($decoded['canvasPresetId'] ?? 'portrait_2_3', 48),
             'qualityId' => in_array((string)($decoded['qualityId'] ?? ''), ['fhd', 'qhd', 'uhd_4k'], true) ? (string)$decoded['qualityId'] : 'fhd',

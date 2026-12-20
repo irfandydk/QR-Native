@@ -179,6 +179,7 @@ if ($isEditMode) {
   .dok-ov-slot[data-filled="false"] { cursor: pointer; }
   .dok-ov-slot[data-filled="false"]:hover { background-color: rgba(234, 88, 12, 0.08); box-shadow: inset 0 0 0 2px rgba(234, 88, 12, 0.55); }
   .dok-ov-slot[data-selected="true"] { box-shadow: inset 0 0 0 2.5px #ea580c; }
+  .dok-has-pills .dok-ov-slot[data-selected="true"] { box-shadow: none; }
   .dok-ov-slot.is-dragging-source { opacity: 0.45; box-shadow: inset 0 0 0 3px #f97316 !important; }
   .dok-ov-slot[data-bulk-checked="true"] { box-shadow: inset 0 0 0 3px #e11d48; background-color: rgba(225, 29, 72, 0.14); }
   .dok-ov-slot.is-drop-target { box-shadow: inset 0 0 0 3px #0ea5e9 !important; background-color: rgba(14, 165, 233, 0.2) !important; }
@@ -222,6 +223,64 @@ if ($isEditMode) {
     background-color: var(--primary);
     color: #ffffff;
     border-color: var(--primary);
+  }
+  .dok-mode-btn {
+    border: 1.5px solid var(--border-color);
+    background: var(--bg-card);
+    color: var(--text-main);
+    transition: all 140ms ease;
+  }
+  .dok-mode-btn:hover {
+    border-color: color-mix(in srgb, var(--primary) 50%, var(--border-color));
+  }
+  .dok-mode-btn[data-active="true"] {
+    background: color-mix(in srgb, var(--primary) 12%, var(--bg-card));
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+  .dok-mode-btn[data-active="true"] .dok-mode-title {
+    color: var(--primary);
+  }
+  .dok-pill-toggle {
+    color: var(--text-muted);
+    transition: all 140ms ease;
+  }
+  .dok-pill-toggle[data-active="true"] {
+    background: #ffffff;
+    color: #c2410c;
+    font-weight: 700;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+  }
+  .dark .dok-pill-toggle[data-active="true"] {
+    background: #0f172a;
+    color: #fb923c;
+  }
+  .dok-ov-label-pill {
+    position: absolute;
+    pointer-events: auto;
+    border-radius: 9999px;
+    cursor: pointer;
+    z-index: 12;
+    transition: box-shadow 120ms ease, background-color 120ms ease;
+  }
+  .dok-ov-label-pill:hover {
+    box-shadow: 0 0 0 2px rgba(234, 88, 12, 0.85);
+    background-color: rgba(255, 237, 213, 0.25);
+  }
+  .dok-inline-label-input {
+    position: absolute;
+    z-index: 30;
+    pointer-events: auto;
+    border-radius: 9999px;
+    border: 2px solid #ea580c;
+    background: #ffffff;
+    color: #0f172a;
+    font-family: "Plus Jakarta Sans", Arial, sans-serif;
+    font-weight: 800;
+    text-align: center;
+    padding: 0 10px;
+    outline: none;
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.25);
   }
   .dok-drag-ghost {
     position: fixed;
@@ -366,6 +425,63 @@ if ($isEditMode) {
     </div>
   </section>
 
+  <!-- Bar 3 Mode Kolase + Orientasi Foto (Portrait/Landscape) + Fit (Penuh/Utuh) -->
+  <section class="dok-studio-card rounded-2xl px-3.5 py-2.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5" aria-label="Mode kolase dan orientasi foto">
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5 flex-1 min-w-0" role="group" aria-label="Pilih mode kolase">
+      <button type="button" class="dok-mode-btn rounded-xl px-3 py-1.5 text-left cursor-pointer flex items-center gap-2.5" data-collage-mode="biasa" data-active="<?= ($initialCollageMode ?? 'biasa') === 'biasa' ? 'true' : 'false' ?>">
+        <span class="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0 text-slate-600 dark:text-slate-300">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>
+        </span>
+        <span class="min-w-0">
+          <span class="dok-mode-title block text-xs font-bold leading-tight truncate">Kolase Biasa</span>
+          <span class="block text-[10px] text-slate-500 dark:text-slate-400 truncate">Tanpa label per foto</span>
+        </span>
+      </button>
+      <button type="button" class="dok-mode-btn rounded-xl px-3 py-1.5 text-left cursor-pointer flex items-center gap-2.5" data-collage-mode="gabungan" data-active="<?= ($initialCollageMode ?? 'biasa') === 'gabungan' ? 'true' : 'false' ?>">
+        <span class="w-7 h-7 rounded-lg bg-indigo-100 dark:bg-indigo-500/20 flex items-center justify-center shrink-0 text-indigo-700 dark:text-indigo-300">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="4" width="6" height="16" rx="1"/><rect x="10.5" y="4" width="6" height="16" rx="1"/><path stroke-linecap="round" d="M19.5 6v12"/></svg>
+        </span>
+        <span class="min-w-0">
+          <span class="dok-mode-title block text-xs font-bold leading-tight truncate">Gabungan Berlabel</span>
+          <span class="block text-[10px] text-slate-500 dark:text-slate-400 truncate">Gabung beberapa kolase</span>
+        </span>
+      </button>
+      <button type="button" class="dok-mode-btn rounded-xl px-3 py-1.5 text-left cursor-pointer flex items-center gap-2.5" data-collage-mode="berlabel" data-active="<?= ($initialCollageMode ?? 'biasa') === 'berlabel' ? 'true' : 'false' ?>">
+        <span class="w-7 h-7 rounded-lg bg-orange-100 dark:bg-orange-500/20 flex items-center justify-center shrink-0 text-orange-700 dark:text-orange-300">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><rect x="6" y="3.5" width="9" height="4.5" rx="2.2" fill="currentColor" stroke="none"/></svg>
+        </span>
+        <span class="min-w-0">
+          <span class="dok-mode-title block text-xs font-bold leading-tight truncate">Kolase Berlabel</span>
+          <span class="block text-[10px] text-slate-500 dark:text-slate-400 truncate">Pil label oranye per foto</span>
+        </span>
+      </button>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+      <div class="flex items-center gap-1.5">
+        <span class="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap">Orientasi Foto</span>
+        <div class="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80" role="group" aria-label="Orientasi slot foto">
+          <button type="button" class="dok-pill-toggle h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1" data-slot-orient="portrait" data-active="false">
+            <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 16 16"><rect x="4" y="2" width="8" height="12" rx="1.2"/></svg>
+            <span>Portrait</span>
+          </button>
+          <button type="button" class="dok-pill-toggle h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1" data-slot-orient="landscape" data-active="true">
+            <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 16 16"><rect x="2" y="4" width="12" height="8" rx="1.2"/></svg>
+            <span>Landscape</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <span class="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap">Isi Foto</span>
+        <div class="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80" role="group" aria-label="Mode tampilan isi foto">
+          <button type="button" class="dok-pill-toggle h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer" data-fit-mode="cover" data-active="true" title="Foto mengisi penuh bingkai (crop otomatis)">Penuh</button>
+          <button type="button" class="dok-pill-toggle h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer" data-fit-mode="contain" data-active="false" title="Seluruh kolase/foto tampil utuh tanpa terpotong">Utuh</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- Main Studio Workbench: <= 23% Compact Left Form | >= 76% Preview Focus on Laptop -->
   <div class="dok-studio-grid">
 
@@ -411,12 +527,30 @@ if ($isEditMode) {
 
           <label id="bulkMediaDropzone" class="dok-dropzone rounded-xl p-4 flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer">
             <svg class="w-6 h-6 text-orange-600 dark:text-orange-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/></svg>
-            <span class="text-xs font-bold text-slate-800 dark:text-slate-100">Unggah Foto / Video</span>
+            <span id="bulkMediaDropzoneLabel" class="text-xs font-bold text-slate-800 dark:text-slate-100">Unggah Foto / Video</span>
             <input type="file" id="bulkMediaInput" accept="image/*,video/*" multiple class="hidden" />
           </label>
 
+          <button type="button" id="btnPickStudioArchive" class="w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-indigo-300 dark:border-indigo-500/50 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-800 dark:text-indigo-200 text-xs font-bold transition cursor-pointer">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 19.5h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5z"/></svg>
+            <span>Pilih dari Arsip Studio</span>
+          </button>
+
           <div class="flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
             <span id="filledSlotsSummaryText">0 / 6 terisi</span>
+          </div>
+
+          <!-- Panel Label per Slot (tampil di mode Gabungan Berlabel & Kolase Berlabel) -->
+          <div id="slotLabelsPanel" class="hidden pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2">
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="text-[11px] font-bold text-slate-700 dark:text-slate-200">Label per Slot</span>
+              <div class="flex items-center gap-1">
+                <button type="button" id="btnFillPresetKppLabels" class="px-2 py-0.5 rounded-md border border-orange-300 dark:border-orange-500/40 bg-orange-50 dark:bg-orange-500/15 hover:bg-orange-100 text-orange-700 dark:text-orange-300 text-[10px] font-bold cursor-pointer" title="Isi saran nama unit KPP Kendari">Unit KPP</button>
+                <button type="button" id="btnClearAllLabels" class="px-2 py-0.5 rounded-md border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-[10px] font-semibold cursor-pointer">Kosongkan</button>
+              </div>
+            </div>
+            <p id="slotLabelsHint" class="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">Kosongkan bila tidak ingin menampilkan pil label pada slot tersebut.</p>
+            <div id="slotLabelsList" class="space-y-1.5 max-h-[260px] overflow-y-auto pr-0.5"></div>
           </div>
         </div>
       </div>
@@ -474,10 +608,10 @@ if ($isEditMode) {
         <div>
           <div class="flex items-center justify-between mb-1.5">
             <span class="text-[11px] font-semibold text-slate-600 dark:text-slate-400">Jumlah Slot</span>
-            <span class="text-[10.5px] font-mono font-semibold text-orange-700 dark:text-orange-400">4 &ndash; 12</span>
+            <span class="text-[10.5px] font-mono font-semibold text-orange-700 dark:text-orange-400">1 &ndash; 12</span>
           </div>
-          <div id="slotCountBar" class="grid grid-cols-5 gap-1.5">
-            <?php for ($n = 4; $n <= 12; $n++): ?>
+          <div id="slotCountBar" class="grid grid-cols-6 gap-1.5">
+            <?php for ($n = 1; $n <= 12; $n++): ?>
               <button type="button"
                       class="dok-chip h-8 rounded-lg text-xs font-mono font-semibold cursor-pointer"
                       data-slot-count="<?= $n ?>"
@@ -597,10 +731,14 @@ if ($isEditMode) {
 
       <!-- Contextual Selected Slot Action Bar (100% Inside Card — Tanpa Tombol Tukar, Reorder Langsung di Grid) -->
       <div id="slotActionBar" class="hidden px-3 py-2 border-b border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/90 flex flex-wrap items-center justify-between gap-1.5 text-xs">
-        <div class="flex items-center gap-1.5 min-w-0">
+        <div class="flex flex-wrap items-center gap-1.5 min-w-0">
           <span id="slotBarBadge" class="px-1.5 py-0.5 rounded bg-orange-600 text-white font-mono text-[10.5px] font-bold shrink-0">#1</span>
-          <span id="slotBarName" class="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate max-w-[130px] sm:max-w-[200px]">Media</span>
+          <span id="slotBarName" class="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate max-w-[130px] sm:max-w-[180px]">Media</span>
           <span id="slotBarTrimPill" class="hidden px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 font-mono text-[10px] font-bold shrink-0"></span>
+          <label id="slotBarLabelWrap" class="hidden inline-flex items-center gap-1">
+            <span class="sr-only">Label slot aktif</span>
+            <input type="text" id="inputSelectedSlotLabel" maxlength="80" placeholder="Label foto..." class="h-7 w-36 sm:w-44 rounded-lg border border-orange-300 dark:border-orange-500/50 bg-orange-50/40 dark:bg-slate-800 px-2 text-[11px] font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-orange-500" />
+          </label>
         </div>
 
         <div class="flex flex-wrap items-center gap-1 max-w-full">
@@ -692,6 +830,37 @@ if ($isEditMode) {
   </div>
 </div>
 
+<!-- Modal Multi-Pilih Arsip Studio Dokumentasi (untuk Gabungan Berlabel & semua mode) -->
+<div id="studioArchivePickerModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/70 backdrop-blur-sm p-3 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="studioArchiveModalTitle">
+  <div class="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
+      <div class="min-w-0">
+        <h2 id="studioArchiveModalTitle" class="text-sm sm:text-base font-bold text-slate-900 dark:text-white">Pilih Kolase dari Arsip Studio</h2>
+        <p class="text-[11px] text-slate-500 dark:text-slate-400">Centang 1 sampai 12 kolase gambar sesuai urutan tampil, atau klik ikon mata untuk pratinjau penuh.</p>
+      </div>
+      <button type="button" id="btnCloseStudioArchiveModal" class="text-slate-500 hover:text-slate-900 dark:hover:text-white text-2xl leading-none px-1 cursor-pointer" aria-label="Tutup">&times;</button>
+    </div>
+    <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 flex flex-wrap items-center gap-2">
+      <label for="studioArchiveSearch" class="sr-only">Cari arsip kolase</label>
+      <input type="search" id="studioArchiveSearch" placeholder="Cari judul, tanggal, atau operasi..." class="flex-1 min-w-[190px] rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100" />
+      <select id="studioArchiveScopeFilter" aria-label="Filter cakupan arsip" class="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer">
+        <option value="all">Semua</option>
+        <option value="umum">Umum</option>
+        <option value="operasi">Operasi SAR</option>
+      </select>
+      <span id="studioArchiveCountBadge" class="inline-flex items-center px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-300 text-[11px] font-bold">0 gambar</span>
+    </div>
+    <div id="studioArchiveListBody" class="flex-1 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-700/80 text-xs"></div>
+    <div class="px-5 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 flex flex-wrap items-center justify-between gap-2">
+      <span id="studioArchiveSelectedHint" class="text-[11px] font-semibold text-slate-600 dark:text-slate-300">0 kolase dipilih</span>
+      <div class="flex items-center gap-2">
+        <button type="button" id="btnCancelStudioArchive" class="px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">Batal</button>
+        <button type="button" id="btnStudioArchiveConfirm" disabled class="px-4 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-bold cursor-pointer">Muat (0) ke Slot</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
 window.__DOK_STUDIO_CONFIG__ = <?= jsonSafe([
     'idOperasi' => $idOps,
@@ -713,6 +882,7 @@ window.__DOK_STUDIO_CONFIG__ = <?= jsonSafe([
     'jobsApiBase' => $jobsApiBase,
     'capabilities' => $studioCapabilities,
     'editDoc' => $editDocPayload,
+    'initialCollageMode' => $initialCollageMode ?? 'biasa',
     'logos' => [
         'logo1' => $logo1DataUri,
         'logo2' => $logo2DataUri,
@@ -723,4 +893,5 @@ window.__DOK_STUDIO_CONFIG__ = <?= jsonSafe([
 <script src="<?= assetUrl('assets/js/dokumentasi/collage_layouts.js') ?>"></script>
 <script src="<?= assetUrl('assets/js/dokumentasi/studio_draft_store.js') ?>"></script>
 <script src="<?= assetUrl('assets/js/dokumentasi/chunk_uploader.js') ?>"></script>
+<script src="<?= assetUrl('assets/js/pages/siaga_khusus_studio_picker.js') ?>"></script>
 <script src="<?= assetUrl('assets/js/pages/operasi_dokumentasi.js') ?>"></script>

@@ -600,7 +600,8 @@ $tglLabel = TemplateHelper::formatTanggalSimple((string)($meta['tanggal'] ?? '')
         background-color: rgba(255, 247, 237, 0.55);
       }
     }
-    #renopsPaper .page-sheet.renops-smeac.is-draft [contenteditable]:focus {
+    #renopsPaper .page-sheet.renops-smeac.is-draft [contenteditable]:focus,
+    #renopsPaper .page-sheet.renops-smeac.is-draft [contenteditable].is-fmt-active {
       outline: 2px solid #ea580c;
       outline-offset: 2px;
       background-color: rgba(255, 247, 237, 0.85);
@@ -724,9 +725,20 @@ $tglLabel = TemplateHelper::formatTanggalSimple((string)($meta['tanggal'] ?? '')
   }
 </style>
 
-<div class="rdoc-root max-w-full mx-auto space-y-3 pb-20" id="renopsDokumenApp"
-     data-id-renops="<?= (int)$idRenops ?>" data-rev="<?= (int)$rev ?>"
+<div class="rdoc-root max-w-full mx-auto space-y-3 pb-24" id="renopsDokumenApp"
+     data-id-renops="<?= (int)$idRenops ?>" data-id-operasi="<?= (int)$idOperasi ?>" data-rev="<?= (int)$rev ?>"
      data-versi="<?= (int)($terbit['versi'] ?? 0) ?>">
+<?php $docStylesRaw = is_array($doc['styles'] ?? null) ? $doc['styles'] : ['global' => [], 'elements' => []]; ?>
+<script id="renopsDokBootstrap" type="application/json"><?= jsonSafe([
+    'baseUrl' => BASE_URL,
+    'idRenops' => (int)$idRenops,
+    'idOperasi' => (int)$idOperasi,
+    'namaOperasi' => $namaOps,
+    'styles' => [
+        'global' => (object)(is_array($docStylesRaw['global'] ?? null) ? $docStylesRaw['global'] : []),
+        'elements' => (object)(is_array($docStylesRaw['elements'] ?? null) ? $docStylesRaw['elements'] : []),
+    ],
+]) ?></script>
 
   <!-- Sticky Command Bar & Accessible Action Toolbar -->
   <section class="no-print rdoc-bar" id="renopsCommandBar" aria-label="Bilah kendali editor draf dokumen RENOPS">
@@ -891,6 +903,110 @@ $tglLabel = TemplateHelper::formatTanggalSimple((string)($meta['tanggal'] ?? '')
       <?php $mode = 'draft'; $qrUrl = null; $versiLabel = ''; include __DIR__ . '/partials/renops_smeac_doc.php'; ?>
     </div>
   </div>
+
+  <!-- Floating Format & Undo/Redo Toolbar (Layar Saja, Non-Intrusif) -->
+  <div id="renopsFloatingFormatBar"
+       class="no-print fixed bottom-3 left-1/2 -translate-x-1/2 z-40 max-w-[96vw] rounded-2xl border border-slate-300/90 dark:border-slate-600/90 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-xl px-2.5 py-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto text-slate-700 dark:text-slate-200"
+       role="toolbar"
+       aria-label="Toolbar format dokumen RENOPS">
+    <button type="button" id="btnRenopsFmtUndo" disabled title="Undo (Ctrl+Z)" aria-label="Undo"
+            class="inline-flex items-center justify-center w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3"/></svg>
+    </button>
+    <button type="button" id="btnRenopsFmtRedo" disabled title="Redo (Ctrl+Y / Ctrl+Shift+Z)" aria-label="Redo"
+            class="inline-flex items-center justify-center w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 15l6-6m0 0l-6-6m6 6H9a6 6 0 000 12h3"/></svg>
+    </button>
+
+    <span class="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" aria-hidden="true"></span>
+
+    <button type="button" id="btnRenopsFmtScope" title="Ganti cakupan format: Sel aktif vs Seluruh dokumen" aria-label="Cakupan format"
+            class="inline-flex items-center gap-1 px-2 h-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-bold cursor-pointer shrink-0">
+      <span id="renopsFmtScopeText">Sel</span>
+    </button>
+    <span id="renopsFmtTargetLabel" class="hidden lg:inline-block max-w-[140px] truncate text-[10.5px] font-medium text-slate-500 dark:text-slate-400 px-1 shrink-0" title="Elemen aktif">Seluruh Dok.</span>
+
+    <span class="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" aria-hidden="true"></span>
+
+    <select id="renopsFmtFont" title="Jenis Font" aria-label="Jenis Font"
+            class="h-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 text-[11px] font-medium text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-orange-500 cursor-pointer shrink-0">
+      <option value="Arial">Arial</option>
+      <option value="Times New Roman">Times New Roman</option>
+      <option value="Calibri">Calibri</option>
+      <option value="Georgia">Georgia</option>
+      <option value="Tahoma">Tahoma</option>
+      <option value="Verdana">Verdana</option>
+      <option value="Courier New">Courier New</option>
+    </select>
+
+    <div class="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden shrink-0">
+      <button type="button" id="btnRenopsFmtSizeDec" title="Perkecil Ukuran Teks" aria-label="Perkecil ukuran teks"
+              class="px-1.5 h-7 text-[11px] font-bold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">A&minus;</button>
+      <span id="renopsFmtSizeVal" class="px-1.5 text-[10.5px] font-mono font-bold text-slate-700 dark:text-slate-200 min-w-[44px] text-center select-none">10.5pt</span>
+      <button type="button" id="btnRenopsFmtSizeInc" title="Perbesar Ukuran Teks" aria-label="Perbesar ukuran teks"
+              class="px-1.5 h-7 text-[11px] font-bold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">A+</button>
+    </div>
+
+    <span class="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" aria-hidden="true"></span>
+
+    <button type="button" id="btnRenopsFmtBold" title="Tebal (Ctrl+B)" aria-label="Tebal" aria-pressed="false"
+            class="renops-fmt-el-only inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs font-extrabold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0">B</button>
+    <button type="button" id="btnRenopsFmtItalic" title="Miring (Ctrl+I)" aria-label="Miring" aria-pressed="false"
+            class="renops-fmt-el-only inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs italic font-serif font-bold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0">I</button>
+    <button type="button" id="btnRenopsFmtUnderline" title="Garis Bawah (Ctrl+U)" aria-label="Garis bawah" aria-pressed="false"
+            class="renops-fmt-el-only inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs underline font-bold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0">U</button>
+
+    <span class="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" aria-hidden="true"></span>
+
+    <button type="button" id="btnRenopsFmtAlignLeft" data-align="left" title="Rata Kiri" aria-label="Rata kiri" aria-pressed="false"
+            class="renops-fmt-align renops-fmt-el-only inline-flex items-center justify-center w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0">
+      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M3 6h18M3 10h12M3 14h18M3 18h10"/></svg>
+    </button>
+    <button type="button" id="btnRenopsFmtAlignCenter" data-align="center" title="Rata Tengah" aria-label="Rata tengah" aria-pressed="false"
+            class="renops-fmt-align renops-fmt-el-only inline-flex items-center justify-center w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0">
+      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M3 6h18M6 10h12M3 14h18M7 18h10"/></svg>
+    </button>
+    <button type="button" id="btnRenopsFmtAlignRight" data-align="right" title="Rata Kanan" aria-label="Rata kanan" aria-pressed="false"
+            class="renops-fmt-align renops-fmt-el-only inline-flex items-center justify-center w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0">
+      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M3 6h18M9 10h12M3 14h18M11 18h10"/></svg>
+    </button>
+    <button type="button" id="btnRenopsFmtAlignJustify" data-align="justify" title="Rata Kiri-Kanan (Justify)" aria-label="Rata kiri-kanan" aria-pressed="false"
+            class="renops-fmt-align renops-fmt-el-only inline-flex items-center justify-center w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0">
+      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M3 6h18M3 10h18M3 14h18M3 18h18"/></svg>
+    </button>
+
+    <span class="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" aria-hidden="true"></span>
+
+    <select id="renopsFmtLineHeight" title="Spasi Baris" aria-label="Spasi baris"
+            class="h-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-1 text-[11px] font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-orange-500 cursor-pointer shrink-0">
+      <option value="1">1.0</option>
+      <option value="1.15">1.15</option>
+      <option value="1.25">1.25</option>
+      <option value="1.4">1.4</option>
+      <option value="1.5">1.5</option>
+      <option value="1.75">1.75</option>
+    </select>
+
+    <button type="button" id="btnRenopsFmtReset" title="Reset format sel/dokumen ke bawaan" aria-label="Reset format"
+            class="inline-flex items-center justify-center w-7 h-7 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer shrink-0">
+      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182"/></svg>
+    </button>
+
+    <button type="button" id="btnRenopsFmtMinimize" title="Sembunyikan toolbar format" aria-label="Sembunyikan toolbar format"
+            class="inline-flex items-center justify-center w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer shrink-0">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5"/></svg>
+    </button>
+  </div>
+
+  <!-- Tombol Pil Kecil saat Toolbar Format Disembunyikan -->
+  <button type="button" id="renopsFloatingFormatExpand"
+          class="no-print hidden fixed bottom-4 right-4 z-40 items-center gap-1.5 px-3 py-2 rounded-full border border-slate-300 dark:border-slate-600 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-lg text-xs font-bold text-slate-800 dark:text-slate-100 hover:border-orange-400 cursor-pointer"
+          title="Tampilkan toolbar format teks"
+          aria-label="Tampilkan toolbar format teks">
+    <span class="font-serif font-extrabold text-orange-600 dark:text-orange-400">Aa</span>
+    <span>Format</span>
+  </button>
 </div>
 <script src="<?= assetUrl('assets/vendor/sortablejs/Sortable.min.js') ?>"></script>
+<script src="<?= assetUrl('assets/js/pages/siaga_khusus_studio_picker.js') ?>"></script>
 <script src="<?= assetUrl('assets/js/pages/renops_dokumen.js') ?>"></script>

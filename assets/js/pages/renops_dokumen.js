@@ -7,6 +7,33 @@
   let rev = parseInt(app.dataset.rev, 10) || 0;
   const API = `${window.BASE_URL || ''}/api/renops/${ID}`;
   const dirty = new Set();
+  let stylesDirty = false;
+  let BOOT = { baseUrl: window.BASE_URL || '', namaOperasi: '', styles: { global: {}, elements: {} } };
+  const asPlainObj = (v) => (v && typeof v === 'object' && !Array.isArray(v)) ? Object.assign({}, v) : {};
+  try {
+    const bootEl = document.getElementById('renopsDokBootstrap');
+    if (bootEl) BOOT = Object.assign(BOOT, JSON.parse(bootEl.textContent || '{}'));
+  } catch (_) {}
+  const initRawStyles = asPlainObj(BOOT.styles);
+  const initEls = asPlainObj(initRawStyles.elements);
+  const cleanInitEls = {};
+  Object.keys(initEls).forEach((k) => {
+    const p = asPlainObj(initEls[k]);
+    if (Object.keys(p).length > 0) cleanInitEls[k] = p;
+  });
+  const docStyles = {
+    global: asPlainObj(initRawStyles.global),
+    elements: cleanInitEls,
+  };
+  const FONT_STACKS = {
+    'Arial': 'Arial, Helvetica, sans-serif',
+    'Times New Roman': "'Times New Roman', Times, serif",
+    'Calibri': "Calibri, 'Segoe UI', Arial, sans-serif",
+    'Georgia': 'Georgia, serif',
+    'Tahoma': 'Tahoma, Geneva, sans-serif',
+    'Verdana': 'Verdana, Geneva, sans-serif',
+    'Courier New': "'Courier New', Courier, monospace",
+  };
   const COLS = {
     data_kejadian: ['label', 'value'],
     aset: ['grup', 'aset', 'jumlah'],
@@ -16,7 +43,15 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const secs = () => $$('[data-sec]', app);
-  const val = (el) => (el.innerText || '').replace(/\r\n?/g, '\n').trim();
+  const normalizePlainText = (raw) => String(raw || '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((ln) => ln.replace(/[ \t]+$/, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const val = (el) => normalizePlainText(el ? el.innerText : '');
 
   function msg(text, bad) {
     const m = $('#renopsMsg');
@@ -93,12 +128,21 @@
       el.setAttribute('contenteditable', 'plaintext-only');
     } else {
       el.setAttribute('contenteditable', 'true');
-      el.addEventListener('paste', function (e) {
-        e.preventDefault();
-        const text = (e.clipboardData || window.clipboardData).getData('text/plain');
-        document.execCommand('insertText', false, text);
-      });
     }
+    el.addEventListener('paste', function (e) {
+      e.preventDefault();
+      const raw = (e.clipboardData || window.clipboardData).getData('text/plain');
+      const clean = String(raw || '')
+        .replace(/\u00A0/g, ' ')
+        .replace(/\r\n?/g, '\n')
+        .split('\n')
+        .map((ln) => ln.replace(/[ \t]+$/, ''))
+        .join('\n')
+        .replace(/\n{3,}/g, '\n\n');
+      if (typeof document.execCommand === 'function') {
+        document.execCommand('insertText', false, clean);
+      }
+    });
   }
   function ctlButton(text, color, fn) {
     const b = document.createElement('button');
@@ -132,8 +176,9 @@
   }
 
   const badgeUnsaved = $('#badgeUnsaved');
+  const hasUnsaved = () => dirty.size > 0 || stylesDirty;
   const syncUnsavedUi = () => {
-    if (badgeUnsaved) badgeUnsaved.classList.toggle('hidden', dirty.size === 0);
+    if (badgeUnsaved) badgeUnsaved.classList.toggle('hidden', !hasUnsaved());
   };
   const mark = (sec) => { dirty.add(sec.dataset.sec); syncUnsavedUi(); };
   app.addEventListener('input', (ev) => { const s = ev.target.closest && ev.target.closest('[data-sec]'); if (s) mark(s); });
@@ -224,13 +269,19 @@
   }
 
   async function save() {
-    if (!dirty.size) return;
+    flushPendingText();
+    if (!hasUnsaved()) return;
     const sections = {};
     secs().forEach((s) => { if (dirty.has(s.dataset.sec)) sections[s.dataset.sec] = collect(s); });
-    const res = await api('PUT', '/dokumen', { sections, rev });
+    const payload = { sections, rev };
+    if (stylesDirty) {
+      payload.styles = docStyles;
+    }
+    const res = await api('PUT', '/dokumen', payload);
     if (!Number.isInteger(res.rev)) throw new Error('Respons server tidak valid; suntingan belum tentu tersimpan. Muat ulang halaman.');
     rev = res.rev;
     dirty.clear();
+    stylesDirty = false;
     syncUnsavedUi();
   }
 
@@ -255,7 +306,7 @@
   const btnCetakDraf = $('#btnCetakDraf');
   if (btnCetakDraf) {
     btnCetakDraf.addEventListener('click', async (ev) => {
-      if (!dirty.size) return;
+      if (!hasUnsaved()) return;
       ev.preventDefault();
       const w = window.open('', '_blank'); // dibuka saat klik agar tidak diblokir popup
       try {
@@ -266,7 +317,7 @@
   }
   $$('#btnCapturePeta, #btnCapturePetaRencana', app).forEach((a) => {
     a.addEventListener('click', async (ev) => {
-      if (!dirty.size) return;
+      if (!hasUnsaved()) return;
       ev.preventDefault();
       try { await save(); window.location.href = a.href; } catch (e) { fail(e); }
     });
@@ -377,8 +428,44 @@
 
   // ---- foto ----
   const fileInput = $('#inputFoto');
-  $('#btnUploadFoto').addEventListener('click', () => fileInput.click());
-  fileInput.addEventListener('change', async () => {
+  const btnUploadFoto = $('#btnUploadFoto');
+  if (btnUploadFoto && fileInput) btnUploadFoto.addEventListener('click', () => fileInput.click());
+  const btnPilihStudioFoto = $('#btnPilihStudioFoto');
+  if (btnPilihStudioFoto) {
+    btnPilihStudioFoto.addEventListener('click', async () => {
+      if (!window.SkStudioPicker || typeof window.SkStudioPicker.open !== 'function') {
+        swalError('Komponen Belum Siap', 'Pemilih Studio Dokumentasi tidak tersedia.');
+        return;
+      }
+      const existingCount = $$('figure.foto[data-id-foto]', app).length;
+      if (existingCount >= 12) {
+        swalError('Kuota Foto Penuh', 'Maksimal 12 foto per RENOPS. Hapus sebagian dokumentasi terlebih dahulu.');
+        return;
+      }
+      const opLabel = BOOT.namaOperasi ? `Operasi: ${BOOT.namaOperasi}` : 'Dokumentasi khusus operasi SAR ini';
+      await window.SkStudioPicker.open({
+        baseUrl: BOOT.baseUrl || window.BASE_URL || '',
+        fetchUrl: `/renops/${ID}/foto/studio`,
+        titleSubtitle: `Studio Dokumentasi — ${opLabel}`,
+        emptyMessage: 'Belum ada kolase/foto di Studio Dokumentasi untuk operasi SAR ini.',
+        searchPlaceholder: 'Cari judul atau tanggal dokumentasi operasi ini...',
+        pickLabel: '+ Lampirkan',
+        onPick: async (item) => {
+          btnPilihStudioFoto.disabled = true;
+          try {
+            await save();
+            await api('POST', '/foto/studio', { id_dokumentasi: item.id_dokumentasi });
+            if (typeof showToast === 'function') showToast('Dokumentasi dari Studio berhasil dilampirkan!', 'success');
+            window.location.reload();
+          } catch (e) {
+            btnPilihStudioFoto.disabled = false;
+            fail(e);
+          }
+        },
+      });
+    });
+  }
+  if (fileInput) fileInput.addEventListener('change', async () => {
     const files = Array.from(fileInput.files || []);
     if (!files.length) return;
 
@@ -470,13 +557,13 @@
       }
     }
   });
-  // Rapikan distribusi maksimal 6 foto per .foto-grid dan perbarui nomor Gambar X. secara langsung di DOM.
+  // Rapikan distribusi 1 dokumentasi per lembar lampiran dan perbarui nomor Gambar X. secara langsung di DOM.
   function rebalanceAndRenumberFotos() {
     const grids = $$('.foto-grid', app);
     const baseGambar = grids.length ? (parseInt(grids[0].dataset.baseGambar, 10) || 0) : 0;
     const allFigs = $$('figure.foto[data-id-foto]', app);
     grids.forEach((g, gi) => {
-      allFigs.slice(gi * 6, (gi + 1) * 6).forEach((fig) => g.append(fig));
+      allFigs.slice(gi, gi + 1).forEach((fig) => g.append(fig));
     });
     allFigs.forEach((fig, idx) => {
       const numEl = $('.foto-num', fig);
@@ -763,6 +850,465 @@
   secs().forEach(setup);
   if (typeof window.paginateRenopsSheets === 'function') window.paginateRenopsSheets();
 
+  // ---- Floating Format Toolbar + Unified Undo / Redo (teks & format, tanpa markup mentah) ----
+  const MAX_HISTORY = 80;
+  const undoStack = [];
+  const redoStack = [];
+  const pendingTextMap = new Map();
+  const docWrap = document.getElementById('renopsDocWrap');
+  let activeEl = null;
+  let formatScope = 'element';
+
+  const floatingBar = $('#renopsFloatingFormatBar');
+  const expandBtn = $('#renopsFloatingFormatExpand');
+  const minimizeBtn = $('#btnRenopsFmtMinimize');
+  const btnUndo = $('#btnRenopsFmtUndo');
+  const btnRedo = $('#btnRenopsFmtRedo');
+  const btnScope = $('#btnRenopsFmtScope');
+  const scopeTextEl = $('#renopsFmtScopeText');
+  const targetLabelEl = $('#renopsFmtTargetLabel');
+  const fontSelect = $('#renopsFmtFont');
+  const sizeValEl = $('#renopsFmtSizeVal');
+  const lineHeightSelect = $('#renopsFmtLineHeight');
+  const btnBold = $('#btnRenopsFmtBold');
+  const btnItalic = $('#btnRenopsFmtItalic');
+  const btnUnderline = $('#btnRenopsFmtUnderline');
+  const btnResetFmt = $('#btnRenopsFmtReset');
+  const alignButtons = $$('.renops-fmt-align');
+  const elOnlyButtons = $$('.renops-fmt-el-only');
+
+  const cloneObj = (o) => JSON.parse(JSON.stringify(o || {}));
+  const cloneNodes = (el) => Array.from(el.childNodes).map((n) => n.cloneNode(true));
+  const nodesEqual = (a, b) => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!a[i].isEqualNode(b[i])) return false;
+    }
+    return true;
+  };
+  const restoreNodes = (el, snapshot) => {
+    el.replaceChildren(...snapshot.map((n) => n.cloneNode(true)));
+  };
+
+  function updateHistoryButtons() {
+    if (btnUndo) btnUndo.disabled = undoStack.length === 0;
+    if (btnRedo) btnRedo.disabled = redoStack.length === 0;
+  }
+
+  function pushHistory(entry) {
+    undoStack.push(entry);
+    if (undoStack.length > MAX_HISTORY) undoStack.shift();
+    redoStack.length = 0;
+    updateHistoryButtons();
+  }
+
+  function flushPendingText(targetEl) {
+    const keys = targetEl ? [targetEl] : Array.from(pendingTextMap.keys());
+    keys.forEach((el) => {
+      const pending = pendingTextMap.get(el);
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      pendingTextMap.delete(el);
+      const afterNodes = cloneNodes(el);
+      if (!nodesEqual(pending.beforeNodes, afterNodes)) {
+        pushHistory({ type: 'text', el, beforeNodes: pending.beforeNodes, afterNodes });
+        el._rdocLastNodes = afterNodes;
+      }
+    });
+  }
+
+  function applyGlobalCssVars() {
+    if (!docWrap) return;
+    const g = asPlainObj(docStyles.global);
+    if (g.fontFamily && FONT_STACKS[g.fontFamily]) docWrap.style.setProperty('--renops-font-family', FONT_STACKS[g.fontFamily]);
+    else docWrap.style.removeProperty('--renops-font-family');
+    if (g.fontSizePt !== undefined && g.fontSizePt !== null && g.fontSizePt !== '') docWrap.style.setProperty('--renops-font-size', `${g.fontSizePt}pt`);
+    else docWrap.style.removeProperty('--renops-font-size');
+    if (g.lineHeight !== undefined && g.lineHeight !== null && g.lineHeight !== '') docWrap.style.setProperty('--renops-line-height', String(g.lineHeight));
+    else docWrap.style.removeProperty('--renops-line-height');
+  }
+
+  function applyElementStyleProps(styleKey) {
+    if (!styleKey) return;
+    const el = app.querySelector(`[data-style-key="${CSS.escape(styleKey)}"]`);
+    if (!el) return;
+    const p = asPlainObj(docStyles.elements[styleKey]);
+    if (p.fontFamily && FONT_STACKS[p.fontFamily]) { el.style.setProperty('--el-ff', FONT_STACKS[p.fontFamily]); el.dataset.sFf = '1'; }
+    else { el.style.removeProperty('--el-ff'); delete el.dataset.sFf; }
+    if (p.fontSizePt !== undefined && p.fontSizePt !== null && p.fontSizePt !== '') { el.style.setProperty('--el-fs', `${p.fontSizePt}pt`); el.dataset.sFs = '1'; }
+    else { el.style.removeProperty('--el-fs'); delete el.dataset.sFs; }
+    if (p.lineHeight !== undefined && p.lineHeight !== null && p.lineHeight !== '') { el.style.setProperty('--el-lh', String(p.lineHeight)); el.dataset.sLh = '1'; }
+    else { el.style.removeProperty('--el-lh'); delete el.dataset.sLh; }
+    if (p.fontWeight) { el.style.setProperty('--el-fw', p.fontWeight === 'bold' ? '700' : '400'); el.dataset.sFw = '1'; }
+    else { el.style.removeProperty('--el-fw'); delete el.dataset.sFw; }
+    if (p.fontStyle) { el.style.setProperty('--el-fst', p.fontStyle); el.dataset.sFst = '1'; }
+    else { el.style.removeProperty('--el-fst'); delete el.dataset.sFst; }
+    if (p.textDecoration) { el.style.setProperty('--el-td', p.textDecoration); el.dataset.sTd = '1'; }
+    else { el.style.removeProperty('--el-td'); delete el.dataset.sTd; }
+    if (p.textAlign) {
+      el.style.setProperty('--el-ta', p.textAlign);
+      el.dataset.sTa = p.textAlign;
+      el.style.textJustify = p.textAlign === 'justify' ? 'inter-word' : '';
+    } else {
+      el.style.removeProperty('--el-ta');
+      delete el.dataset.sTa;
+      el.style.textJustify = '';
+    }
+  }
+
+  function matchFontName(computedFont) {
+    const lower = String(computedFont || '').toLowerCase();
+    const names = Object.keys(FONT_STACKS);
+    for (let i = 0; i < names.length; i++) {
+      if (lower.includes(names[i].toLowerCase())) return names[i];
+    }
+    return 'Arial';
+  }
+
+  function pxToPtHalf(pxVal) {
+    const px = parseFloat(pxVal);
+    if (!Number.isFinite(px) || px <= 0) return 10.5;
+    return Math.round(((px * 72) / 96) * 2) / 2;
+  }
+
+  function getEffectiveScope() {
+    if (!activeEl || !activeEl.dataset.styleKey) return 'global';
+    return formatScope === 'global' ? 'global' : 'element';
+  }
+
+  function getCurrentFontSizePt(scope) {
+    if (scope === 'element' && activeEl) {
+      const p = docStyles.elements[activeEl.dataset.styleKey];
+      if (p && Number.isFinite(Number(p.fontSizePt))) return Number(p.fontSizePt);
+      return pxToPtHalf(window.getComputedStyle(activeEl).fontSize);
+    }
+    if (Number.isFinite(Number(docStyles.global.fontSizePt))) return Number(docStyles.global.fontSizePt);
+    return 10.5;
+  }
+
+  function setBtnActive(btn, isActive) {
+    if (!btn) return;
+    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    btn.classList.toggle('bg-orange-100', isActive);
+    btn.classList.toggle('text-orange-700', isActive);
+    btn.classList.toggle('dark:bg-orange-500/25', isActive);
+    btn.classList.toggle('dark:text-orange-300', isActive);
+  }
+
+  function syncToolbarUi() {
+    const scope = getEffectiveScope();
+    const isEl = scope === 'element' && activeEl;
+    if (scopeTextEl) scopeTextEl.textContent = scope === 'global' ? 'Semua' : 'Sel';
+    if (btnScope) {
+      btnScope.classList.toggle('border-orange-400', scope === 'global');
+      btnScope.classList.toggle('text-orange-700', scope === 'global');
+      btnScope.classList.toggle('dark:text-orange-300', scope === 'global');
+    }
+    if (targetLabelEl) {
+      const label = scope === 'global' ? 'Seluruh Dok.' : (activeEl.dataset.styleLabel || 'Sel aktif');
+      targetLabelEl.textContent = label;
+      targetLabelEl.title = label;
+    }
+    elOnlyButtons.forEach((b) => { b.disabled = !isEl; });
+
+    let curFont = 'Arial';
+    let curSize = 10.5;
+    let curLh = '1.25';
+    let curBold = false;
+    let curItalic = false;
+    let curUnderline = false;
+    let curAlign = 'left';
+
+    if (isEl) {
+      const p = asPlainObj(docStyles.elements[activeEl.dataset.styleKey]);
+      const cs = window.getComputedStyle(activeEl);
+      curFont = p.fontFamily || matchFontName(cs.fontFamily);
+      curSize = Number.isFinite(Number(p.fontSizePt)) ? Number(p.fontSizePt) : pxToPtHalf(cs.fontSize);
+      if (p.lineHeight !== undefined) curLh = String(p.lineHeight);
+      else {
+        const lhPx = parseFloat(cs.lineHeight);
+        const fsPx = parseFloat(cs.fontSize);
+        if (Number.isFinite(lhPx) && Number.isFinite(fsPx) && fsPx > 0) curLh = String(Math.round((lhPx / fsPx) * 20) / 20);
+      }
+      curBold = p.fontWeight ? p.fontWeight === 'bold' : (parseInt(cs.fontWeight, 10) >= 600);
+      curItalic = p.fontStyle ? p.fontStyle === 'italic' : (cs.fontStyle === 'italic');
+      const decoStr = p.textDecoration || cs.textDecorationLine || cs.textDecoration || '';
+      curUnderline = String(decoStr).includes('underline');
+      const ta = p.textAlign || cs.textAlign || 'left';
+      curAlign = ta === 'start' ? 'left' : (ta === 'end' ? 'right' : ta);
+    } else {
+      const g = asPlainObj(docStyles.global);
+      curFont = g.fontFamily || 'Arial';
+      curSize = Number.isFinite(Number(g.fontSizePt)) ? Number(g.fontSizePt) : 10.5;
+      curLh = g.lineHeight !== undefined ? String(g.lineHeight) : '1.25';
+    }
+
+    if (fontSelect) fontSelect.value = FONT_STACKS[curFont] ? curFont : 'Arial';
+    if (sizeValEl) sizeValEl.textContent = `${Number(curSize.toFixed(1))}pt`;
+    if (lineHeightSelect) {
+      const opts = Array.from(lineHeightSelect.options).map((o) => o.value);
+      if (opts.includes(curLh)) lineHeightSelect.value = curLh;
+      else {
+        const targetNum = parseFloat(curLh) || 1.25;
+        let closest = '1.25';
+        let minDiff = Infinity;
+        opts.forEach((ov) => {
+          const d = Math.abs(parseFloat(ov) - targetNum);
+          if (d < minDiff) { minDiff = d; closest = ov; }
+        });
+        lineHeightSelect.value = closest;
+      }
+    }
+    setBtnActive(btnBold, Boolean(isEl && curBold));
+    setBtnActive(btnItalic, Boolean(isEl && curItalic));
+    setBtnActive(btnUnderline, Boolean(isEl && curUnderline));
+    alignButtons.forEach((b) => setBtnActive(b, Boolean(isEl && b.dataset.align === curAlign)));
+  }
+
+  function repaginateAfterStyle() {
+    if (typeof window.paginateRenopsSheets === 'function') {
+      setTimeout(() => {
+        window.paginateRenopsSheets();
+        if (typeof measureSheets === 'function') measureSheets();
+        if (typeof fit === 'function' && sheets.length) fit();
+      }, 20);
+    }
+  }
+
+  function mutateStyle(mutator, forceScope) {
+    flushPendingText();
+    const scope = forceScope || getEffectiveScope();
+    if (scope === 'element') {
+      if (!activeEl || !activeEl.dataset.styleKey) return;
+      const key = activeEl.dataset.styleKey;
+      const before = cloneObj(docStyles.elements[key] || {});
+      const next = cloneObj(before);
+      mutator(next);
+      if (Object.keys(next).length === 0) delete docStyles.elements[key];
+      else docStyles.elements[key] = next;
+      const after = cloneObj(docStyles.elements[key] || {});
+      if (JSON.stringify(before) !== JSON.stringify(after)) {
+        pushHistory({ type: 'style', scope: 'element', key, before, after });
+        applyElementStyleProps(key);
+        stylesDirty = true;
+        syncUnsavedUi();
+        repaginateAfterStyle();
+      }
+    } else {
+      const before = cloneObj(docStyles.global || {});
+      const next = cloneObj(before);
+      mutator(next);
+      docStyles.global = next;
+      const after = cloneObj(docStyles.global || {});
+      if (JSON.stringify(before) !== JSON.stringify(after)) {
+        pushHistory({ type: 'style', scope: 'global', key: '', before, after });
+        applyGlobalCssVars();
+        stylesDirty = true;
+        syncUnsavedUi();
+        repaginateAfterStyle();
+      }
+    }
+    syncToolbarUi();
+  }
+
+  function applyHistoryEntry(entry, direction) {
+    if (!entry) return;
+    if (entry.type === 'text' && entry.el) {
+      const targetNodes = direction === 'undo' ? entry.beforeNodes : entry.afterNodes;
+      restoreNodes(entry.el, targetNodes);
+      entry.el._rdocLastNodes = cloneNodes(entry.el);
+      const secEl = entry.el.closest && entry.el.closest('[data-sec]');
+      if (secEl) mark(secEl);
+      setActiveEditable(entry.el);
+    } else if (entry.type === 'style') {
+      const snapshot = cloneObj(direction === 'undo' ? entry.before : entry.after);
+      if (entry.scope === 'global') {
+        docStyles.global = snapshot;
+        applyGlobalCssVars();
+      } else if (entry.key) {
+        if (Object.keys(snapshot).length === 0) delete docStyles.elements[entry.key];
+        else docStyles.elements[entry.key] = snapshot;
+        applyElementStyleProps(entry.key);
+      }
+      stylesDirty = true;
+      syncUnsavedUi();
+      syncToolbarUi();
+      repaginateAfterStyle();
+    }
+  }
+
+  function doUndo() {
+    flushPendingText();
+    const entry = undoStack.pop();
+    if (!entry) return;
+    redoStack.push(entry);
+    applyHistoryEntry(entry, 'undo');
+    updateHistoryButtons();
+  }
+
+  function doRedo() {
+    flushPendingText();
+    const entry = redoStack.pop();
+    if (!entry) return;
+    undoStack.push(entry);
+    applyHistoryEntry(entry, 'redo');
+    updateHistoryButtons();
+  }
+
+  function setActiveEditable(el) {
+    if (activeEl === el) {
+      syncToolbarUi();
+      return;
+    }
+    if (activeEl) activeEl.classList.remove('is-fmt-active');
+    activeEl = el || null;
+    if (activeEl) activeEl.classList.add('is-fmt-active');
+    syncToolbarUi();
+  }
+
+  $$('[data-style-key]', app).forEach((el) => {
+    if (!el.isContentEditable) return;
+    el._rdocLastNodes = cloneNodes(el);
+    el.addEventListener('focus', () => setActiveEditable(el));
+    el.addEventListener('input', () => {
+      const existing = pendingTextMap.get(el);
+      const beforeNodes = existing ? existing.beforeNodes : (el._rdocLastNodes || cloneNodes(el));
+      if (existing) clearTimeout(existing.timer);
+      const timer = setTimeout(() => {
+        pendingTextMap.delete(el);
+        const afterNodes = cloneNodes(el);
+        if (!nodesEqual(beforeNodes, afterNodes)) {
+          pushHistory({ type: 'text', el, beforeNodes, afterNodes });
+          el._rdocLastNodes = afterNodes;
+        }
+      }, 350);
+      pendingTextMap.set(el, { beforeNodes, timer });
+    });
+    el.addEventListener('blur', () => flushPendingText(el));
+  });
+
+  if (floatingBar) {
+    $$('button', floatingBar).forEach((btn) => {
+      btn.addEventListener('mousedown', (e) => e.preventDefault());
+    });
+  }
+  if (btnUndo) btnUndo.addEventListener('click', doUndo);
+  if (btnRedo) btnRedo.addEventListener('click', doRedo);
+  if (btnScope) {
+    btnScope.addEventListener('click', () => {
+      formatScope = formatScope === 'element' ? 'global' : 'element';
+      syncToolbarUi();
+    });
+  }
+  if (fontSelect) {
+    fontSelect.addEventListener('change', () => {
+      const v = fontSelect.value;
+      if (!FONT_STACKS[v]) return;
+      mutateStyle((st) => { st.fontFamily = v; });
+    });
+  }
+  function bumpFontSize(delta) {
+    const scope = getEffectiveScope();
+    const cur = getCurrentFontSizePt(scope);
+    const nextPt = Math.max(7, Math.min(20, Math.round((cur + delta) * 2) / 2));
+    mutateStyle((st) => { st.fontSizePt = nextPt; }, scope);
+  }
+  const btnDec = $('#btnRenopsFmtSizeDec');
+  const btnInc = $('#btnRenopsFmtSizeInc');
+  if (btnDec) btnDec.addEventListener('click', () => bumpFontSize(-0.5));
+  if (btnInc) btnInc.addEventListener('click', () => bumpFontSize(0.5));
+
+  function toggleBold() {
+    if (getEffectiveScope() !== 'element' || !activeEl) return;
+    const cs = window.getComputedStyle(activeEl);
+    const p = docStyles.elements[activeEl.dataset.styleKey];
+    const curBold = p && p.fontWeight ? p.fontWeight === 'bold' : (parseInt(cs.fontWeight, 10) >= 600);
+    mutateStyle((st) => { st.fontWeight = curBold ? 'normal' : 'bold'; }, 'element');
+  }
+  function toggleItalic() {
+    if (getEffectiveScope() !== 'element' || !activeEl) return;
+    const cs = window.getComputedStyle(activeEl);
+    const p = docStyles.elements[activeEl.dataset.styleKey];
+    const curItalic = p && p.fontStyle ? p.fontStyle === 'italic' : (cs.fontStyle === 'italic');
+    mutateStyle((st) => { st.fontStyle = curItalic ? 'normal' : 'italic'; }, 'element');
+  }
+  function toggleUnderline() {
+    if (getEffectiveScope() !== 'element' || !activeEl) return;
+    const cs = window.getComputedStyle(activeEl);
+    const p = docStyles.elements[activeEl.dataset.styleKey];
+    const deco = (p && p.textDecoration) || cs.textDecorationLine || cs.textDecoration || '';
+    const curU = String(deco).includes('underline');
+    mutateStyle((st) => { st.textDecoration = curU ? 'none' : 'underline'; }, 'element');
+  }
+  if (btnBold) btnBold.addEventListener('click', toggleBold);
+  if (btnItalic) btnItalic.addEventListener('click', toggleItalic);
+  if (btnUnderline) btnUnderline.addEventListener('click', toggleUnderline);
+  alignButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (getEffectiveScope() !== 'element' || !activeEl) return;
+      mutateStyle((st) => { st.textAlign = btn.dataset.align || 'left'; }, 'element');
+    });
+  });
+  if (lineHeightSelect) {
+    lineHeightSelect.addEventListener('change', () => {
+      const num = parseFloat(lineHeightSelect.value);
+      if (!Number.isFinite(num)) return;
+      mutateStyle((st) => { st.lineHeight = Math.max(1, Math.min(2.2, Math.round(num * 100) / 100)); });
+    });
+  }
+  if (btnResetFmt) {
+    btnResetFmt.addEventListener('click', () => {
+      mutateStyle((st) => { Object.keys(st).forEach((k) => delete st[k]); });
+    });
+  }
+
+  function setFmtBarCollapsed(collapsed) {
+    if (!floatingBar || !expandBtn) return;
+    floatingBar.classList.toggle('hidden', collapsed);
+    floatingBar.classList.toggle('flex', !collapsed);
+    expandBtn.classList.toggle('hidden', !collapsed);
+    expandBtn.classList.toggle('inline-flex', collapsed);
+    try { sessionStorage.setItem('renops_fmt_bar_collapsed', collapsed ? '1' : '0'); } catch (_) {}
+  }
+  if (minimizeBtn) minimizeBtn.addEventListener('click', () => setFmtBarCollapsed(true));
+  if (expandBtn) expandBtn.addEventListener('click', () => setFmtBarCollapsed(false));
+  try {
+    if (sessionStorage.getItem('renops_fmt_bar_collapsed') === '1') setFmtBarCollapsed(true);
+  } catch (_) {}
+
+  document.addEventListener('keydown', (e) => {
+    const target = e.target;
+    if (!(target instanceof Element) || !app.contains(target)) return;
+    const tag = target.tagName;
+    const isEditable = target.isContentEditable && target.hasAttribute('data-style-key');
+    if (!isEditable && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT')) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (!mod) return;
+    const k = String(e.key || '').toLowerCase();
+    if (k === 'z' && !e.shiftKey) {
+      e.preventDefault();
+      doUndo();
+    } else if ((k === 'z' && e.shiftKey) || k === 'y') {
+      e.preventDefault();
+      doRedo();
+    } else if (isEditable && k === 'b') {
+      e.preventDefault();
+      setActiveEditable(target);
+      toggleBold();
+    } else if (isEditable && k === 'i') {
+      e.preventDefault();
+      setActiveEditable(target);
+      toggleItalic();
+    } else if (isEditable && k === 'u') {
+      e.preventDefault();
+      setActiveEditable(target);
+      toggleUnderline();
+    }
+  });
+
+  syncToolbarUi();
+  updateHistoryButtons();
+
   // ---- muat pas lebar: layar saja (@media print & exporter PDF memakai zoom 1); 72px kanan untuk lencana/Reset ----
   const paper = $('#renopsPaper');
   const zoomPctEl = $('#renopsZoomPct');
@@ -824,5 +1370,5 @@
       }
     });
   }
-  window.addEventListener('beforeunload', (ev) => { if (dirty.size) { ev.preventDefault(); ev.returnValue = ''; } });
+  window.addEventListener('beforeunload', (ev) => { if (hasUnsaved()) { ev.preventDefault(); ev.returnValue = ''; } });
 })();

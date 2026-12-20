@@ -157,6 +157,67 @@ try {
     [$c, $j] = runApi("/renops/{$rY}/foto/bulk-delete", 'POST', ['ids' => [(int)$fy2['id_foto'], (int)$fy['id_foto']]], $sess);
     assertCondition($c === 200 && ($j['deleted'] ?? 0) === 2 && count(RenopsFotoModel::listByRenops($rY)) === 0,
         "POST /foto/bulk-delete menghapus banyak foto sekaligus (dapat {$c})");
+
+    // Uji PUT styles + judul_operasi + normalisasi paragraf kosong berlebih
+    [$c, $j] = runApi("/renops/{$rY}/dokumen", 'PUT', [
+        'rev' => 0,
+        'sections' => ['judul_operasi' => 'Judul Uji Editable', 'mission' => "Baris 1\n\n\n\n\nBaris 2   "],
+        'styles' => [
+            'global' => ['fontFamily' => 'Times New Roman', 'fontSizePt' => 11, 'lineHeight' => 1.35],
+            'elements' => ['sec_mission' => ['fontWeight' => 'bold', 'textAlign' => 'justify', 'evil' => 'url(x)']],
+        ],
+    ], $sess);
+    $resolvedAfter = RenopsDokumenService::resolve($rY);
+    assertCondition(
+        $c === 200
+        && ($resolvedAfter['sections']['judul_operasi'] ?? '') === 'Judul Uji Editable'
+        && ($resolvedAfter['sections']['mission'] ?? '') === "Baris 1\n\nBaris 2"
+        && ($resolvedAfter['styles']['global']['fontFamily'] ?? '') === 'Times New Roman'
+        && ($resolvedAfter['styles']['elements']['sec_mission']['fontWeight'] ?? '') === 'bold'
+        && !isset($resolvedAfter['styles']['elements']['sec_mission']['evil']),
+        "PUT dokumen mendukung judul_operasi, styles whitelist, & merapikan baris kosong berlebih (dapat {$c})"
+    );
+    // Uji endpoint GET & POST /foto/studio (hanya image milik operasi yang sama)
+    $opsOther = OperasiModel::create(['nama_operasi' => 'Operasi Lain Studio', 'nama_pelapor' => 'Uji']);
+    $studioDir = OperasiDokumentasiModel::ensureUploadDir();
+    $imgOwnRel = 'uploads/operasi_dokumentasi/test_studio_own_' . bin2hex(random_bytes(4)) . '.png';
+    $imgOtherRel = 'uploads/operasi_dokumentasi/test_studio_other_' . bin2hex(random_bytes(4)) . '.png';
+    $vidOwnRel = 'uploads/operasi_dokumentasi/test_studio_vid_' . bin2hex(random_bytes(4)) . '.mp4';
+    ob_start();
+    imagepng(imagecreatetruecolor(64, 48));
+    $pngData = (string)ob_get_clean();
+    file_put_contents(ROOT_DIR . '/' . $imgOwnRel, $pngData);
+    file_put_contents(ROOT_DIR . '/' . $imgOtherRel, $pngData);
+    file_put_contents(ROOT_DIR . '/' . $vidOwnRel, 'fake-mp4');
+    $db = getDB();
+    $db->prepare("INSERT INTO OperasiDokumentasi (id_operasi, judul, media_type, mime_type, file_path) VALUES (?, 'Kolase Operasi Ini', 'image', 'image/png', ?)")->execute([$opsY, $imgOwnRel]);
+    $idDokOwn = (int)$db->lastInsertId();
+    $db->prepare("INSERT INTO OperasiDokumentasi (id_operasi, judul, media_type, mime_type, file_path) VALUES (?, 'Video Operasi Ini', 'video', 'video/mp4', ?)")->execute([$opsY, $vidOwnRel]);
+    $db->prepare("INSERT INTO OperasiDokumentasi (id_operasi, judul, media_type, mime_type, file_path) VALUES (?, 'Kolase Operasi Lain', 'image', 'image/png', ?)")->execute([$opsOther, $imgOtherRel]);
+    $idDokOther = (int)$db->lastInsertId();
+
+    [$cSt, $jSt] = runApi("/renops/{$rY}/foto/studio", 'GET', [], $sess);
+    assertCondition(
+        $cSt === 200 && count($jSt['items'] ?? []) === 1 && (int)($jSt['items'][0]['id_dokumentasi'] ?? 0) === $idDokOwn,
+        "GET /foto/studio hanya mengembalikan gambar Studio milik operasi yang sama (dapat {$cSt})"
+    );
+    [$cCross] = runApi("/renops/{$rY}/foto/studio", 'POST', ['id_dokumentasi' => $idDokOther], $sess);
+    assertCondition($cCross === 422, "POST /foto/studio menolak gambar dari operasi SAR lain (dapat {$cCross})");
+    [$cAtt, $jAtt] = runApi("/renops/{$rY}/foto/studio", 'POST', ['id_dokumentasi' => $idDokOwn], $sess);
+    $attachedFoto = $jAtt['item'] ?? null;
+    assertCondition(
+        $cAtt === 200 && is_array($attachedFoto) && str_starts_with((string)($attachedFoto['path'] ?? ''), 'uploads/renops_foto/')
+        && is_file(ROOT_DIR . '/' . (string)($attachedFoto['path'] ?? '')),
+        "POST /foto/studio menyalin gambar Studio ke uploads/renops_foto/ (dapat {$cAtt})"
+    );
+    if (is_array($attachedFoto) && !empty($attachedFoto['id_foto'])) {
+        RenopsFotoModel::delete((int)$attachedFoto['id_foto'], $rY);
+    }
+    assertCondition(is_file(ROOT_DIR . '/' . $imgOwnRel), 'Menghapus lampiran foto RENOPS tidak menghapus berkas asli Studio Dokumentasi');
+    @unlink(ROOT_DIR . '/' . $imgOwnRel);
+    @unlink(ROOT_DIR . '/' . $imgOtherRel);
+    @unlink(ROOT_DIR . '/' . $vidOwnRel);
+    OperasiModel::delete($opsOther);
 } catch (Throwable $e) {
     assertCondition(false, 'Handler API: ' . $e->getMessage());
 } finally {

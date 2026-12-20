@@ -13,8 +13,9 @@ $orgStaf = [
     'staf_operasi' => 'STAF OPERASI', 'staf_admin' => 'STAF ADMIN', 'staf_logistik' => 'STAF LOGISTIK',
     'staf_intelijen' => 'STAF INTELIJEN', 'staf_humas' => 'STAF HUMAS', 'staf_komunikasi' => 'STAF KOMUNIKASI',
 ];
+$orgStyle = isset($styleAttr) && is_callable($styleAttr) ? $styleAttr : static fn(string $k, string $l = ''): string => '';
 $orgBox = fn(string $judul, string $key): string => '<div class="org-box"><div class="oh">' . e($judul) . '</div><div class="ob"'
-    . $col($key) . '>' . nl2br(e((string)($orgData[$key] ?? ''))) . '</div></div>';
+    . $col($key) . $orgStyle('str_' . $key, 'Struktur: ' . $judul) . '>' . nl2br(e((string)($orgData[$key] ?? ''))) . '</div></div>';
 $orgSru = $orgData['sru'] ?? [];
 ?>
 <style>
@@ -65,11 +66,11 @@ $orgSru = $orgData['sru'] ?? [];
     </div>
     <?php if ($orgSru): ?>
         <div class="org-sru-row">
-            <?php foreach ($orgSru as $orgS): ?>
+            <?php foreach ($orgSru as $orgSruIdx => $orgS): ?>
                 <div class="org-sru"<?= $row ?>>
                     <div class="org-box">
                         <div class="oh"<?= $col('nama') ?>><?= e((string)($orgS['nama'] ?? '')) ?></div>
-                        <div class="ob"<?= $col('keterangan') ?>><?= nl2br(e((string)($orgS['keterangan'] ?? ''))) ?></div>
+                        <div class="ob"<?= $col('keterangan') . $orgStyle('str_sru_' . $orgSruIdx, 'Keterangan SRU #' . ((int)$orgSruIdx + 1)) ?>><?= nl2br(e((string)($orgS['keterangan'] ?? ''))) ?></div>
                     </div>
                 </div>
             <?php endforeach; ?>

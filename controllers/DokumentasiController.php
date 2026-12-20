@@ -245,6 +245,10 @@ class DokumentasiController extends BaseController {
             $operasiPayload = null;
         }
 
+        $initialCollageMode = 'biasa';
+        $backDetailUrl = BASE_URL . '/dokumentasi.php';
+        $backDetailLabel = 'Kembali ke Arsip Dokumentasi';
+
         if ($editDok !== null) {
             if (!empty($editDok['hari_ke'])) {
                 $hariLabel = (string)$editDok['hari_ke'];
@@ -254,6 +258,45 @@ class DokumentasiController extends BaseController {
             }
             if (!empty($editDok['judul'])) {
                 $judulDefault = (string)$editDok['judul'];
+            }
+            $projMode = strtolower(trim((string)($editProject['collageMode'] ?? '')));
+            if (in_array($projMode, ['biasa', 'gabungan', 'berlabel'], true)) {
+                $initialCollageMode = $projMode;
+            }
+        } else {
+            $qMode = strtolower(trim((string)($_GET['mode'] ?? '')));
+            if (in_array($qMode, ['biasa', 'gabungan', 'berlabel'], true)) {
+                $initialCollageMode = $qMode;
+            }
+            $qTanggal = trim((string)($_GET['tanggal'] ?? ''));
+            if (preg_match('/^\d{4}-\d{2}-\d{2}\z/', $qTanggal)) {
+                $tanggalDefault = TemplateHelper::formatTanggalIndo($qTanggal);
+            }
+            $qHari = trim((string)($_GET['hari'] ?? ''));
+            if ($qHari !== '') {
+                $hariLabel = mb_substr($qHari, 0, 32);
+            }
+            $qJudul = trim((string)($_GET['judul'] ?? ''));
+            if ($qJudul !== '') {
+                $judulDefault = mb_substr($qJudul, 0, 255);
+            }
+            $qReturn = trim((string)($_GET['return_to'] ?? ''));
+            if (
+                $qReturn !== ''
+                && !str_contains($qReturn, '//')
+                && !preg_match('/^[a-z]+:/i', $qReturn)
+                && (
+                    str_starts_with($qReturn, '/siaga_khusus.php')
+                    || str_starts_with($qReturn, '/dokumentasi.php')
+                    || str_starts_with($qReturn, '/operasi_detail.php')
+                )
+            ) {
+                $backDetailUrl = BASE_URL . $qReturn;
+                if (str_starts_with($qReturn, '/siaga_khusus.php')) {
+                    $backDetailLabel = 'Kembali ke Siaga SAR Khusus';
+                } elseif (str_starts_with($qReturn, '/operasi_detail.php')) {
+                    $backDetailLabel = 'Kembali ke Detail Operasi SAR';
+                }
             }
         }
 
@@ -267,8 +310,8 @@ class DokumentasiController extends BaseController {
             'allowOperasiSelect' => true,
             'activeOperasiOptions' => $activeOperasiOptions,
             'generalDefaults' => $generalDefaults,
-            'backDetailUrl' => BASE_URL . '/dokumentasi.php',
-            'backDetailLabel' => 'Kembali ke Arsip Dokumentasi',
+            'backDetailUrl' => $backDetailUrl,
+            'backDetailLabel' => $backDetailLabel,
             'newStudioUrl' => BASE_URL . '/dokumentasi.php?action=create',
             'apiEndpoint' => BASE_URL . '/api/index.php?path=/dokumentasi',
             'sourceApiEndpoint' => BASE_URL . '/api/index.php?path=/dokumentasi/source',
@@ -282,6 +325,7 @@ class DokumentasiController extends BaseController {
             'logo3DataUri' => getAppLogo3DataUri(),
             'editDok' => $editDok,
             'editProject' => $editProject,
+            'initialCollageMode' => $initialCollageMode,
         ], [
             'title' => $editDok ? 'Edit Dokumentasi Kolase' : 'Buat Dokumentasi Kolase',
             'route' => 'dokumentasi',

@@ -574,6 +574,7 @@ class OperasiDokumentasiApiController extends BaseApiController {
             'layout_preset' => (string)($row['layout_preset'] ?? ''),
             'width_px' => (int)($row['width_px'] ?? 1080),
             'height_px' => (int)($row['height_px'] ?? 1620),
+            'file_path' => $filePath,
             'file_url' => $filePath !== '' ? BASE_URL . '/' . $filePath : '',
             'thumb_url' => $thumbPath !== '' ? BASE_URL . '/' . $thumbPath : ($filePath !== '' && ($row['media_type'] ?? '') === 'image' ? BASE_URL . '/' . $filePath : ''),
             'file_size' => (int)($row['file_size'] ?? 0),

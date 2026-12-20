@@ -10,11 +10,12 @@ function check(name, fn) {
   console.log('PASS ' + name);
 }
 
-check('exports core API and slot bounds 4..12', () => {
-  assert.equal(mod.MIN_SLOTS, 4);
+check('exports core API and slot bounds 1..12', () => {
+  assert.equal(mod.MIN_SLOTS, 1);
   assert.equal(mod.MAX_SLOTS, 12);
-  assert.equal(mod.clampSlotCount(1), 4);
-  assert.equal(mod.clampSlotCount(3), 4);
+  assert.equal(mod.clampSlotCount(0), 1);
+  assert.equal(mod.clampSlotCount(1), 1);
+  assert.equal(mod.clampSlotCount(3), 3);
   assert.equal(mod.clampSlotCount(6), 6);
   assert.equal(mod.clampSlotCount(15), 12);
 });
@@ -28,9 +29,9 @@ check('CANVAS_PRESETS covers vertical, square, and horizontal orientations', () 
   assert.ok(mod.CANVAS_PRESETS.some((p) => p.id === 'landscape_16_9' && p.width === 1920 && p.height === 1080));
 });
 
-check('every slot count from 4 to 12 has valid non-overlapping layouts for vertical and horizontal', () => {
+check('every slot count from 1 to 12 has valid non-overlapping layouts for vertical and horizontal', () => {
   const gridBox = { x: 40, y: 320, width: 1000, height: 1120 };
-  for (let count = 4; count <= 12; count++) {
+  for (let count = 1; count <= 12; count++) {
     const presets = mod.getLayoutsForCount(count);
     assert.ok(presets.length >= 2, `slot count ${count} should have at least 2 layout options`);
 
@@ -123,6 +124,35 @@ check('formatEmergencyLine outputs clean 115 / telp / WA line without duplicates
   assert.equal(mod.formatEmergencyLine('115 / 0401 3196 557', '08114034115'), 'EMERGENCY CALL : 115 / 0401 3196 557 / WA: 08114034115');
   assert.equal(mod.formatEmergencyLine('0401 3196 557', ''), 'EMERGENCY CALL : 115 / 0401 3196 557');
   assert.equal(mod.formatEmergencyLine('', '08114034115'), 'EMERGENCY CALL : 115 / WA: 08114034115');
+});
+
+check('COLLAGE_MODES, hero_10_1_3x3, oriented rects, contain fit, and recommendations work', () => {
+  assert.ok(Array.isArray(mod.COLLAGE_MODES) && mod.COLLAGE_MODES.length === 3);
+  assert.equal(mod.getRecommendedLayoutId(10, 'vertical', 'landscape', 'berlabel'), 'hero_10_1_3x3');
+  assert.equal(mod.getRecommendedLayoutId(8, 'vertical', 'portrait', 'gabungan'), 'h_8_4x2');
+
+  const layout10 = mod.getLayoutById(10, 'hero_10_1_3x3');
+  assert.equal(layout10.slots.length, 10);
+  const gridBox = { x: 40, y: 300, width: 1000, height: 1120 };
+  const rects10 = mod.computeOrientedSlotRects(layout10, gridBox, 16, { slotOrientation: 'landscape', labelHeadroomPx: 24 });
+  assert.equal(rects10.length, 10);
+  assert.ok(rects10[0].w > rects10[1].w, 'hero slot 0 is wider than 3x3 cells');
+  assert.ok(rects10[0].y >= gridBox.y + 23, 'label headroom shifts slots down cleanly');
+  for (let i = 1; i < rects10.length; i++) {
+    assert.ok(rects10[i].w > rects10[i].h, `landscape slot ${i} has w > h`);
+  }
+
+  const layout8 = mod.getLayoutById(8, 'h_8_4x2');
+  const rects8 = mod.computeOrientedSlotRects(layout8, gridBox, 16, { slotOrientation: 'portrait', labelHeadroomPx: 18 });
+  for (let i = 0; i < rects8.length; i++) {
+    assert.ok(rects8[i].w < rects8[i].h, `portrait slot ${i} has w < h`);
+  }
+
+  const contain = mod.computeContainDrawRect(1080, 1620, 300, 300, 1, 0, 0);
+  assert.equal(Math.round(contain.dw), 200);
+  assert.equal(Math.round(contain.dh), 300);
+  assert.equal(Math.round(contain.dx), 50);
+  assert.equal(Math.round(contain.dy), 0);
 });
 
 console.log(`ALL PASS (${passCount} tests)`);

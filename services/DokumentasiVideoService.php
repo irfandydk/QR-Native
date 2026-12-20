@@ -505,7 +505,7 @@ class DokumentasiVideoService {
 
         $slotCount = (int)($payload['slot_count'] ?? 6);
         if ($slotCount < OperasiDokumentasiModel::MIN_SLOTS || $slotCount > OperasiDokumentasiModel::MAX_SLOTS) {
-            throw new InvalidArgumentException('Jumlah slot kolase harus antara 4 hingga 12.');
+            throw new InvalidArgumentException('Jumlah slot kolase harus antara ' . OperasiDokumentasiModel::MIN_SLOTS . ' hingga ' . OperasiDokumentasiModel::MAX_SLOTS . '.');
         }
 
         $videoSlotsInput = $payload['video_slots'] ?? [];

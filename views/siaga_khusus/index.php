@@ -46,11 +46,18 @@ $nextDate = date('Y-m-d', strtotime($selectedDate . ' +1 day'));
 $defaultDasar = SiagaKhususModel::defaultDasarKegiatan();
 $defaultFooter = SiagaKhususModel::defaultFooter();
 
+$activeTab = in_array($activeTab ?? 'wa', ['wa', 'ringkasan', 'kehadiran', 'dokumentasi'], true)
+    ? ($activeTab ?? 'wa')
+    : 'wa';
+$dokCountTotal = count($docPreview['bagian_d'] ?? []);
+$tabSuffix = $activeTab !== 'wa' ? '&tab=' . rawurlencode($activeTab) : '';
+
 $bootstrapPayload = [
     'baseUrl' => BASE_URL,
     'activePeriode' => $activePeriode,
     'periodes' => $periodes,
     'selectedDate' => $selectedDate,
+    'activeTab' => $activeTab,
     'poskos' => $poskos,
     'allLaporan' => $allLaporan,
     'waUnits' => $waUnits,
@@ -117,9 +124,9 @@ $bootstrapPayload = [
 
                 <!-- Navigasi Tanggal + Badge H -->
                 <div class="flex flex-wrap items-center gap-2">
-                    <a href="<?= e(BASE_URL . '/siaga_khusus.php?id_periode=' . $activeId . '&tanggal=' . rawurlencode($prevDate)) ?>" class="p-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200" title="Hari sebelumnya" aria-label="Hari sebelumnya">&#9664;</a>
+                    <a href="<?= e(BASE_URL . '/siaga_khusus.php?id_periode=' . $activeId . '&tanggal=' . rawurlencode($prevDate) . $tabSuffix) ?>" class="p-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200" title="Hari sebelumnya" aria-label="Hari sebelumnya">&#9664;</a>
                     <input type="date" id="skDateInput" value="<?= e($selectedDate) ?>" class="rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    <a href="<?= e(BASE_URL . '/siaga_khusus.php?id_periode=' . $activeId . '&tanggal=' . rawurlencode($nextDate)) ?>" class="p-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200" title="Hari berikutnya" aria-label="Hari berikutnya">&#9654;</a>
+                    <a href="<?= e(BASE_URL . '/siaga_khusus.php?id_periode=' . $activeId . '&tanggal=' . rawurlencode($nextDate) . $tabSuffix) ?>" class="p-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200" title="Hari berikutnya" aria-label="Hari berikutnya">&#9654;</a>
                     <span class="inline-flex items-center px-3 py-1.5 rounded-xl bg-orange-600 text-white text-sm font-black tracking-wide shadow-sm">
                         <?= e($labelHari) ?>
                     </span>
@@ -160,6 +167,9 @@ $bootstrapPayload = [
                 <div class="flex flex-wrap items-center gap-2">
                     <button type="button" id="btnSkOpenSmartParse" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-sm transition cursor-pointer">
                         &#9889; Smart Parse WA
+                    </button>
+                    <button type="button" id="btnSkGoDokTab" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold shadow-sm transition cursor-pointer">
+                        Dokumentasi (<span id="skDokTopBtnCount"><?= $dokCountTotal ?></span>)
                     </button>
                     <button type="button" id="btnSkCopyWaTop" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition cursor-pointer">
                         Salin WA Gabungan
@@ -241,14 +251,17 @@ $bootstrapPayload = [
         <section class="rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
             <div class="border-b border-slate-200 dark:border-slate-700/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-800/50">
                 <div class="flex flex-wrap items-center gap-2" role="tablist">
-                    <button type="button" data-tab-btn="wa" class="sk-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold bg-orange-600 text-white cursor-pointer">
+                    <button type="button" data-tab-btn="wa" class="sk-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold <?= $activeTab === 'wa' ? 'bg-orange-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700' ?> cursor-pointer">
                         WA Gabungan (I&ndash;<?= e(SiagaKhususComposerService::toRoman(max(1, $totalPosko))) ?>)
                     </button>
-                    <button type="button" data-tab-btn="ringkasan" class="sk-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer">
+                    <button type="button" data-tab-btn="ringkasan" class="sk-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold <?= $activeTab === 'ringkasan' ? 'bg-orange-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700' ?> cursor-pointer">
                         Ringkasan Dokumen A&ndash;D
                     </button>
-                    <button type="button" data-tab-btn="kehadiran" class="sk-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer">
+                    <button type="button" data-tab-btn="kehadiran" class="sk-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold <?= $activeTab === 'kehadiran' ? 'bg-orange-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700' ?> cursor-pointer">
                         Daftar Hadir &amp; Jadwal (<?= (int)(($dailyAttendance['summary']['total_hadir'] ?? 0)) ?>/<?= (int)(($dailyAttendance['summary']['total_terjadwal'] ?? 0)) ?>)
+                    </button>
+                    <button type="button" data-tab-btn="dokumentasi" class="sk-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold <?= $activeTab === 'dokumentasi' ? 'bg-orange-600 text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700' ?> cursor-pointer">
+                        Dokumentasi (<span id="skDokTabBtnCount"><?= $dokCountTotal ?></span>)
                     </button>
                 </div>
                 <button type="button" id="btnSkCopyWaPanel" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer">
@@ -256,11 +269,11 @@ $bootstrapPayload = [
                 </button>
             </div>
 
-            <div data-tab-panel="wa" class="p-4">
+            <div data-tab-panel="wa" class="<?= $activeTab === 'wa' ? '' : 'hidden' ?> p-4">
                 <pre id="skWaGabunganPre" class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 p-4 text-xs font-mono whitespace-pre-wrap leading-relaxed max-h-[520px] overflow-y-auto"><?= e($waGabungan) ?></pre>
             </div>
 
-            <div data-tab-panel="ringkasan" class="hidden p-4 space-y-5">
+            <div data-tab-panel="ringkasan" class="<?= $activeTab === 'ringkasan' ? '' : 'hidden' ?> p-4 space-y-5">
                 <?php if ($docPreview): ?>
                     <div>
                         <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-2">A. Mobile Rescue Team (<?= count($docPreview['bagian_a'] ?? []) ?> Grup PDF)</h3>
@@ -328,26 +341,38 @@ $bootstrapPayload = [
                         </div>
                     </div>
 
-                    <div>
-                        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-2">D. Kolase Dokumentasi (<?= count($docPreview['bagian_d'] ?? []) ?> halaman terlampir)</h3>
+                    <div id="skRingkasanDokWrap">
+                        <div class="flex items-center justify-between mb-2">
+                            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">D. Kolase Dokumentasi (<span id="skRingkasanDokCount"><?= count($docPreview['bagian_d'] ?? []) ?></span> halaman terlampir)</h3>
+                            <button type="button" id="btnSkRingkasanManageDok" class="text-xs font-bold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer">Kelola Dokumentasi &rarr;</button>
+                        </div>
+                        <div id="skRingkasanDokGrid">
                         <?php if (empty($docPreview['bagian_d'])): ?>
                             <p class="text-xs italic text-slate-400">Belum ada kolase terlampir dari laporan shift tanggal ini.</p>
                         <?php else: ?>
-                            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                                 <?php foreach ($docPreview['bagian_d'] as $dk): ?>
-                                    <div class="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-slate-50 dark:bg-slate-800">
-                                        <img src="<?= e(BASE_URL . '/' . ltrim((string)$dk['path'], '/')) ?>" alt="<?= e((string)$dk['lokasi']) ?>" class="w-full h-28 object-cover">
-                                        <p class="p-2 text-[11px] font-semibold truncate"><?= e((string)$dk['lokasi']) ?></p>
-                                    </div>
+                                    <?php $dkUrl = BASE_URL . '/' . ltrim((string)$dk['path'], '/'); ?>
+                                    <button type="button"
+                                            data-ringkasan-preview-url="<?= e($dkUrl) ?>"
+                                            data-ringkasan-preview-title="<?= e((string)($dk['judul'] ?: $dk['lokasi'])) ?>"
+                                            data-ringkasan-preview-sub="<?= e((string)$dk['lokasi']) ?>"
+                                            class="sk-ringkasan-dok-card text-left rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900 hover:border-orange-400 transition cursor-pointer group">
+                                        <div class="aspect-[3/4] w-full bg-slate-100 dark:bg-slate-950 p-1.5 flex items-center justify-center">
+                                            <img src="<?= e($dkUrl) ?>" alt="<?= e((string)$dk['lokasi']) ?>" loading="lazy" class="w-full h-full object-contain group-hover:scale-[1.02] transition-transform duration-200">
+                                        </div>
+                                        <p class="px-2.5 py-2 text-[11px] font-semibold truncate border-t border-slate-100 dark:border-slate-800 text-slate-800 dark:text-slate-100"><?= e((string)$dk['lokasi']) ?></p>
+                                    </button>
                                 <?php endforeach; ?>
                             </div>
                         <?php endif; ?>
+                        </div>
                     </div>
                 <?php endif; ?>
             </div>
 
             <!-- TAB 3: DAFTAR HADIR & JADWAL -->
-            <div data-tab-panel="kehadiran" class="hidden p-4 space-y-4">
+            <div data-tab-panel="kehadiran" class="<?= $activeTab === 'kehadiran' ? '' : 'hidden' ?> p-4 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-3">
                     <div class="flex flex-wrap items-center gap-2 text-xs">
                         <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-200">
@@ -388,6 +413,9 @@ $bootstrapPayload = [
                     <pre id="skWaKehadiranPre" class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 p-4 text-xs font-mono whitespace-pre-wrap leading-relaxed max-h-[420px] overflow-y-auto"><?= e((string)($waKehadiran ?? '')) ?></pre>
                 </div>
             </div>
+
+            <!-- TAB 4: SUB-HALAMAN KHUSUS DOKUMENTASI -->
+            <?php include __DIR__ . '/partials/tab_dokumentasi.php'; ?>
         </section>
     <?php endif; ?>
 </div>

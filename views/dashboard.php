@@ -24,6 +24,9 @@ $dokStats = isset($dokStats) && is_array($dokStats)
     : (class_exists('OperasiDokumentasiModel')
         ? OperasiDokumentasiModel::getArchiveStats()
         : ['total' => 0, 'umum' => 0, 'operasi' => 0, 'image' => 0, 'video' => 0]);
+$siagaKhususStats = isset($siagaKhususStats) && is_array($siagaKhususStats)
+    ? $siagaKhususStats
+    : ['has_periode' => false, 'nama_periode' => '', 'total_laporan' => 0, 'total_posko' => 0, 'total_terbit' => 0];
 $appSettings = isset($appSettings) && is_array($appSettings) ? $appSettings : SettingsModel::getSettings();
 $currentUser = isset($currentUser) && is_array($currentUser) ? $currentUser : AuthHelper::getCurrentUser();
 $isAdmin = isset($isAdmin) ? (bool)$isAdmin : AuthHelper::isAdmin();
@@ -32,6 +35,7 @@ $totalOpen = (int)($stats['operasi_aktif'] ?? 0);
 $totalClosed = (int)($stats['operasi_selesai'] ?? 0);
 $totalBra = (int)($stats['total_bra'] ?? 0);
 $totalDok = (int)($dokStats['total'] ?? 0);
+$totalSiagaLaporan = (int)($siagaKhususStats['total_laporan'] ?? 0);
 
 $satkerNama = trim((string)($appSettings['satker_nama'] ?? 'Kantor Pencarian dan Pertolongan Kendari'));
 $userName = trim((string)($currentUser['nama'] ?? ($isAdmin ? 'Administrator SAR' : 'Petugas Siaga SAR')));
@@ -40,6 +44,7 @@ $logoUrl = getAppLogoUrl();
 
 $imgHero = assetUrl('assets/images/dashboard/hero-sar-ops.jpg');
 $imgGis = assetUrl('assets/images/dashboard/feature-gis-tactical.jpg');
+$imgSiagaKhusus = assetUrl('assets/images/dashboard/feature-siaga-khusus.jpg');
 $imgDokumentasi = assetUrl('assets/images/dashboard/feature-dokumentasi-kolase.jpg');
 $imgDesk = assetUrl('assets/images/dashboard/feature-command-desk.jpg');
 $imgBra = assetUrl('assets/images/dashboard/feature-bra-radio.jpg');
@@ -530,7 +535,7 @@ $benefits = [
           </h1>
 
           <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed max-w-[46ch]">
-            Kelola laporan operasi, peta pencarian IAMSAR, berita radio, dan kolase dokumentasi lapangan dalam satu ruang kerja.
+            Kelola laporan operasi, peta pencarian IAMSAR, siaga SAR khusus bandara dan pelabuhan, berita radio, serta kolase dokumentasi dalam satu ruang kerja.
           </p>
 
           <div class="flex flex-wrap items-center gap-2.5 pt-1">
@@ -542,6 +547,10 @@ $benefits = [
             <a href="<?= BASE_URL ?>/gis.php" class="dash-ghost-btn inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap">
               <svg class="w-4 h-4 shrink-0 dash-accent-text" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
               <span>Ploting Peta GIS</span>
+            </a>
+            <a href="<?= BASE_URL ?>/siaga_khusus.php" class="dash-ghost-btn inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap">
+              <svg class="w-4 h-4 shrink-0 dash-accent-text" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
+              <span>Siaga SAR Khusus</span>
             </a>
           </div>
         </div>
@@ -707,7 +716,7 @@ $benefits = [
     </section>
 
     <!-- ================================================================== -->
-    <!-- 3. FITUR UTAMA (BENTO 12x2 ASIMETRIS, 5 MODUL, 4 FOTO GENERATIF)   -->
+    <!-- 3. FITUR UTAMA (BENTO 12x3 ASIMETRIS, 6 MODUL, 5 FOTO GENERATIF)   -->
     <!-- ================================================================== -->
     <section aria-labelledby="dashFeaturesTitle" class="dash-stagger dash-stagger-3 space-y-4">
       <h2 id="dashFeaturesTitle" class="dash-section-title font-bold text-slate-900 dark:text-white">
@@ -742,7 +751,38 @@ $benefits = [
           </div>
         </article>
 
-        <!-- Row 1 Right (5 cols): Dokumentasi Kolase Foto & Video (FITUR BARU) -->
+        <!-- Row 1 Right (5 cols): Siaga SAR Khusus (Bandara & Pelabuhan) -->
+        <article class="bento-card-v1 dash-hover-card dash-surface dash-feature-card md:col-span-1 lg:col-span-5 rounded-[1.375rem] flex flex-col">
+          <img
+            src="<?= e($imgSiagaKhusus) ?>"
+            alt="Personil siaga pencarian dan pertolongan bertugas di terminal bandara dan dermaga pelabuhan penyeberangan"
+            width="1200"
+            height="896"
+            loading="lazy"
+            decoding="async"
+            class="dash-media-img aspect-[16/10] lg:flex-1 lg:min-h-[17.5rem] bg-slate-100 dark:bg-slate-800 object-top"
+          >
+          <div class="p-4 sm:p-5 flex items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800/80">
+            <div class="flex items-center gap-3.5 min-w-0">
+              <span class="dash-icon-box w-10 h-10 rounded-xl flex items-center justify-center shrink-0" aria-hidden="true">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
+              </span>
+              <div class="min-w-0">
+                <h3 class="dash-card-title text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
+                  Siaga SAR Khusus
+                </h3>
+                <p class="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  Laporan posko bandara, pelabuhan, daftar hadir, dan PDF
+                </p>
+              </div>
+            </div>
+            <span class="dash-num font-mono text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 dash-accent-text shrink-0">
+              <?= $totalSiagaLaporan ?>
+            </span>
+          </div>
+        </article>
+
+        <!-- Row 2 Left (5 cols): Dokumentasi Kolase Foto & Video -->
         <article class="bento-card-v1 dash-hover-card dash-surface dash-feature-card md:col-span-1 lg:col-span-5 rounded-[1.375rem] flex flex-col">
           <img
             src="<?= e($imgDokumentasi) ?>"
@@ -751,7 +791,7 @@ $benefits = [
             height="896"
             loading="lazy"
             decoding="async"
-            class="dash-media-img aspect-[16/10] lg:flex-1 lg:min-h-[17.5rem] bg-slate-100 dark:bg-slate-800"
+            class="dash-media-img aspect-[16/10] lg:flex-1 lg:min-h-[16rem] bg-slate-100 dark:bg-slate-800"
           >
           <div class="p-4 sm:p-5 flex items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800/80">
             <div class="flex items-center gap-3.5 min-w-0">
@@ -773,8 +813,8 @@ $benefits = [
           </div>
         </article>
 
-        <!-- Row 2 Left (5 cols): Operasi SAR & RENOPS -->
-        <article class="bento-card-v1 dash-hover-card dash-surface dash-feature-card md:col-span-1 lg:col-span-5 rounded-[1.375rem] flex flex-col">
+        <!-- Row 2 Right (7 cols): Operasi SAR & RENOPS -->
+        <article class="bento-card-v1 dash-hover-card dash-surface dash-feature-card md:col-span-1 lg:col-span-7 rounded-[1.375rem] flex flex-col">
           <img
             src="<?= e($imgDesk) ?>"
             alt="Peta laut terlipat, jangka navigasi maritim, radio VHF taktis, dan papan kerja operasi SAR"
@@ -782,7 +822,7 @@ $benefits = [
             height="896"
             loading="lazy"
             decoding="async"
-            class="dash-media-img aspect-[16/10] bg-slate-100 dark:bg-slate-800"
+            class="dash-media-img aspect-[16/10] lg:flex-1 lg:min-h-[16rem] bg-slate-100 dark:bg-slate-800"
           >
           <div class="p-4 sm:p-5 flex items-center gap-3.5 border-t border-slate-100 dark:border-slate-800/80">
             <span class="dash-icon-box w-10 h-10 rounded-xl flex items-center justify-center shrink-0" aria-hidden="true">
@@ -793,14 +833,14 @@ $benefits = [
                 Operasi SAR &amp; RENOPS
               </h3>
               <p class="text-xs text-slate-500 dark:text-slate-400 truncate">
-                Laporan awal, RENOPS, LAPBANG, dan cetak resmi
+                Laporan awal, RENOPS SMEAC, LAPBANG, dan cetak resmi
               </p>
             </div>
           </div>
         </article>
 
-        <!-- Row 2 Center (4 cols): Berita radio SAR (BRA) -->
-        <article class="bento-card-v1 dash-hover-card dash-surface dash-feature-card md:col-span-1 lg:col-span-4 rounded-[1.375rem] flex flex-col">
+        <!-- Row 3 Left (7 cols): Berita radio SAR (BRA) -->
+        <article class="bento-card-v1 dash-hover-card dash-surface dash-feature-card md:col-span-1 lg:col-span-7 rounded-[1.375rem] flex flex-col">
           <img
             src="<?= e($imgBra) ?>"
             alt="Perangkat radio komunikasi maritim dengan gagang telepon dan buku catatan pengiriman di meja komando"
@@ -808,7 +848,7 @@ $benefits = [
             height="896"
             loading="lazy"
             decoding="async"
-            class="dash-media-img aspect-[16/10] bg-slate-100 dark:bg-slate-800"
+            class="dash-media-img aspect-[16/10] lg:max-h-[16.5rem] bg-slate-100 dark:bg-slate-800"
           >
           <div class="p-4 sm:p-5 flex items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800/80">
             <div class="flex items-center gap-3.5 min-w-0">
@@ -830,8 +870,8 @@ $benefits = [
           </div>
         </article>
 
-        <!-- Row 2 Right (3 cols): Verifikasi QR digital (Tinted Architectural Contrast Tile) -->
-        <article class="bento-card-v1 dash-hover-card dash-surface dash-tile-tinted dash-feature-card md:col-span-1 lg:col-span-3 rounded-[1.375rem] p-5 sm:p-6 flex flex-col justify-between gap-6">
+        <!-- Row 3 Right (5 cols): Verifikasi QR digital (Tinted Architectural Contrast Tile) -->
+        <article class="bento-card-v1 dash-hover-card dash-surface dash-tile-tinted dash-feature-card md:col-span-1 lg:col-span-5 rounded-[1.375rem] p-5 sm:p-6 flex flex-col justify-between gap-6">
           <span class="dash-icon-box w-11 h-11 rounded-xl flex items-center justify-center shrink-0" aria-hidden="true">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3z"/><path d="M20 14v3"/><path d="M14 20h6"/></svg>
           </span>
@@ -841,13 +881,14 @@ $benefits = [
               Verifikasi QR digital
             </h3>
             <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Validasi publik keaslian dokumen RENOPS dan berita radio resmi langsung dari lembar cetak.
+              Validasi publik keaslian dokumen RENOPS, berita radio resmi, dan laporan harian Siaga SAR Khusus langsung dari lembar cetak.
             </p>
           </div>
 
           <div class="pt-3 border-t border-slate-200/70 dark:border-slate-700/60 flex items-center justify-between text-[11px] font-mono font-semibold text-slate-600 dark:text-slate-300">
             <span>RENOPS</span>
             <span>BRA SAR</span>
+            <span>Siaga</span>
             <span class="dash-accent-text">Publik</span>
           </div>
         </article>

@@ -653,8 +653,8 @@
 
         orphanItemsList.innerHTML = scannedOrphans.map(item => {
             const checked = selectedOrphanSet.has(item.path) ? 'checked' : '';
-            const cautionBadge = item.category === 'renops_dokumen'
-                ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 text-[10px] font-bold">Folder RENOPS (Tidak dicentang otomatis)</span>'
+            const cautionBadge = (item.category === 'renops_dokumen' || item.category === 'siaga_khusus_dokumen')
+                ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 text-[10px] font-bold">Folder Dokumen Terbit (Tidak dicentang otomatis)</span>'
                 : '';
             return `
                 <label class="flex items-start justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 p-3 cursor-pointer hover:border-orange-400">
@@ -683,7 +683,7 @@
     btnScanOrphans?.addEventListener('click', async () => {
         btnScanOrphans.disabled = true;
         const origText = btnScanOrphans.textContent;
-        btnScanOrphans.textContent = 'Memindai 29 tabel DB & folder uploads...';
+        btnScanOrphans.textContent = 'Memindai seluruh tabel DB & folder uploads...';
         orphanResultBox?.classList.add('hidden');
         try {
             const res = await fetch(apiUrl('/backup/orphans'), {

@@ -524,20 +524,25 @@ if (!defined('APP_NAME')) {
   }
   .sk-doc-frame {
     margin-top: 8px;
-    border: 1.5px solid #0f172a;
-    padding: 8px;
+    border: none;
+    padding: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    min-height: 215mm;
-    background: #f8fafc;
+    min-height: 0;
+    width: 100%;
+    background: transparent;
   }
   .sk-doc-frame img {
     max-width: 100%;
-    max-height: 205mm;
+    max-height: 232mm;
+    width: auto;
+    height: auto;
     object-fit: contain;
     display: block;
+    margin: 0 auto;
+    border: 0.75px solid #cbd5e1;
   }
   .sk-doc-cap {
     margin-top: 10px;
@@ -591,7 +596,7 @@ if (!defined('APP_NAME')) {
       box-shadow: none;
     }
     .sk-sheet-doc {
-      min-height: 265mm;
+      min-height: 0;
       page-break-before: always;
       break-before: page;
     }
@@ -965,13 +970,9 @@ if (!defined('APP_NAME')) {
           <div class="sk-watermark" aria-hidden="true"><span>DRAF</span></div>
         <?php endif; ?>
         <div class="sk-content">
-          <h2 class="sk-sec-title" style="margin-top:0;border-bottom:1.5px solid #0f172a;padding-bottom:4px;">
+          <h2 class="sk-sec-title" style="margin-top:0;padding-bottom:3px;border-bottom:1px solid #cbd5e1;">
             <?= $idxD === 0 ? 'D. DOKUMENTASI' : 'D. DOKUMENTASI (LANJUTAN ' . ($idxD + 1) . ')' ?>
           </h2>
-          <div style="font-size:8pt;color:#475569;margin-bottom:6px;display:flex;justify-content:space-between;">
-            <span><?= e($judulDok) ?> &bull; <strong><?= e($labelHari) ?></strong></span>
-            <span><?= e($tglIndo) ?></span>
-          </div>
           <div class="sk-doc-frame">
             <img src="<?= $imgUrl((string)($dokItem['path'] ?? '')) ?>" alt="Dokumentasi <?= e((string)($dokItem['lokasi'] ?? '')) ?>">
           </div>

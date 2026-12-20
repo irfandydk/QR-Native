@@ -63,6 +63,13 @@ class BackupService {
             'total_dokumentasi' => $safeCount('OperasiDokumentasi'),
             'total_peta_snapshots' => $safeCount('DokumenPetaSnapshot'),
             'total_siaga_khusus' => $safeCount('SiagaKhususLaporan'),
+            'total_siaga_khusus_periode' => $safeCount('SiagaKhususPeriode'),
+            'total_siaga_khusus_posko' => $safeCount('SiagaKhususPosko'),
+            'total_siaga_khusus_laporan' => $safeCount('SiagaKhususLaporan'),
+            'total_siaga_khusus_dokumen' => $safeCount('SiagaKhususDokumen'),
+            'total_siaga_khusus_regu' => $safeCount('SiagaKhususRegu'),
+            'total_siaga_khusus_jadwal' => $safeCount('SiagaKhususJadwal'),
+            'total_siaga_khusus_kehadiran' => $safeCount('SiagaKhususKehadiran'),
             'total_users' => $safeCount('Users'),
             'total_audit_logs' => $safeCount('AuditLog')
         ];
@@ -483,6 +490,9 @@ class BackupService {
             }
             if (class_exists('OperasiDokumentasiModel')) {
                 OperasiDokumentasiModel::ensureSchemaUpdated(true);
+            }
+            if (class_exists('SiagaKhususModel')) {
+                SiagaKhususModel::ensureSchemaUpdated(true);
             }
             AlutKategori::pulihkan($db);
             if (class_exists('SettingsModel')) {

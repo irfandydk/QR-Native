@@ -964,8 +964,11 @@
             });
 
             const listHtml = attachedRows.length
-                ? attachedRows.map((ar) => `
+                ? attachedRows.map((ar) => {
+                    const thumbUrl = `${BASE}/${esc(ar.path.replace(/^\/+/, ''))}`;
+                    return `
                     <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-2.5 py-1.5" data-dok-row-lap="${ar.id_laporan}" data-dok-row-posko="${pid}" data-dok-row-path="${esc(ar.path)}">
+                        <img src="${thumbUrl}" alt="${esc(ar.lokasi || ar.judul || 'Kolase')}" loading="lazy" class="sk-dok-row-thumb w-11 h-14 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950 object-contain shrink-0 cursor-pointer" title="Klik untuk pratinjau penuh">
                         <span class="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200 shrink-0">${esc(ar.shift_label)}</span>
                         <input type="text" class="sk-dok-edit-lokasi flex-1 min-w-[140px] rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2 py-1 text-[11px]" value="${esc(ar.lokasi)}" placeholder="LOKASI : ..." aria-label="Lokasi kolase">
                         <input type="text" class="sk-dok-edit-judul flex-1 min-w-[140px] rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2 py-1 text-[11px]" value="${esc(ar.judul)}" placeholder="Judul / keterangan" aria-label="Judul kolase">
@@ -973,7 +976,8 @@
                         <button type="button" class="sk-dok-row-eye inline-flex items-center justify-center w-8 h-8 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-50 cursor-pointer shrink-0" title="Lihat pratinjau gambar" aria-label="Lihat pratinjau">${eyeIcon}</button>
                         <button type="button" class="sk-dok-row-rm px-2.5 py-1 rounded bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 font-bold cursor-pointer shrink-0" title="Lepas dari dokumen" aria-label="Hapus lampiran">&times;</button>
                     </div>
-                `).join('')
+                `;
+                }).join('')
                 : '<p class="text-[11px] italic text-slate-400">Belum ada kolase terlampir untuk tim ini.</p>';
 
             return `<div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/80 p-3 space-y-2.5" data-posko-card="${pid}">
@@ -1073,7 +1077,7 @@
             });
         });
 
-        dokPanelContainer.querySelectorAll('.sk-dok-row-eye').forEach((btn) => {
+        dokPanelContainer.querySelectorAll('.sk-dok-row-eye, .sk-dok-row-thumb').forEach((btn) => {
             btn.addEventListener('click', () => {
                 const row = btn.closest('[data-dok-row-path]');
                 if (!row || !window.SkStudioPicker) return;

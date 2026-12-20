@@ -1,6 +1,7 @@
 <?php
 $stats = $dbStats ?? BackupService::getDbStats();
 $media = $mediaStats ?? BackupArchiveService::getMediaStats();
+$managedTableCount = count(BackupService::MANAGED_TABLES);
 
 $formatBytes = static function (int $bytes): string {
     if ($bytes >= 1073741824) return number_format($bytes / 1073741824, 2) . ' GB';
@@ -33,7 +34,7 @@ $formatBytes = static function (int $bytes): string {
         <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700/70 dark:bg-slate-800/80">
             <div class="flex items-center justify-between gap-3 mb-4">
                 <div>
-                    <h3 class="text-base font-bold text-slate-900 dark:text-white">Ringkasan Data Database (30 Tabel Terkelola)</h3>
+                    <h3 class="text-base font-bold text-slate-900 dark:text-white">Ringkasan Data Database (<?= (int)$managedTableCount ?> Tabel Terkelola)</h3>
                     <p class="text-xs text-slate-500 dark:text-slate-400">Engine DB: <span class="font-mono font-semibold"><?= e((string)($media['db_version'] ?? '-')) ?></span></p>
                 </div>
                 <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300">PORTABEL MySQL ↔ MariaDB</span>
@@ -56,6 +57,8 @@ $formatBytes = static function (int $bytes): string {
                     ['Master ALUT / Tim', (int)($stats['total_master_alut'] ?? 0) + (int)($stats['total_master_tim'] ?? 0)],
                     ['Unit SAR / Pejabat', (int)($stats['total_sar_units'] ?? 0) + (int)($stats['total_pejabat'] ?? 0)],
                     ['Ikon Kustom GIS', $stats['total_gis_custom_icons'] ?? 0],
+                    ['Siaga SAR Khusus', (int)($stats['total_siaga_khusus_laporan'] ?? $stats['total_siaga_khusus'] ?? 0)],
+                    ['Dok. Siaga Khusus', $stats['total_siaga_khusus_dokumen'] ?? 0],
                     ['Akun & Log Audit', (int)($stats['total_users'] ?? 0) + (int)($stats['total_audit_logs'] ?? 0)],
                 ];
                 foreach ($dbCards as [$label, $val]):
@@ -103,7 +106,7 @@ $formatBytes = static function (int $bytes): string {
             <div>
                 <h3 class="text-base font-bold text-slate-900 dark:text-white">Ekspor Backup Sistem (Lokal ↔ Homeserver)</h3>
                 <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Paket <strong>.zip (qrsar-backup-v2)</strong> menormalkan URL lintas domain secara otomatis dan membawa seluruh data 30 tabel beserta berkas fisiknya.
+                    Paket <strong>.zip (qrsar-backup-v2)</strong> menormalkan URL lintas domain secara otomatis dan membawa seluruh data <?= (int)$managedTableCount ?> tabel beserta berkas fisiknya.
                 </p>
             </div>
             <label class="inline-flex items-center gap-2.5 rounded-lg border border-emerald-300/80 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-emerald-900 cursor-pointer dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-200">
@@ -121,7 +124,7 @@ $formatBytes = static function (int $bytes): string {
                         <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-orange-600 text-white">REKOMENDASI</span>
                     </div>
                     <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed mb-3">
-                        Mencakup seluruh 30 tabel database, <code>data.json</code>, <code>database.sql</code>, serta berkas media aktif (<strong id="exportFullCountLabel" data-active-count="<?= number_format((int)($media['active_files_count'] ?? $media['total_files'] ?? 0)) ?>" data-all-count="<?= number_format((int)($media['total_files'] ?? 0)) ?>"><?= number_format((int)($media['active_files_count'] ?? $media['total_files'] ?? 0)) ?></strong> berkas termasuk video &amp; seluruh dokumen terbit).
+                        Mencakup seluruh <?= (int)$managedTableCount ?> tabel database, <code>data.json</code>, <code>database.sql</code>, serta berkas media aktif (<strong id="exportFullCountLabel" data-active-count="<?= number_format((int)($media['active_files_count'] ?? $media['total_files'] ?? 0)) ?>" data-all-count="<?= number_format((int)($media['total_files'] ?? 0)) ?>"><?= number_format((int)($media['active_files_count'] ?? $media['total_files'] ?? 0)) ?></strong> berkas termasuk video &amp; seluruh dokumen terbit).
                     </p>
                     <p class="text-[11px] font-mono text-orange-700 dark:text-orange-300 mb-3">
                         Estimasi ukuran: <span id="exportFullSizeLabel" data-active-size="<?= e($formatBytes((int)($media['active_bytes'] ?? $media['total_bytes'] ?? 0))) ?>" data-all-size="<?= e($formatBytes((int)($media['total_bytes'] ?? 0))) ?>">~<?= e($formatBytes((int)($media['active_bytes'] ?? $media['total_bytes'] ?? 0))) ?></span>
@@ -193,7 +196,7 @@ $formatBytes = static function (int $bytes): string {
         </div>
 
         <div class="rounded-lg border border-sky-200 bg-sky-50/70 px-3.5 py-2.5 text-xs text-sky-900 dark:border-sky-500/30 dark:bg-sky-950/30 dark:text-sky-200">
-            <strong>Perlindungan Fail-Closed:</strong> Pemindai memeriksa seluruh 29 tabel database aktif (termasuk seluruh versi dokumen RENOPS <code>TERBIT</code>, <code>DIGANTIKAN</code>, <code>DRAF</code>, berkas sumber edit kolase <code>project_json</code>, foto RENOPS, snapshot peta, BRA, avatar, logo satker), galeri <code>uploads/icons/</code>, antrean render video aktif, serta masa tenggang <strong>24 jam</strong> untuk unggahan Studio baru. Berkas aktif tidak pernah bisa dipilih atau terhapus.
+            <strong>Perlindungan Fail-Closed:</strong> Pemindai memeriksa seluruh <?= (int)$managedTableCount ?> tabel database aktif (termasuk seluruh versi dokumen RENOPS &amp; Siaga SAR Khusus <code>TERBIT</code>, <code>DIGANTIKAN</code>, <code>DRAF</code>, lampiran Siaga SAR Khusus, berkas sumber edit kolase <code>project_json</code>, foto RENOPS, snapshot peta, BRA, avatar, logo satker), galeri <code>uploads/icons/</code>, antrean render video aktif, serta masa tenggang <strong>24 jam</strong> untuk unggahan Studio baru. Berkas aktif tidak pernah bisa dipilih atau terhapus.
         </div>
 
         <div id="orphanPreviewContainer" class="hidden space-y-3 pt-1">

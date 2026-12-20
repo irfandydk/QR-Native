@@ -39,16 +39,39 @@
     ? `edit:${cfg.editDoc.id}`
     : `create:ops:${Number(cfg.idOperasi) || 0}`;
 
+  const PRESET_KPP_LABELS = [
+    'KPP KENDARI',
+    'KN SAR PACITAN',
+    'RB 210',
+    'RB 307',
+    'POS SAR KOLAKA',
+    'POS SAR WAKATOBI',
+    'POS SAR BAU-BAU',
+    'POS SAR KONUT',
+    'USS MUNA',
+    'QUICK ACTION',
+    'RESCUE CAR',
+    'TIM RESCUE',
+  ];
+
+  const INITIAL_COLLAGE_MODE = ['biasa', 'gabungan', 'berlabel'].includes(cfg.initialCollageMode)
+    ? cfg.initialCollageMode
+    : 'biasa';
+
   // --- Application State ---
   const state = {
     idOperasi: Number(cfg.idOperasi) > 0 ? Number(cfg.idOperasi) : 0,
     namaOperasi: String(cfg.namaOperasi || ''),
     styleId: 'klasik_kpp',
+    collageMode: INITIAL_COLLAGE_MODE,
+    slotOrientation: INITIAL_COLLAGE_MODE === 'gabungan' ? 'portrait' : 'landscape',
+    fitMode: INITIAL_COLLAGE_MODE === 'gabungan' ? 'contain' : 'cover',
     orientation: 'vertical',
     canvasPresetId: 'portrait_2_3',
     qualityId: 'fhd', // Default Full HD baik foto maupun video
-    slotCount: 6,
-    layoutId: 'v_6_2x3',
+    slotCount: INITIAL_COLLAGE_MODE === 'gabungan' ? 8 : (INITIAL_COLLAGE_MODE === 'berlabel' ? 10 : 6),
+    layoutId: INITIAL_COLLAGE_MODE === 'gabungan' ? 'h_8_4x2' : (INITIAL_COLLAGE_MODE === 'berlabel' ? 'hero_10_1_3x3' : 'v_6_2x3'),
+    slotLabels: [],
     titleAlign: 'center', // 'left' | 'center' | 'right'
     titleScale: 1.0,      // 0.7 .. 1.6
     isEditingTitle: false,
@@ -56,13 +79,15 @@
     selectedSlotIndex: 0,
     bulkMode: false,
     bulkSelected: new Set(),
-    slots: [], // { type, el, url, isObjectUrl, file, serverPath, name, zoom, offsetX, offsetY, muted, videoTime, duration, trimStart, trimEnd }
+    slots: [], // { type, el, url, isObjectUrl, file, serverPath, name, fitMode, zoom, offsetX, offsetY, muted, videoTime, duration, trimStart, trimEnd }
     isPlaying: false,
     isExporting: false,
     rafId: null,
     audioCtx: null,
     logoImages: { logo1: null, logo2: null, logo3: null },
     slotRectsCache: [],
+    labelPillsCache: [],
+    gridBoxCache: null,
     activeAbortController: null,
     activeServerJobId: null,
     progressHighWater: 0,
@@ -87,6 +112,27 @@
     draftRestoredWrap: document.getElementById('draftRestoredWrap'),
     draftRestoredBadge: document.getElementById('draftRestoredBadge'),
     btnDiscardDraft: document.getElementById('btnDiscardDraft'),
+    collageModeBtns: Array.from(document.querySelectorAll('[data-collage-mode]')),
+    slotOrientBtns: Array.from(document.querySelectorAll('[data-slot-orient]')),
+    fitModeBtns: Array.from(document.querySelectorAll('[data-fit-mode]')),
+    bulkMediaDropzoneLabel: document.getElementById('bulkMediaDropzoneLabel'),
+    btnPickStudioArchive: document.getElementById('btnPickStudioArchive'),
+    slotLabelsPanel: document.getElementById('slotLabelsPanel'),
+    slotLabelsHint: document.getElementById('slotLabelsHint'),
+    slotLabelsList: document.getElementById('slotLabelsList'),
+    btnFillPresetKppLabels: document.getElementById('btnFillPresetKppLabels'),
+    btnClearAllLabels: document.getElementById('btnClearAllLabels'),
+    slotBarLabelWrap: document.getElementById('slotBarLabelWrap'),
+    inputSelectedSlotLabel: document.getElementById('inputSelectedSlotLabel'),
+    studioArchivePickerModal: document.getElementById('studioArchivePickerModal'),
+    btnCloseStudioArchiveModal: document.getElementById('btnCloseStudioArchiveModal'),
+    studioArchiveSearch: document.getElementById('studioArchiveSearch'),
+    studioArchiveScopeFilter: document.getElementById('studioArchiveScopeFilter'),
+    studioArchiveCountBadge: document.getElementById('studioArchiveCountBadge'),
+    studioArchiveListBody: document.getElementById('studioArchiveListBody'),
+    studioArchiveSelectedHint: document.getElementById('studioArchiveSelectedHint'),
+    btnCancelStudioArchive: document.getElementById('btnCancelStudioArchive'),
+    btnStudioArchiveConfirm: document.getElementById('btnStudioArchiveConfirm'),
     undoSlotBar: document.getElementById('undoSlotBar'),
     undoSlotLabel: document.getElementById('undoSlotLabel'),
     btnUndoDeleteSlot: document.getElementById('btnUndoDeleteSlot'),
@@ -298,6 +344,9 @@
     while (state.slots.length < count) {
       state.slots.push(null);
     }
+    while (state.slotLabels.length < count) {
+      state.slotLabels.push('');
+    }
     if (state.selectedSlotIndex >= count) {
       state.selectedSlotIndex = count - 1;
     }
@@ -306,6 +355,14 @@
         state.bulkSelected.delete(idx);
       }
     });
+  }
+
+  function hasAnyActiveLabel() {
+    ensureSlotsLength(state.slotCount);
+    for (let i = 0; i < state.slotCount; i++) {
+      if (String(state.slotLabels[i] || '').trim() !== '') return true;
+    }
+    return false;
   }
 
   function activeSlotsSlice() {
@@ -375,11 +432,13 @@
 
   // --- IndexedDB Auto-Draft Persistence (Tahan Refresh Halaman) ---
   function buildDraftPayload(activeJobOverride) {
-    const slotsSnap = activeSlotsSlice().map((slot) => {
+    const slotsSnap = activeSlotsSlice().map((slot, idx) => {
       if (!slot) return null;
       return {
         type: slot.type === 'video' ? 'video' : 'image',
         name: slot.name || '',
+        label: String(state.slotLabels[idx] || ''),
+        fitMode: slot.fitMode || '',
         file: slot.file || null,
         serverPath: slot.serverPath || null,
         remoteUrl: (!slot.isObjectUrl && slot.url) ? slot.url : null,
@@ -399,6 +458,10 @@
       idOperasi: state.idOperasi,
       namaOperasi: state.namaOperasi,
       styleId: state.styleId,
+      collageMode: state.collageMode,
+      slotOrientation: state.slotOrientation,
+      fitMode: state.fitMode,
+      slotLabels: state.slotLabels.slice(0, state.slotCount),
       orientation: state.orientation,
       canvasPresetId: state.canvasPresetId,
       qualityId: state.qualityId,
@@ -508,7 +571,12 @@
 
       const svgW = state.orientation === 'horizontal' ? 38 : 26;
       const svgH = state.orientation === 'horizontal' ? 24 : 34;
-      const rects = Layouts.computeSlotRects(layout, { x: 2, y: 2, width: svgW - 4, height: svgH - 4 }, 2);
+      const rects = Layouts.computeOrientedSlotRects(
+        layout,
+        { x: 2, y: 2, width: svgW - 4, height: svgH - 4 },
+        2,
+        { slotOrientation: state.slotOrientation, labelHeadroomPx: state.collageMode !== 'biasa' ? 2 : 0 }
+      );
       const rectsSvg = rects
         .map((r) => `<rect x="${r.x.toFixed(1)}" y="${r.y.toFixed(1)}" width="${r.w.toFixed(1)}" height="${r.h.toFixed(1)}" rx="1.6" fill="currentColor" opacity="0.78" />`)
         .join('');
@@ -542,6 +610,90 @@
     return Math.max(3, Math.min(MAX_VIDEO_SECONDS, Math.round((maxDur || 10) * 10) / 10));
   }
 
+  function syncCollageModeControls() {
+    els.collageModeBtns.forEach((b) => {
+      b.dataset.active = b.dataset.collageMode === state.collageMode ? 'true' : 'false';
+    });
+    els.slotOrientBtns.forEach((b) => {
+      b.dataset.active = b.dataset.slotOrient === state.slotOrientation ? 'true' : 'false';
+    });
+    els.fitModeBtns.forEach((b) => {
+      b.dataset.active = b.dataset.fitMode === state.fitMode ? 'true' : 'false';
+    });
+    if (els.bulkMediaDropzoneLabel) {
+      els.bulkMediaDropzoneLabel.textContent = state.collageMode === 'gabungan'
+        ? 'Unggah Beberapa Kolase'
+        : 'Unggah Foto / Video';
+    }
+    if (els.slotLabelsHint) {
+      els.slotLabelsHint.textContent = state.collageMode === 'gabungan'
+        ? 'Opsional: isi label untuk menampilkan pil oranye di atas kolase, atau kosongkan agar bersih.'
+        : 'Ketik label unit/lokasi per foto (tampil sebagai pil oranye di tepi atas foto).';
+    }
+    if (els.slotLabelsPanel) {
+      els.slotLabelsPanel.classList.toggle('hidden', state.collageMode === 'biasa');
+    }
+    if (els.slotBarLabelWrap) {
+      els.slotBarLabelWrap.classList.toggle('hidden', state.collageMode === 'biasa');
+    }
+    if (els.btnPickStudioArchive) {
+      els.btnPickStudioArchive.className = state.collageMode === 'gabungan'
+        ? 'w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-sm transition cursor-pointer'
+        : 'w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-indigo-300 dark:border-indigo-500/50 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-800 dark:text-indigo-200 text-xs font-bold transition cursor-pointer';
+    }
+    renderSlotLabelsPanel();
+  }
+
+  function renderSlotLabelsPanel() {
+    if (!els.slotLabelsList || state.collageMode === 'biasa') return;
+    ensureSlotsLength(state.slotCount);
+    els.slotLabelsList.innerHTML = '';
+    for (let i = 0; i < state.slotCount; i++) {
+      const row = document.createElement('div');
+      row.className = 'flex items-center gap-1.5';
+
+      const badge = document.createElement('button');
+      badge.type = 'button';
+      badge.className = 'w-7 h-7 rounded-lg text-[10px] font-mono font-bold shrink-0 cursor-pointer ' +
+        (i === state.selectedSlotIndex
+          ? 'bg-orange-600 text-white'
+          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-orange-100');
+      badge.textContent = '#' + (i + 1);
+      badge.title = `Pilih Slot #${i + 1}`;
+      badge.addEventListener('click', () => {
+        state.selectedSlotIndex = i;
+        syncSelectedSlotActionBar();
+        syncInteractiveOverlay();
+        renderSlotLabelsPanel();
+      });
+
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.maxLength = 80;
+      inp.value = String(state.slotLabels[i] || '');
+      inp.placeholder = state.collageMode === 'gabungan' ? `Opsional (mis. ${PRESET_KPP_LABELS[i % PRESET_KPP_LABELS.length]})` : `Label #${i + 1} (mis. ${PRESET_KPP_LABELS[i % PRESET_KPP_LABELS.length]})`;
+      inp.setAttribute('aria-label', `Label slot ${i + 1}`);
+      inp.dataset.slotLabelIdx = String(i);
+      inp.className = 'flex-1 min-w-0 h-7 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2 text-[11px] font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-orange-500';
+      inp.addEventListener('focus', () => {
+        state.selectedSlotIndex = i;
+        syncSelectedSlotActionBar();
+      });
+      inp.addEventListener('input', () => {
+        state.slotLabels[i] = inp.value;
+        if (els.inputSelectedSlotLabel && state.selectedSlotIndex === i) {
+          els.inputSelectedSlotLabel.value = inp.value;
+        }
+        drawCollage(false, true);
+        scheduleDraftSave();
+      });
+
+      row.appendChild(badge);
+      row.appendChild(inp);
+      els.slotLabelsList.appendChild(row);
+    }
+  }
+
   function syncSelectedSlotActionBar() {
     if (!els.slotActionBar) return;
     const idx = state.selectedSlotIndex;
@@ -554,6 +706,12 @@
     els.slotActionBar.classList.remove('hidden');
     if (els.slotBarBadge) els.slotBarBadge.textContent = `#${idx + 1}`;
     if (els.slotBarName) els.slotBarName.textContent = slot.name || `Slot ${idx + 1}`;
+    if (els.slotBarLabelWrap) {
+      els.slotBarLabelWrap.classList.toggle('hidden', state.collageMode === 'biasa');
+    }
+    if (els.inputSelectedSlotLabel && document.activeElement !== els.inputSelectedSlotLabel) {
+      els.inputSelectedSlotLabel.value = String(state.slotLabels[idx] || '');
+    }
 
     const isVid = slot.type === 'video';
     if (els.btnSlotMute) {
@@ -588,7 +746,9 @@
       els.filledSlotsSummaryText.textContent = `${filled} / ${state.slotCount} terisi`;
     }
     if (els.previewMetaPill) {
-      els.previewMetaPill.textContent = `${preset.ratio} \u2022 ${state.slotCount} Slot \u2022 ${qShort}`;
+      const modeShort = state.collageMode === 'gabungan' ? 'Gabungan' : (state.collageMode === 'berlabel' ? 'Berlabel' : 'Biasa');
+      const orientShort = state.slotOrientation === 'portrait' ? 'Portrait' : 'Landscape';
+      els.previewMetaPill.textContent = `${modeShort} \u2022 ${preset.ratio} \u2022 ${state.slotCount} Slot (${orientShort}) \u2022 ${qShort}`;
     }
     if (els.activeCanvasDimBadge) {
       els.activeCanvasDimBadge.textContent = `${expDim.width} \u00D7 ${expDim.height} px`;
@@ -630,6 +790,7 @@
     }
     syncTitleStyleControls();
     syncSelectedSlotActionBar();
+    syncCollageModeControls();
   }
 
   function syncCanvasDimensions() {
@@ -778,6 +939,7 @@
     const H = canvas.height || 1620;
     const rects = state.slotRectsCache || [];
     overlayEl.innerHTML = '';
+    overlayEl.classList.toggle('dok-has-pills', state.collageMode !== 'biasa');
 
     // 1. Inline Click-to-Edit Title Zone directly on preview
     if (state.titleBoxCache) {
@@ -974,6 +1136,75 @@
       box.appendChild(topBadgeRow);
       overlayEl.appendChild(box);
     });
+
+    // 3. Klik-untuk-Edit Pil Label di tepi atas slot (khusus mode Gabungan Berlabel & Kolase Berlabel)
+    if (state.collageMode !== 'biasa' && Array.isArray(state.labelPillsCache)) {
+      state.labelPillsCache.forEach((pill) => {
+        if (!pill || !pill.w || !pill.h) return;
+        const pBtn = document.createElement('div');
+        pBtn.className = 'dok-ov-label-pill';
+        pBtn.title = `Klik untuk edit label Slot #${pill.index + 1}`;
+        pBtn.style.left = ((pill.x / W) * 100).toFixed(4) + '%';
+        pBtn.style.top = ((pill.y / H) * 100).toFixed(4) + '%';
+        pBtn.style.width = ((pill.w / W) * 100).toFixed(4) + '%';
+        pBtn.style.height = ((pill.h / H) * 100).toFixed(4) + '%';
+        pBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          openInlineLabelEditor(pill);
+        });
+        overlayEl.appendChild(pBtn);
+      });
+    }
+  }
+
+  function openInlineLabelEditor(pill) {
+    if (!overlayEl || !pill) return;
+    const oldInp = overlayEl.querySelector('.dok-inline-label-input');
+    if (oldInp) oldInp.remove();
+    const W = canvas.width || 1080;
+    const H = canvas.height || 1620;
+    const idx = pill.index;
+    state.selectedSlotIndex = idx;
+
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.maxLength = 80;
+    inp.className = 'dok-inline-label-input';
+    inp.value = String(state.slotLabels[idx] || '');
+    inp.placeholder = `Label #${idx + 1}`;
+    inp.style.left = (((pill.x - 10) / W) * 100).toFixed(4) + '%';
+    inp.style.top = ((pill.y / H) * 100).toFixed(4) + '%';
+    inp.style.width = ((Math.min(W - pill.x + 10, Math.max(pill.w + 20, W * 0.22)) / W) * 100).toFixed(4) + '%';
+    inp.style.height = ((Math.max(pill.h, 28) / H) * 100).toFixed(4) + '%';
+    inp.style.fontSize = Math.max(10, Math.round(pill.fontSize * (canvas.getBoundingClientRect().width / Math.max(1, W)))) + 'px';
+
+    const commit = () => {
+      state.slotLabels[idx] = inp.value.trim();
+      if (els.inputSelectedSlotLabel && state.selectedSlotIndex === idx) {
+        els.inputSelectedSlotLabel.value = state.slotLabels[idx];
+      }
+      const listInp = els.slotLabelsList ? els.slotLabelsList.querySelector(`[data-slot-label-idx="${idx}"]`) : null;
+      if (listInp) listInp.value = state.slotLabels[idx];
+      inp.remove();
+      drawCollage(false, false);
+      scheduleDraftSave();
+    };
+    inp.addEventListener('input', () => {
+      state.slotLabels[idx] = inp.value;
+      const listInp = els.slotLabelsList ? els.slotLabelsList.querySelector(`[data-slot-label-idx="${idx}"]`) : null;
+      if (listInp) listInp.value = inp.value;
+      drawCollage(false, true);
+    });
+    inp.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === 'Escape') {
+        ev.preventDefault();
+        inp.blur();
+      }
+    });
+    inp.addEventListener('blur', commit);
+    overlayEl.appendChild(inp);
+    inp.focus();
+    inp.select();
   }
 
   function toggleBulkIndex(idx, forcedState) {
@@ -1038,10 +1269,14 @@
             file: file,
             serverPath: (presetMeta && presetMeta.serverPath) || null,
             name: fname,
+            fitMode: (presetMeta && ['cover', 'contain'].includes(presetMeta.fitMode)) ? presetMeta.fitMode : '',
             zoom: presetMeta ? Math.max(1, Math.min(3, Number(presetMeta.zoom) || 1)) : 1,
             offsetX: presetMeta ? Math.max(-100, Math.min(100, Number(presetMeta.offsetX) || 0)) : 0,
             offsetY: presetMeta ? Math.max(-100, Math.min(100, Number(presetMeta.offsetY) || 0)) : 0,
           };
+          if (presetMeta && typeof presetMeta.label === 'string' && !String(state.slotLabels[index] || '').trim()) {
+            state.slotLabels[index] = presetMeta.label;
+          }
           resolve();
         };
         img.onerror = () => {
@@ -1139,10 +1374,14 @@
             file: null,
             serverPath: slotMeta.path || slotMeta.serverPath || null,
             name: slotMeta.name || `Slot ${index + 1}`,
+            fitMode: ['cover', 'contain'].includes(slotMeta.fitMode) ? slotMeta.fitMode : '',
             zoom: Math.max(1, Math.min(3, Number(slotMeta.zoom) || 1)),
             offsetX: Math.max(-100, Math.min(100, Number(slotMeta.offsetX) || 0)),
             offsetY: Math.max(-100, Math.min(100, Number(slotMeta.offsetY) || 0)),
           };
+          if (typeof slotMeta.label === 'string') {
+            state.slotLabels[index] = slotMeta.label;
+          }
           resolve();
         };
         img.onerror = () => resolve();
@@ -1393,9 +1632,13 @@
 
   function swapSlots(idxA, idxB) {
     if (idxA < 0 || idxB < 0 || idxA >= state.slotCount || idxB >= state.slotCount || idxA === idxB) return;
+    ensureSlotsLength(state.slotCount);
     const tmp = state.slots[idxA];
     state.slots[idxA] = state.slots[idxB];
     state.slots[idxB] = tmp;
+    const tmpLabel = state.slotLabels[idxA];
+    state.slotLabels[idxA] = state.slotLabels[idxB];
+    state.slotLabels[idxB] = tmpLabel;
     const hadA = state.bulkSelected.has(idxA);
     const hadB = state.bulkSelected.has(idxB);
     state.bulkSelected.delete(idxA);
@@ -1406,6 +1649,53 @@
     refreshAllUI();
     scheduleDraftSave(true);
     notify(`Urutan Slot #${idxA + 1} dan #${idxB + 1} ditukar.`, 'success');
+  }
+
+  function setCollageMode(mode, silent) {
+    const clean = ['biasa', 'gabungan', 'berlabel'].includes(mode) ? mode : 'biasa';
+    state.collageMode = clean;
+    if (!silent) {
+      if (clean === 'gabungan') {
+        state.slotOrientation = 'portrait';
+        state.fitMode = 'contain';
+        if (filledSlotCount() === 0) {
+          state.slotCount = 8;
+          ensureSlotsLength(8);
+          els.slotCountBtns.forEach((b) => { b.dataset.active = Number(b.dataset.slotCount) === 8 ? 'true' : 'false'; });
+        }
+      } else if (clean === 'berlabel') {
+        state.fitMode = 'cover';
+        if (filledSlotCount() === 0) {
+          state.slotCount = 10;
+          ensureSlotsLength(10);
+          els.slotCountBtns.forEach((b) => { b.dataset.active = Number(b.dataset.slotCount) === 10 ? 'true' : 'false'; });
+        }
+      } else {
+        state.fitMode = 'cover';
+      }
+      state.layoutId = Layouts.getRecommendedLayoutId(state.slotCount, state.orientation, state.slotOrientation, state.collageMode);
+    }
+    syncCollageModeControls();
+    renderLayoutVariants();
+    refreshAllUI();
+    if (!silent) scheduleDraftSave();
+  }
+
+  function setSlotOrientation(slotOrient, silent) {
+    const clean = slotOrient === 'portrait' ? 'portrait' : 'landscape';
+    state.slotOrientation = clean;
+    state.layoutId = Layouts.getRecommendedLayoutId(state.slotCount, state.orientation, clean, state.collageMode);
+    syncCollageModeControls();
+    renderLayoutVariants();
+    refreshAllUI();
+    if (!silent) scheduleDraftSave();
+  }
+
+  function setFitMode(fit, silent) {
+    state.fitMode = fit === 'contain' ? 'contain' : 'cover';
+    syncCollageModeControls();
+    drawCollage(false, true);
+    if (!silent) scheduleDraftSave();
   }
 
   function setStyle(styleId) {
@@ -1421,7 +1711,7 @@
     const clamped = Layouts.clampSlotCount(newCount);
     state.slotCount = clamped;
     ensureSlotsLength(clamped);
-    state.layoutId = Layouts.getDefaultLayoutId(clamped, state.orientation);
+    state.layoutId = Layouts.getRecommendedLayoutId(clamped, state.orientation, state.slotOrientation, state.collageMode);
     els.slotCountBtns.forEach((b) => {
       b.dataset.active = Number(b.dataset.slotCount) === clamped ? 'true' : 'false';
     });
@@ -1443,7 +1733,7 @@
     if (firstPreset) {
       state.canvasPresetId = firstPreset.id;
     }
-    state.layoutId = Layouts.getDefaultLayoutId(state.slotCount, orient);
+    state.layoutId = Layouts.getRecommendedLayoutId(state.slotCount, orient, state.slotOrientation, state.collageMode);
     syncCanvasDimensions();
     renderCanvasPresetButtons();
     renderLayoutVariants();
@@ -1685,9 +1975,19 @@
         if (slot && slot.el) {
           const mw = slot.type === 'video' ? slot.el.videoWidth : slot.el.naturalWidth;
           const mh = slot.type === 'video' ? slot.el.videoHeight : slot.el.naturalHeight;
+          const effectiveFit = (slot.fitMode && ['cover', 'contain'].includes(slot.fitMode))
+            ? slot.fitMode
+            : state.fitMode;
           if (mw > 0 && mh > 0) {
-            const crop = Layouts.computeCoverCrop(mw, mh, rect.w, rect.h, slot.zoom, slot.offsetX, slot.offsetY);
-            c.drawImage(slot.el, crop.sx, crop.sy, crop.sw, crop.sh, rect.x, rect.y, rect.w, rect.h);
+            if (effectiveFit === 'contain') {
+              c.fillStyle = '#FFFFFF';
+              c.fillRect(rect.x, rect.y, rect.w, rect.h);
+              const dst = Layouts.computeContainDrawRect(mw, mh, rect.w, rect.h, slot.zoom, slot.offsetX, slot.offsetY);
+              c.drawImage(slot.el, rect.x + dst.dx, rect.y + dst.dy, dst.dw, dst.dh);
+            } else {
+              const crop = Layouts.computeCoverCrop(mw, mh, rect.w, rect.h, slot.zoom, slot.offsetX, slot.offsetY);
+              c.drawImage(slot.el, crop.sx, crop.sy, crop.sw, crop.sh, rect.x, rect.y, rect.w, rect.h);
+            }
           } else {
             c.fillStyle = '#0F172A';
             c.fillRect(rect.x, rect.y, rect.w, rect.h);
@@ -1717,11 +2017,108 @@
 
       c.save();
       roundRectPath(c, rect.x, rect.y, rect.w, rect.h, rect.radius);
-      c.strokeStyle = frameBorderColor || 'rgba(15, 23, 42, 0.08)';
-      c.lineWidth = Math.max(1, Math.round(1.5 * scaleBase));
+      const isActiveLabeled = !forExport && state.collageMode !== 'biasa' && idx === state.selectedSlotIndex;
+      c.strokeStyle = isActiveLabeled ? '#EA580C' : (frameBorderColor || 'rgba(15, 23, 42, 0.08)');
+      c.lineWidth = isActiveLabeled ? Math.max(2.5, Math.round(4 * scaleBase)) : Math.max(1, Math.round(1.5 * scaleBase));
       c.stroke();
       c.restore();
     });
+  }
+
+  function computeLabelHeadroomPx(gridBox, scaleBase) {
+    if (state.collageMode === 'biasa') return 0;
+    const shouldReserve = state.collageMode === 'berlabel' || hasAnyActiveLabel();
+    if (!shouldReserve) return 0;
+    const estRow = gridBox.height / Math.max(1, Math.ceil(Math.sqrt(state.slotCount)));
+    return Math.round(Math.max(18 * scaleBase, Math.min(30 * scaleBase, estRow * 0.11)));
+  }
+
+  function drawSlotLabelPills(c, rects, scaleBase, gridBox, forExport) {
+    const pills = [];
+    if (state.collageMode === 'biasa') return pills;
+    ensureSlotsLength(state.slotCount);
+
+    rects.forEach((rect, idx) => {
+      const rawLabel = String(state.slotLabels[idx] || '').trim();
+      const isHeroWide = rect.w > (gridBox.width * 0.62);
+      const pillH = Math.round(Math.max(22 * scaleBase, Math.min(44 * scaleBase, Math.min(rect.w, rect.h) * 0.165)));
+      const pillY = Math.max(4, Math.round(rect.y - pillH * 0.44));
+
+      if (!rawLabel) {
+        if (state.collageMode === 'berlabel' && !forExport) {
+          const phW = Math.min(Math.round(rect.w * 0.65), Math.round(108 * scaleBase));
+          const phX = isHeroWide
+            ? Math.round(rect.x + rect.w * 0.025)
+            : Math.round(rect.x + (rect.w - phW) / 2);
+          c.save();
+          c.fillStyle = 'rgba(255, 247, 237, 0.92)';
+          c.strokeStyle = 'rgba(234, 88, 12, 0.65)';
+          c.lineWidth = Math.max(1, Math.round(1.5 * scaleBase));
+          c.setLineDash([Math.round(5 * scaleBase), Math.round(4 * scaleBase)]);
+          roundRectPath(c, phX, pillY, phW, pillH, Math.round(pillH / 2));
+          c.fill();
+          c.stroke();
+          c.setLineDash([]);
+          c.fillStyle = '#C2410C';
+          c.font = `700 ${Math.round(Math.max(10 * scaleBase, pillH * 0.42))}px "Plus Jakarta Sans", Arial, sans-serif`;
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.fillText('+ Label', phX + phW / 2, pillY + pillH / 2 + 0.5);
+          c.restore();
+          pills.push({ index: idx, x: phX, y: pillY, w: phW, h: pillH, fontSize: Math.round(pillH * 0.44) });
+        } else if (state.collageMode === 'gabungan' && !forExport) {
+          const phW = Math.min(Math.round(rect.w * 0.52), Math.round(82 * scaleBase));
+          const phX = Math.round(rect.x + (rect.w - phW) / 2);
+          pills.push({ index: idx, x: phX, y: pillY, w: phW, h: pillH, fontSize: Math.round(pillH * 0.42) });
+        }
+        return;
+      }
+
+      const displayText = rawLabel.toUpperCase();
+      let fontSize = Math.round(Math.max(12 * scaleBase, pillH * 0.49));
+      const maxTextW = Math.max(30, rect.w * 0.80);
+      c.font = `800 ${fontSize}px "Plus Jakarta Sans", Arial, sans-serif`;
+      let textW = c.measureText(displayText).width;
+      while (textW > maxTextW && fontSize > Math.round(10 * scaleBase)) {
+        fontSize -= 1;
+        c.font = `800 ${fontSize}px "Plus Jakarta Sans", Arial, sans-serif`;
+        textW = c.measureText(displayText).width;
+      }
+
+      const padH = Math.round(pillH * 0.58);
+      const pillW = Math.min(
+        Math.round(rect.w * 0.94),
+        Math.max(Math.round(rect.w * 0.42), Math.round(textW + padH * 2))
+      );
+      const pillX = isHeroWide
+        ? Math.round(rect.x + rect.w * 0.025)
+        : Math.round(rect.x + (rect.w - pillW) / 2);
+
+      c.save();
+      c.shadowColor = 'rgba(15, 23, 42, 0.22)';
+      c.shadowBlur = Math.round(8 * scaleBase);
+      c.shadowOffsetX = 0;
+      c.shadowOffsetY = Math.round(3 * scaleBase);
+      const pGrad = c.createLinearGradient(pillX, pillY, pillX, pillY + pillH);
+      pGrad.addColorStop(0, '#FF9326');
+      pGrad.addColorStop(1, '#F56A00');
+      c.fillStyle = pGrad;
+      roundRectPath(c, pillX, pillY, pillW, pillH, Math.round(pillH / 2));
+      c.fill();
+      c.restore();
+
+      c.save();
+      c.fillStyle = '#0F172A';
+      c.font = `800 ${fontSize}px "Plus Jakarta Sans", Arial, sans-serif`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(displayText, pillX + pillW / 2, pillY + pillH / 2 + 0.5, pillW - Math.round(12 * scaleBase));
+      c.restore();
+
+      pills.push({ index: idx, x: pillX, y: pillY, w: pillW, h: pillH, fontSize });
+    });
+
+    return pills;
   }
 
   // --- STYLE 1: Klasik Resmi KPP Kendari ---
@@ -1894,10 +2291,15 @@
 
     const layoutObj = Layouts.getLayoutById(state.slotCount, state.layoutId);
     const gapPx = Math.round(Math.max(12 * scaleBase, Math.min(26 * scaleBase, Math.min(W, H) * 0.018)));
-    const rects = Layouts.computeSlotRects(layoutObj, gridBox, gapPx);
+    const labelHeadroomPx = computeLabelHeadroomPx(gridBox, scaleBase);
+    const rects = Layouts.computeOrientedSlotRects(layoutObj, gridBox, gapPx, {
+      slotOrientation: state.slotOrientation,
+      labelHeadroomPx,
+    });
     drawMediaSlots(c, rects, W, H, scaleBase, forExport, 'rgba(15, 23, 42, 0.08)', cutoutVideoSlots);
+    const labelPills = drawSlotLabelPills(c, rects, scaleBase, gridBox, forExport);
     c.restore();
-    return { rects, titleBox };
+    return { rects, titleBox, labelPills, gridBox };
   }
 
   // --- STYLE 2: Editorial Modern ---
@@ -2146,10 +2548,15 @@
 
     const layoutObj = Layouts.getLayoutById(state.slotCount, state.layoutId);
     const gapPx = Math.round(Math.max(14 * scaleBase, Math.min(28 * scaleBase, Math.min(W, H) * 0.019)));
-    const rects = Layouts.computeSlotRects(layoutObj, gridBox, gapPx);
+    const labelHeadroomPx = computeLabelHeadroomPx(gridBox, scaleBase);
+    const rects = Layouts.computeOrientedSlotRects(layoutObj, gridBox, gapPx, {
+      slotOrientation: state.slotOrientation,
+      labelHeadroomPx,
+    });
     drawMediaSlots(c, rects, W, H, scaleBase, forExport, 'rgba(15, 23, 42, 0.12)', cutoutVideoSlots);
+    const labelPills = drawSlotLabelPills(c, rects, scaleBase, gridBox, forExport);
     c.restore();
-    return { rects, titleBox };
+    return { rects, titleBox, labelPills, gridBox };
   }
 
   function renderCollageToContext(targetCtx, targetW, targetH, forExport, cutoutVideoSlots) {
@@ -2163,6 +2570,8 @@
     const res = renderCollageToContext(ctx, canvas.width, canvas.height, !!forExport, false);
     state.slotRectsCache = res.rects;
     state.titleBoxCache = res.titleBox;
+    state.labelPillsCache = res.labelPills || [];
+    state.gridBoxCache = res.gridBox || null;
     if (!forExport && !skipOverlayRebuild) {
       syncInteractiveOverlay();
     }
@@ -2408,12 +2817,14 @@
   function buildProjectJson() {
     const hdr = cfg.officialHeader || {};
     const ftr = cfg.officialFooter || {};
-    const slotsMeta = activeSlotsSlice().map((slot) => {
+    const slotsMeta = activeSlotsSlice().map((slot, idx) => {
       if (!slot || !slot.serverPath) return null;
       const entry = {
         type: slot.type === 'video' ? 'video' : 'image',
         path: slot.serverPath,
         name: slot.name || '',
+        label: String(state.slotLabels[idx] || '').trim(),
+        fitMode: slot.fitMode || '',
         zoom: Math.round((Number(slot.zoom) || 1) * 1000) / 1000,
         offsetX: Math.round(Number(slot.offsetX) || 0),
         offsetY: Math.round(Number(slot.offsetY) || 0),
@@ -2432,6 +2843,9 @@
     return JSON.stringify({
       version: 1,
       styleId: state.styleId,
+      collageMode: state.collageMode,
+      slotOrientation: state.slotOrientation,
+      fitMode: state.fitMode,
       orientation: state.orientation,
       canvasPresetId: state.canvasPresetId,
       qualityId: state.qualityId,
@@ -3108,6 +3522,256 @@
     btn.addEventListener('click', () => setSlotCount(Number(btn.dataset.slotCount)));
   });
 
+  els.collageModeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => setCollageMode(btn.dataset.collageMode || 'biasa', false));
+  });
+
+  els.slotOrientBtns.forEach((btn) => {
+    btn.addEventListener('click', () => setSlotOrientation(btn.dataset.slotOrient || 'landscape', false));
+  });
+
+  els.fitModeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => setFitMode(btn.dataset.fitMode || 'cover', false));
+  });
+
+  if (els.inputSelectedSlotLabel) {
+    els.inputSelectedSlotLabel.addEventListener('input', () => {
+      const idx = state.selectedSlotIndex;
+      if (idx < 0 || idx >= state.slotCount) return;
+      ensureSlotsLength(state.slotCount);
+      state.slotLabels[idx] = els.inputSelectedSlotLabel.value;
+      const listInp = els.slotLabelsList ? els.slotLabelsList.querySelector(`[data-slot-label-idx="${idx}"]`) : null;
+      if (listInp) listInp.value = els.inputSelectedSlotLabel.value;
+      drawCollage(false, true);
+      scheduleDraftSave();
+    });
+  }
+
+  if (els.btnFillPresetKppLabels) {
+    els.btnFillPresetKppLabels.addEventListener('click', () => {
+      ensureSlotsLength(state.slotCount);
+      for (let i = 0; i < state.slotCount; i++) {
+        if (!String(state.slotLabels[i] || '').trim()) {
+          state.slotLabels[i] = PRESET_KPP_LABELS[i % PRESET_KPP_LABELS.length];
+        }
+      }
+      renderSlotLabelsPanel();
+      if (els.inputSelectedSlotLabel) {
+        els.inputSelectedSlotLabel.value = String(state.slotLabels[state.selectedSlotIndex] || '');
+      }
+      drawCollage(false, false);
+      scheduleDraftSave();
+      notify('Saran label unit KPP berhasil diisi ke slot kosong.', 'info');
+    });
+  }
+
+  if (els.btnClearAllLabels) {
+    els.btnClearAllLabels.addEventListener('click', () => {
+      state.slotLabels = Array(Math.max(state.slotCount, 12)).fill('');
+      renderSlotLabelsPanel();
+      if (els.inputSelectedSlotLabel) els.inputSelectedSlotLabel.value = '';
+      drawCollage(false, false);
+      scheduleDraftSave();
+    });
+  }
+
+  // --- Multi-Select Studio Archive Picker (untuk Gabungan Berlabel & semua mode) ---
+  let archiveItemsCache = [];
+  let archiveSelectedIds = [];
+
+  function closeStudioArchivePicker() {
+    if (!els.studioArchivePickerModal) return;
+    els.studioArchivePickerModal.classList.add('hidden');
+    els.studioArchivePickerModal.classList.remove('flex');
+  }
+
+  function renderStudioArchiveList() {
+    if (!els.studioArchiveListBody) return;
+    const q = (els.studioArchiveSearch ? els.studioArchiveSearch.value : '').trim().toLowerCase();
+    const scopeVal = (els.studioArchiveScopeFilter ? els.studioArchiveScopeFilter.value : 'all');
+    const editId = (cfg.editDoc && cfg.editDoc.id) ? Number(cfg.editDoc.id) : 0;
+
+    const filtered = archiveItemsCache.filter((it) => {
+      if (editId > 0 && Number(it.id_dokumentasi) === editId) return false;
+      if (scopeVal === 'umum' && it.id_operasi !== null && Number(it.id_operasi) > 0) return false;
+      if (scopeVal === 'operasi' && !(it.id_operasi !== null && Number(it.id_operasi) > 0)) return false;
+      if (!q) return true;
+      const hay = [it.judul, it.tanggal_label, it.nama_operasi, it.hari_ke].map((v) => String(v || '').toLowerCase()).join(' ');
+      return hay.includes(q);
+    });
+
+    if (els.studioArchiveCountBadge) {
+      els.studioArchiveCountBadge.textContent = `${filtered.length} gambar`;
+    }
+    if (els.studioArchiveSelectedHint) {
+      els.studioArchiveSelectedHint.textContent = `${archiveSelectedIds.length} kolase dipilih (maks ${Layouts.MAX_SLOTS})`;
+    }
+    if (els.btnStudioArchiveConfirm) {
+      els.btnStudioArchiveConfirm.disabled = archiveSelectedIds.length === 0;
+      els.btnStudioArchiveConfirm.textContent = `Muat (${archiveSelectedIds.length}) ke Slot`;
+    }
+
+    if (!filtered.length) {
+      els.studioArchiveListBody.innerHTML = '<div class="p-6 text-center text-slate-400 italic">Tidak ada kolase gambar yang cocok di Arsip Studio.</div>';
+      return;
+    }
+
+    const eyeSvg = (window.SkStudioPicker && window.SkStudioPicker.EYE_SVG) || 'Lihat';
+    els.studioArchiveListBody.innerHTML = filtered.map((it) => {
+      const idDok = Number(it.id_dokumentasi);
+      const orderPos = archiveSelectedIds.indexOf(idDok);
+      const isPicked = orderPos >= 0;
+      const sub = [it.tanggal_label, it.nama_operasi || 'Dokumentasi Umum', `${it.aspect_ratio || '2:3'}`, `${it.slot_count || 6} slot`].filter(Boolean).join(' • ');
+      return `<div class="px-4 py-2.5 flex items-center gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition cursor-pointer" data-archive-row="${idDok}">
+        <span class="w-6 h-6 rounded-md border flex items-center justify-center text-[11px] font-mono font-bold shrink-0 ${isPicked ? 'bg-orange-600 border-orange-600 text-white' : 'border-slate-300 dark:border-slate-600 text-slate-400'}">${isPicked ? (orderPos + 1) : ''}</span>
+        <div class="min-w-0 flex-1">
+          <div class="font-semibold text-slate-900 dark:text-slate-100 truncate">${escapeHtml(it.judul || 'Kolase')}</div>
+          <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(sub)}</div>
+        </div>
+        <button type="button" class="dok-archive-eye inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 cursor-pointer shrink-0" data-archive-eye="${idDok}" title="Lihat pratinjau penuh" aria-label="Lihat pratinjau ${escapeHtml(it.judul || 'kolase')}">${eyeSvg}</button>
+      </div>`;
+    }).join('');
+
+    els.studioArchiveListBody.querySelectorAll('[data-archive-row]').forEach((row) => {
+      row.addEventListener('click', (ev) => {
+        if (ev.target.closest('[data-archive-eye]')) return;
+        const idDok = Number(row.dataset.archiveRow);
+        const pos = archiveSelectedIds.indexOf(idDok);
+        if (pos >= 0) {
+          archiveSelectedIds.splice(pos, 1);
+        } else {
+          if (archiveSelectedIds.length >= Layouts.MAX_SLOTS) {
+            notify(`Maksimal ${Layouts.MAX_SLOTS} kolase dapat dimuat sekaligus.`, 'warning');
+            return;
+          }
+          archiveSelectedIds.push(idDok);
+        }
+        renderStudioArchiveList();
+      });
+    });
+
+    els.studioArchiveListBody.querySelectorAll('[data-archive-eye]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const idDok = Number(btn.dataset.archiveEye);
+        const it = archiveItemsCache.find((x) => Number(x.id_dokumentasi) === idDok);
+        if (!it || !window.SkStudioPicker) return;
+        window.SkStudioPicker.previewImage({
+          url: it.file_url || ((window.BASE_URL || '') + '/' + String(it.file_path || '').replace(/^\/+/, '')),
+          title: it.judul || 'Kolase Dokumentasi',
+          subtitle: [it.tanggal_label, it.nama_operasi || 'Dokumentasi Umum'].filter(Boolean).join(' • '),
+          canPick: !archiveSelectedIds.includes(idDok),
+          onPick: () => {
+            if (archiveSelectedIds.length < Layouts.MAX_SLOTS && !archiveSelectedIds.includes(idDok)) {
+              archiveSelectedIds.push(idDok);
+              renderStudioArchiveList();
+            }
+          },
+        });
+      });
+    });
+  }
+
+  function extractRelUploadPath(it) {
+    const raw = String((it && (it.file_path || it.path)) || '').replace(/^\/+/, '');
+    if (raw) return raw;
+    const urlStr = String((it && it.file_url) || '');
+    const m = /(uploads\/[A-Za-z0-9_\/.\-]+)/.exec(urlStr);
+    return m ? m[1] : '';
+  }
+
+  async function openStudioArchivePicker() {
+    if (!els.studioArchivePickerModal) return;
+    archiveSelectedIds = [];
+    if (els.studioArchiveSearch) els.studioArchiveSearch.value = '';
+    if (els.studioArchiveScopeFilter) els.studioArchiveScopeFilter.value = 'all';
+    els.studioArchivePickerModal.classList.remove('hidden');
+    els.studioArchivePickerModal.classList.add('flex');
+    if (els.studioArchiveListBody) {
+      els.studioArchiveListBody.innerHTML = '<div class="p-6 text-center text-slate-400">Memuat arsip kolase dari Studio...</div>';
+    }
+    try {
+      const base = (window.BASE_URL || '').replace(/\/+$/, '');
+      const resp = await fetch(`${base}/api/index.php?path=${encodeURIComponent('/dokumentasi')}&media_type=image`, {
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      });
+      const json = await resp.json().catch(() => ({}));
+      const list = (json && Array.isArray(json.items)) ? json.items : (json && json.data && Array.isArray(json.data.items) ? json.data.items : []);
+      archiveItemsCache = list.filter((it) => (it.media_type || 'image') === 'image' && extractRelUploadPath(it) !== '');
+      renderStudioArchiveList();
+    } catch {
+      archiveItemsCache = [];
+      if (els.studioArchiveListBody) {
+        els.studioArchiveListBody.innerHTML = '<div class="p-6 text-center text-rose-500">Gagal memuat daftar arsip Studio.</div>';
+      }
+    }
+  }
+
+  async function confirmStudioArchivePicker() {
+    const picked = archiveSelectedIds
+      .map((id) => archiveItemsCache.find((x) => Number(x.id_dokumentasi) === id))
+      .filter(Boolean);
+    if (!picked.length) return;
+    closeStudioArchivePicker();
+
+    const currentFilled = filledSlotCount();
+    const targetCount = currentFilled === 0
+      ? Layouts.clampSlotCount(picked.length)
+      : Layouts.clampSlotCount(Math.min(Layouts.MAX_SLOTS, Math.max(state.slotCount, currentFilled + picked.length)));
+    if (targetCount !== state.slotCount) {
+      state.slotCount = targetCount;
+      ensureSlotsLength(targetCount);
+      state.layoutId = Layouts.getRecommendedLayoutId(targetCount, state.orientation, state.slotOrientation, state.collageMode);
+      els.slotCountBtns.forEach((b) => { b.dataset.active = Number(b.dataset.slotCount) === targetCount ? 'true' : 'false'; });
+      renderLayoutVariants();
+    }
+
+    let cursor = 0;
+    const tasks = [];
+    for (const it of picked) {
+      while (cursor < state.slotCount && state.slots[cursor]) cursor++;
+      if (cursor >= state.slotCount) break;
+      const slotIdx = cursor++;
+      const relPath = extractRelUploadPath(it);
+      const url = it.file_url || ((window.BASE_URL || '') + '/' + relPath);
+      tasks.push(loadRemoteSlotIntoSlot({
+        type: 'image',
+        path: relPath,
+        url,
+        name: it.judul || `Kolase #${it.id_dokumentasi}`,
+        fitMode: state.collageMode === 'gabungan' ? 'contain' : '',
+        zoom: 1,
+        offsetX: 0,
+        offsetY: 0,
+      }, slotIdx));
+    }
+    await Promise.all(tasks);
+    refreshAllUI();
+    scheduleDraftSave(true);
+    notify(`${tasks.length} kolase dari Arsip Studio berhasil dimuat.`, 'success');
+  }
+
+  if (els.btnPickStudioArchive) els.btnPickStudioArchive.addEventListener('click', openStudioArchivePicker);
+  if (els.btnCloseStudioArchiveModal) els.btnCloseStudioArchiveModal.addEventListener('click', closeStudioArchivePicker);
+  if (els.btnCancelStudioArchive) els.btnCancelStudioArchive.addEventListener('click', closeStudioArchivePicker);
+  if (els.btnStudioArchiveConfirm) els.btnStudioArchiveConfirm.addEventListener('click', confirmStudioArchivePicker);
+  if (els.studioArchiveSearch) els.studioArchiveSearch.addEventListener('input', renderStudioArchiveList);
+  if (els.studioArchiveScopeFilter) els.studioArchiveScopeFilter.addEventListener('change', renderStudioArchiveList);
+  if (els.studioArchivePickerModal) {
+    els.studioArchivePickerModal.addEventListener('click', (ev) => {
+      if (ev.target === els.studioArchivePickerModal) closeStudioArchivePicker();
+    });
+  }
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape' || !els.studioArchivePickerModal) return;
+    const lb = document.getElementById('skImagePreviewLightbox');
+    if (lb && !lb.classList.contains('hidden')) return;
+    if (!els.studioArchivePickerModal.classList.contains('hidden')) {
+      closeStudioArchivePicker();
+    }
+  });
+
   // Date Picker -> otomatis format Hari & Tanggal Indonesia
   if (els.inputDokTanggalDate) {
     els.inputDokTanggalDate.addEventListener('change', () => {
@@ -3566,6 +4230,10 @@
       state.styleId = draft.styleId === 'editorial_modern' ? 'editorial_modern' : 'klasik_kpp';
       els.styleBtns.forEach((b) => { b.dataset.active = b.dataset.styleId === state.styleId ? 'true' : 'false'; });
 
+      state.collageMode = ['biasa', 'gabungan', 'berlabel'].includes(draft.collageMode) ? draft.collageMode : 'biasa';
+      state.slotOrientation = ['portrait', 'landscape'].includes(draft.slotOrientation) ? draft.slotOrientation : 'landscape';
+      state.fitMode = ['cover', 'contain'].includes(draft.fitMode) ? draft.fitMode : 'cover';
+
       state.orientation = ['vertical', 'horizontal', 'square'].includes(draft.orientation) ? draft.orientation : 'vertical';
       els.orientTabs.forEach((t) => {
         const active = t.dataset.orient === state.orientation;
@@ -3581,13 +4249,16 @@
       state.canvasPresetId = matchedCanvas.id;
 
       state.slotCount = Layouts.clampSlotCount(draft.slotCount || 6);
+      state.slotLabels = Array.isArray(draft.slotLabels)
+        ? draft.slotLabels.map((v) => String(v || ''))
+        : [];
       ensureSlotsLength(state.slotCount);
       els.slotCountBtns.forEach((b) => { b.dataset.active = Number(b.dataset.slotCount) === state.slotCount ? 'true' : 'false'; });
 
       const validLayouts = Layouts.getLayoutsForCount(state.slotCount);
       state.layoutId = validLayouts.some((l) => l.id === draft.layoutId)
         ? draft.layoutId
-        : Layouts.getDefaultLayoutId(state.slotCount, state.orientation);
+        : Layouts.getRecommendedLayoutId(state.slotCount, state.orientation, state.slotOrientation, state.collageMode);
 
       if (draft.qualityId && els.selectExportQuality) {
         state.qualityId = draft.qualityId;
@@ -3725,6 +4396,10 @@
       state.styleId = targetStyle === 'editorial_modern' ? 'editorial_modern' : 'klasik_kpp';
       els.styleBtns.forEach((b) => { b.dataset.active = b.dataset.styleId === state.styleId ? 'true' : 'false'; });
 
+      state.collageMode = (proj && ['biasa', 'gabungan', 'berlabel'].includes(proj.collageMode)) ? proj.collageMode : 'biasa';
+      state.slotOrientation = (proj && ['portrait', 'landscape'].includes(proj.slotOrientation)) ? proj.slotOrientation : 'landscape';
+      state.fitMode = (proj && ['cover', 'contain'].includes(proj.fitMode)) ? proj.fitMode : 'cover';
+
       if (proj && ['left', 'center', 'right'].includes(proj.titleAlign)) {
         state.titleAlign = proj.titleAlign;
       } else {
@@ -3758,13 +4433,19 @@
       state.canvasPresetId = matchedCanvas.id;
 
       state.slotCount = targetCount;
+      state.slotLabels = [];
+      if (proj && Array.isArray(proj.slots)) {
+        proj.slots.forEach((sm, i) => {
+          state.slotLabels[i] = (sm && typeof sm.label === 'string') ? sm.label : '';
+        });
+      }
       ensureSlotsLength(targetCount);
       els.slotCountBtns.forEach((b) => { b.dataset.active = Number(b.dataset.slotCount) === targetCount ? 'true' : 'false'; });
 
       const validLayouts = Layouts.getLayoutsForCount(targetCount);
       state.layoutId = validLayouts.some((l) => l.id === targetLayout)
         ? targetLayout
-        : Layouts.getDefaultLayoutId(targetCount, state.orientation);
+        : Layouts.getRecommendedLayoutId(targetCount, state.orientation, state.slotOrientation, state.collageMode);
 
       if (els.selectExportQuality) {
         state.qualityId = (proj && proj.qualityId) ? proj.qualityId : 'fhd';
@@ -3827,6 +4508,10 @@
       idOperasi: state.idOperasi,
       isGeneral: isGeneralMode(),
       styleId: state.styleId,
+      collageMode: state.collageMode,
+      slotOrientation: state.slotOrientation,
+      fitMode: state.fitMode,
+      slotLabels: state.slotLabels.slice(0, state.slotCount),
       orientation: state.orientation,
       canvasPresetId: state.canvasPresetId,
       qualityId: state.qualityId,
@@ -3840,6 +4525,11 @@
       capabilities: CAPS,
     }),
     setStyle,
+    setCollageMode,
+    setSlotOrientation,
+    setFitMode,
+    setSlotCount,
+    openStudioArchivePicker,
     setActiveStudioTab,
     openInlineTitleEditor,
     loadFileIntoSlot,
@@ -3880,7 +4570,14 @@
         return;
       }
       setOrientation('vertical');
-      refreshAllUI();
+      els.slotCountBtns.forEach((b) => {
+        b.dataset.active = Number(b.dataset.slotCount) === state.slotCount ? 'true' : 'false';
+      });
+      if (state.collageMode !== 'biasa') {
+        setCollageMode(state.collageMode, true);
+      } else {
+        refreshAllUI();
+      }
       return;
     }
 

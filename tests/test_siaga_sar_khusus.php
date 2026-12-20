@@ -1078,6 +1078,47 @@ TXT;
     ]);
     $syncGrup = (int)$db->query("SELECT grup_hadir_no FROM SiagaKhususKehadiran WHERE id_periode = {$idPerNoRegu} AND tanggal = '2026-12-20' AND nama_personil = 'Petugas Muna Baru'")->fetchColumn();
     assertSk($syncGrup === 7, 'V8 #2: syncAttendanceFromLaporan memetakan Unit Siaga SAR Muna ke grup_hadir_no = 7');
+
+    // --- V9: Deduplikasi Bagian D per-posko & round-trip manageLaporanDokumentasi ---
+    $sharedPath = 'uploads/siaga_khusus/sk_test_shared_' . bin2hex(random_bytes(4)) . '.jpg';
+    $sharedAbs = ROOT_DIR . '/' . $sharedPath;
+    if (!is_dir(dirname($sharedAbs))) @mkdir(dirname($sharedAbs), 0755, true);
+    file_put_contents($sharedAbs, "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xFF\xD9");
+    $createdFiles[] = $sharedAbs;
+
+    $att1 = SiagaKhususModel::manageLaporanDokumentasi($idPerNoRegu, $tglV8, (int)$pKolV8['id_posko'], null, 'attach', [
+        'path' => $sharedPath, 'lokasi' => 'Pelabuhan Kolaka Test', 'judul' => 'Kolase Kolaka', 'source' => 'studio',
+    ], 'test_user');
+    $att2 = SiagaKhususModel::manageLaporanDokumentasi($idPerNoRegu, $tglV8, (int)$pMunV8['id_posko'], null, 'attach', [
+        'path' => $sharedPath, 'lokasi' => 'Pelabuhan Raha Test', 'judul' => 'Kolase Raha', 'source' => 'upload',
+    ], 'test_user');
+    // Duplikat pada posko yang sama harus tetap terdeduplikasi
+    SiagaKhususModel::manageLaporanDokumentasi($idPerNoRegu, $tglV8, (int)$pKolV8['id_posko'], (int)$att1['id_laporan'], 'attach', [
+        'path' => $sharedPath, 'lokasi' => 'Pelabuhan Kolaka Dup', 'judul' => 'Dup', 'source' => 'studio',
+    ], 'test_user');
+
+    $docV9 = SiagaKhususComposerService::resolveDocument($idPerNoRegu, $tglV8);
+    $bagDV9 = array_values(array_filter($docV9['bagian_d'] ?? [], static fn($d) => ($d['path'] ?? '') === $sharedPath));
+    assertSk(count($bagDV9) === 2, 'V9 #1: Path kolase yang sama pada 2 posko berbeda tetap tampil keduanya di Bagian D');
+
+    SiagaKhususModel::manageLaporanDokumentasi($idPerNoRegu, $tglV8, (int)$pKolV8['id_posko'], (int)$att1['id_laporan'], 'update', [
+        'path' => $sharedPath, 'lokasi' => 'Kolaka Revisi', 'judul' => 'Kolase Kolaka Revisi',
+    ], 'test_user');
+    $docV9Upd = SiagaKhususComposerService::resolveDocument($idPerNoRegu, $tglV8);
+    $foundRev = false;
+    foreach ($docV9Upd['bagian_d'] ?? [] as $d) {
+        if ((int)$d['id_posko'] === (int)$pKolV8['id_posko'] && ($d['lokasi'] ?? '') === 'Kolaka Revisi' && ($d['judul'] ?? '') === 'Kolase Kolaka Revisi') {
+            $foundRev = true;
+        }
+    }
+    assertSk($foundRev, 'V9 #2: manageLaporanDokumentasi update memperbarui lokasi & judul Bagian D');
+
+    SiagaKhususModel::manageLaporanDokumentasi($idPerNoRegu, $tglV8, (int)$pMunV8['id_posko'], (int)$att2['id_laporan'], 'remove', [
+        'path' => $sharedPath,
+    ], 'test_user');
+    $docV9Rm = SiagaKhususComposerService::resolveDocument($idPerNoRegu, $tglV8);
+    $bagDV9Rm = array_values(array_filter($docV9Rm['bagian_d'] ?? [], static fn($d) => ($d['path'] ?? '') === $sharedPath));
+    assertSk(count($bagDV9Rm) === 1, 'V9 #3: manageLaporanDokumentasi remove hanya melepas dari posko target');
 } finally {
     if ($initialSqlDump !== '') {
         try {

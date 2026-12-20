@@ -293,6 +293,60 @@ class BackupMergeService {
             ];
         }
 
+        // 5b. Siaga SAR Khusus Bundles (Periode + 6 tabel anak)
+        foreach ($bundles['siaga_khusus'] as $srcPeriodeId => $bundle) {
+            $pRow = $bundle['root'];
+            $natKey = self::makeSiagaKhususNaturalKey($pRow);
+            $localBundle = ($localBundles['SiagaKhususByNat'][$natKey] ?? null)
+                ?? ($localBundles['SiagaKhususById'][$srcPeriodeId] ?? null);
+
+            $status = 'new';
+            $diffFields = [];
+            $localSummary = null;
+            if ($localBundle !== null) {
+                $diffFields = self::diffSiagaKhususBundle($bundle, $localBundle);
+                $status = empty($diffFields) ? 'duplicate' : 'conflict';
+                $lRoot = $localBundle['root'];
+                $localSummary = [
+                    'id' => $lRoot['id_periode'] ?? '',
+                    'nama_periode' => $lRoot['nama_periode'] ?? '',
+                    'posko' => count($localBundle['SiagaKhususPosko']),
+                    'laporan' => count($localBundle['SiagaKhususLaporan']),
+                    'dokumen' => count($localBundle['SiagaKhususDokumen']),
+                ];
+            }
+
+            $missingLocalMedia = self::countMissingLocalMediaForRows($bundle['all_rows_by_table'], $mediaEntries);
+            $tglRange = trim((string)($pRow['tanggal_mulai'] ?? '') . ' s/d ' . (string)($pRow['tanggal_selesai'] ?? ''));
+            $items[] = [
+                'key' => 'siaga_khusus:' . $srcPeriodeId,
+                'category' => 'siaga_khusus',
+                'category_label' => 'Siaga SAR Khusus',
+                'title' => (string)($pRow['nama_periode'] ?? "Periode Siaga #{$srcPeriodeId}"),
+                'subtitle' => sprintf(
+                    '%s • %d Posko • %d Laporan • %d Dokumen • %d Jadwal',
+                    $tglRange,
+                    count($bundle['SiagaKhususPosko']),
+                    count($bundle['SiagaKhususLaporan']),
+                    count($bundle['SiagaKhususDokumen']),
+                    count($bundle['SiagaKhususJadwal'])
+                ),
+                'status' => $status,
+                'default_action' => $status === 'new' ? 'insert' : ($status === 'duplicate' ? 'skip' : self::RESOLUTION_KEEP_EXISTING),
+                'allowed_actions' => [self::RESOLUTION_KEEP_EXISTING, self::RESOLUTION_KEEP_BOTH, self::RESOLUTION_OVERWRITE],
+                'diff_fields' => $diffFields,
+                'missing_local_media_count' => $missingLocalMedia,
+                'local_summary' => $localSummary,
+                'backup_summary' => [
+                    'id' => $srcPeriodeId,
+                    'nama_periode' => $pRow['nama_periode'] ?? '',
+                    'posko' => count($bundle['SiagaKhususPosko']),
+                    'laporan' => count($bundle['SiagaKhususLaporan']),
+                    'dokumen' => count($bundle['SiagaKhususDokumen']),
+                ],
+            ];
+        }
+
         // 6. Standalone GIS Entities (tanpa id_operasi atau operasi sumber tidak ada di bundle)
         foreach ($bundles['standalone_gis']['GisPoint'] as $ptRow) {
             $ptId = (string)($ptRow['id'] ?? '');
@@ -504,6 +558,9 @@ class BackupMergeService {
     public static function executeMergeRestore(array $payload, array $resolutions = [], array $options = []): array {
         $lockHandle = self::acquireRestoreLock();
         $db = getDB();
+        if (class_exists('SiagaKhususModel')) {
+            SiagaKhususModel::ensureSchemaUpdated(true);
+        }
         $archivePath = $payload['archive_path'] ?? null;
         $mediaEntries = $payload['media_entries'] ?? [];
 
@@ -551,6 +608,7 @@ class BackupMergeService {
         // ID Remapping registries lintas tabel
         $alutIdMap = [];
         $timIdMap = [];
+        $sarUnitIdMap = [];
         $operasiIdMap = [];
         $renopsIdMap = [];
         $laporanIdMap = [];
@@ -787,26 +845,36 @@ class BackupMergeService {
                     ?? ($srcId !== '' ? ($localLookup['SarUnitById'][$srcId] ?? null) : null);
 
                 if ($action === 'skip') {
+                    if ($localRow !== null && $srcId !== '') {
+                        $sarUnitIdMap[(int)$srcId] = (int)$localRow['id_unit'];
+                    }
                     $stats['skipped_duplicates']++;
                     $queueSelfHealMediaForRow('SarUnit', $row);
                 } elseif ($action === self::RESOLUTION_KEEP_EXISTING) {
+                    if ($localRow !== null && $srcId !== '') {
+                        $sarUnitIdMap[(int)$srcId] = (int)$localRow['id_unit'];
+                    }
                     $stats['kept_existing']++;
                     $queueSelfHealMediaForRow('SarUnit', $row);
                 } elseif ($action === 'insert') {
                     $dropPk = isset($localLookup['SarUnitById'][$srcId]) ? 'id_unit' : null;
                     $queueMediaForRow('SarUnit', $row, false);
-                    self::insertRow($db, 'SarUnit', $row, $dropPk);
+                    $newUnitId = (int)self::insertRow($db, 'SarUnit', $row, $dropPk);
+                    if ($srcId !== '') $sarUnitIdMap[(int)$srcId] = $newUnitId > 0 ? $newUnitId : (int)$srcId;
                     $stats['inserted']++;
                 } elseif ($action === self::RESOLUTION_KEEP_BOTH) {
                     $row['is_default'] = 0;
                     $row['nama_unit'] = (string)($row['nama_unit'] ?? 'Unit') . ' (Backup)';
                     $queueMediaForRow('SarUnit', $row, true);
-                    self::insertRow($db, 'SarUnit', $row, 'id_unit');
+                    $newUnitId = (int)self::insertRow($db, 'SarUnit', $row, 'id_unit');
+                    if ($srcId !== '' && $newUnitId > 0) $sarUnitIdMap[(int)$srcId] = $newUnitId;
                     $stats['kept_both']++;
                 } elseif ($action === self::RESOLUTION_OVERWRITE && $localRow !== null) {
-                    $row['id_unit'] = $localRow['id_unit'];
+                    $targetUnitId = (int)$localRow['id_unit'];
+                    $row['id_unit'] = $targetUnitId;
                     $queueOverwriteMediaForRow('SarUnit', $row);
-                    self::upsertRowByPk($db, 'SarUnit', 'id_unit', $localRow['id_unit'], $row);
+                    self::upsertRowByPk($db, 'SarUnit', 'id_unit', $targetUnitId, $row);
+                    if ($srcId !== '') $sarUnitIdMap[(int)$srcId] = $targetUnitId;
                     $stats['overwritten']++;
                 }
             }
@@ -941,6 +1009,53 @@ class BackupMergeService {
                     $isKeepBoth,
                     $isOverwrite,
                     $operasiIdMap,
+                    $queueMediaForRow,
+                    $queueOverwriteMediaForRow,
+                    $localLookup
+                );
+            }
+
+            // 9b. Siaga SAR Khusus Bundles (Periode + 6 tabel anak + self-healing media)
+            foreach ($bundles['siaga_khusus'] as $srcPeriodeId => $bundle) {
+                $pRow = $bundle['root'];
+                $key = 'siaga_khusus:' . $srcPeriodeId;
+                $action = $resolvedMap[$key] ?? 'skip';
+                $natKey = self::makeSiagaKhususNaturalKey($pRow);
+                $localBundle = ($localLookup['SiagaKhususByNat'][$natKey] ?? null)
+                    ?? ($localLookup['SiagaKhususById'][$srcPeriodeId] ?? null);
+
+                if ($action === 'skip' || $action === self::RESOLUTION_KEEP_EXISTING) {
+                    foreach (['SiagaKhususLaporan', 'SiagaKhususDokumen'] as $mediaTbl) {
+                        foreach ($bundle[$mediaTbl] ?? [] as $mRow) {
+                            $queueSelfHealMediaForRow($mediaTbl, $mRow);
+                        }
+                    }
+                    if ($action === 'skip') $stats['skipped_duplicates']++;
+                    else $stats['kept_existing']++;
+                    continue;
+                }
+
+                $isKeepBoth = ($action === self::RESOLUTION_KEEP_BOTH);
+                $isOverwrite = ($action === self::RESOLUTION_OVERWRITE && $localBundle !== null);
+                $targetPeriodeId = null;
+
+                if ($isOverwrite) {
+                    $targetPeriodeId = (int)$localBundle['root']['id_periode'];
+                    self::deleteLocalSiagaKhususBundle($db, $targetPeriodeId);
+                    $stats['overwritten']++;
+                } elseif ($isKeepBoth) {
+                    $stats['kept_both']++;
+                } else {
+                    $stats['inserted']++;
+                }
+
+                self::insertSiagaKhususBundle(
+                    $db,
+                    $bundle,
+                    $targetPeriodeId,
+                    $isKeepBoth,
+                    $isOverwrite,
+                    $sarUnitIdMap,
                     $queueMediaForRow,
                     $queueOverwriteMediaForRow,
                     $localLookup
@@ -1090,6 +1205,9 @@ class BackupMergeService {
     public static function executeFullReplace(array $payload): array {
         $lockHandle = self::acquireRestoreLock();
         $db = getDB();
+        if (class_exists('SiagaKhususModel')) {
+            SiagaKhususModel::ensureSchemaUpdated(true);
+        }
         $archivePath = $payload['archive_path'] ?? null;
         $mediaEntries = $payload['media_entries'] ?? [];
 
@@ -1141,6 +1259,9 @@ class BackupMergeService {
         }
         if (function_exists('ensureSchemaUpdated')) {
             ensureSchemaUpdated(true);
+        }
+        if (class_exists('SiagaKhususModel')) {
+            SiagaKhususModel::ensureSchemaUpdated(true);
         }
         if (class_exists('AlutKategori')) {
             AlutKategori::pulihkan($db);
@@ -1365,9 +1486,36 @@ class BackupMergeService {
             }
         }
 
+        // Siaga SAR Khusus Bundles
+        $siagaKhususMap = [];
+        foreach ($tables['SiagaKhususPeriode'] ?? [] as $pRow) {
+            $pId = (int)($pRow['id_periode'] ?? 0);
+            if ($pId <= 0) continue;
+            $siagaKhususMap[$pId] = [
+                'root' => $pRow,
+                'SiagaKhususPosko' => [],
+                'SiagaKhususLaporan' => [],
+                'SiagaKhususDokumen' => [],
+                'SiagaKhususRegu' => [],
+                'SiagaKhususJadwal' => [],
+                'SiagaKhususKehadiran' => [],
+                'all_rows_by_table' => ['SiagaKhususPeriode' => [$pRow]],
+            ];
+        }
+        foreach (['SiagaKhususPosko', 'SiagaKhususLaporan', 'SiagaKhususDokumen', 'SiagaKhususRegu', 'SiagaKhususJadwal', 'SiagaKhususKehadiran'] as $skChildTbl) {
+            foreach ($tables[$skChildTbl] ?? [] as $row) {
+                $pId = (int)($row['id_periode'] ?? 0);
+                if (isset($siagaKhususMap[$pId])) {
+                    $siagaKhususMap[$pId][$skChildTbl][] = $row;
+                    $siagaKhususMap[$pId]['all_rows_by_table'][$skChildTbl][] = $row;
+                }
+            }
+        }
+
         return [
             'operasi' => $operasiMap,
             'bra_sar' => $braMap,
+            'siaga_khusus' => $siagaKhususMap,
             'standalone_gis' => [
                 'GisPoint' => $standalonePoints,
                 'GisPolygon' => $standalonePolys,
@@ -1405,6 +1553,9 @@ class BackupMergeService {
             'BraSarById' => $bundles['bra_sar'],
             'BraSarByNoBra' => [],
             'BraNoBras' => [],
+            'SiagaKhususById' => $bundles['siaga_khusus'],
+            'SiagaKhususByNat' => [],
+            'SiagaKhususNames' => [],
             'GisPointById' => [],
             'GisPolygonById' => [],
             'GisRouteById' => [],
@@ -1459,6 +1610,11 @@ class BackupMergeService {
                 $lookup['BraNoBras'][$nb] = true;
             }
         }
+        foreach ($bundles['siaga_khusus'] as $b) {
+            $nat = self::makeSiagaKhususNaturalKey($b['root']);
+            $lookup['SiagaKhususByNat'][$nat] = $b;
+            $lookup['SiagaKhususNames'][strtolower(trim((string)($b['root']['nama_periode'] ?? '')))] = true;
+        }
         foreach ($localTables['GisPoint'] ?? [] as $r) $lookup['GisPointById'][(string)$r['id']] = $r;
 
         $polyPts = [];
@@ -1483,6 +1639,13 @@ class BackupMergeService {
         $name = strtolower(trim((string)($opRow['nama_operasi'] ?? '')));
         $datePart = substr(trim((string)($opRow['waktu_kejadian'] ?? '')), 0, 10);
         return $name . '|' . $datePart;
+    }
+
+    private static function makeSiagaKhususNaturalKey(array $pRow): string {
+        $name = strtolower(trim((string)($pRow['nama_periode'] ?? '')));
+        $mulai = substr(trim((string)($pRow['tanggal_mulai'] ?? '')), 0, 10);
+        $selesai = substr(trim((string)($pRow['tanggal_selesai'] ?? '')), 0, 10);
+        return $name . '|' . $mulai . '|' . $selesai;
     }
 
     private static function compareSimpleEntity(
@@ -1594,6 +1757,24 @@ class BackupMergeService {
             $diffs[] = 'BraSection';
         }
         return $diffs;
+    }
+
+    private static function diffSiagaKhususBundle(array $a, array $b): array {
+        $diffs = self::diffAssocRows($a['root'], $b['root'], ['id_periode', 'created_at', 'updated_at']);
+        $childChecks = [
+            ['SiagaKhususPosko', ['id_posko', 'id_periode']],
+            ['SiagaKhususLaporan', ['id_laporan', 'id_periode', 'id_posko', 'created_at', 'updated_at']],
+            ['SiagaKhususDokumen', ['id_dokumen', 'id_periode', 'issued_at', 'updated_at', 'draf_lock', 'terbit_lock']],
+            ['SiagaKhususRegu', ['id_regu', 'id_periode', 'id_posko']],
+            ['SiagaKhususJadwal', ['id_jadwal', 'id_periode', 'id_regu']],
+            ['SiagaKhususKehadiran', ['id_kehadiran', 'id_periode', 'id_regu', 'updated_at']],
+        ];
+        foreach ($childChecks as [$tbl, $ignoreCols]) {
+            if (self::normalizeTableSignature($a[$tbl] ?? [], $ignoreCols) !== self::normalizeTableSignature($b[$tbl] ?? [], $ignoreCols)) {
+                $diffs[] = $tbl;
+            }
+        }
+        return array_values(array_unique($diffs));
     }
 
     private static function diffEntityWithPoints(array $aRoot, array $aPts, array $bRoot, array $bPts, array $ignore = []): array {
@@ -1742,6 +1923,137 @@ class BackupMergeService {
         $db->prepare('DELETE FROM `BraSection` WHERE id_bra = ?')->execute([$braId]);
         $db->prepare("DELETE FROM `DokumenToken` WHERE doc_type = 'bra' AND ref_id = ?")->execute([$braId]);
         $db->prepare('DELETE FROM `BraSar` WHERE id_bra = ?')->execute([$braId]);
+    }
+
+    private static function deleteLocalSiagaKhususBundle(PDO $db, int $periodeId): void {
+        foreach (['SiagaKhususKehadiran', 'SiagaKhususJadwal', 'SiagaKhususRegu', 'SiagaKhususDokumen', 'SiagaKhususLaporan', 'SiagaKhususPosko', 'SiagaKhususPeriode'] as $tbl) {
+            $db->prepare("DELETE FROM `{$tbl}` WHERE id_periode = ?")->execute([$periodeId]);
+        }
+    }
+
+    private static function insertSiagaKhususBundle(
+        PDO $db,
+        array $bundle,
+        ?int $targetPeriodeId,
+        bool $isKeepBoth,
+        bool $isOverwrite,
+        array $sarUnitIdMap,
+        callable $queueMedia,
+        callable $queueOverwriteMedia,
+        array &$localLookup
+    ): int {
+        $pRow = $bundle['root'];
+        $mediaQueueFn = $isOverwrite ? $queueOverwriteMedia : $queueMedia;
+
+        if ($targetPeriodeId !== null) {
+            $pRow['id_periode'] = $targetPeriodeId;
+            self::insertRow($db, 'SiagaKhususPeriode', $pRow);
+            $newPeriodeId = $targetPeriodeId;
+        } else {
+            $srcPeriodeId = (int)($pRow['id_periode'] ?? 0);
+            $dropPk = ($isKeepBoth || isset($localLookup['SiagaKhususById'][$srcPeriodeId])) ? 'id_periode' : null;
+            if ($isKeepBoth) {
+                $pRow['nama_periode'] = self::makeUniqueMasterName((string)($pRow['nama_periode'] ?? 'Siaga Khusus'), $localLookup['SiagaKhususNames']);
+            }
+            $newPeriodeId = (int)self::insertRow($db, 'SiagaKhususPeriode', $pRow, $dropPk);
+            if ($newPeriodeId <= 0) $newPeriodeId = $srcPeriodeId;
+        }
+
+        $needsNewChildIds = $isKeepBoth || $targetPeriodeId === null;
+        $poskoIdMap = [];
+        foreach ($bundle['SiagaKhususPosko'] ?? [] as $r) {
+            $srcPoskoId = (int)($r['id_posko'] ?? 0);
+            $r['id_periode'] = $newPeriodeId;
+            if (!empty($r['id_unit'])) {
+                $srcUnitId = (int)$r['id_unit'];
+                if (isset($sarUnitIdMap[$srcUnitId])) {
+                    $r['id_unit'] = $sarUnitIdMap[$srcUnitId];
+                } elseif (!self::pkExists($db, 'SarUnit', 'id_unit', $srcUnitId)) {
+                    $r['id_unit'] = null;
+                }
+            }
+            $dropPk = ($needsNewChildIds || self::pkExists($db, 'SiagaKhususPosko', 'id_posko', $srcPoskoId)) ? 'id_posko' : null;
+            $newPoskoId = (int)self::insertRow($db, 'SiagaKhususPosko', $r, $dropPk);
+            $poskoIdMap[$srcPoskoId] = $newPoskoId > 0 ? $newPoskoId : $srcPoskoId;
+        }
+
+        $reguIdMap = [];
+        foreach ($bundle['SiagaKhususRegu'] ?? [] as $r) {
+            $srcReguId = (int)($r['id_regu'] ?? 0);
+            $r['id_periode'] = $newPeriodeId;
+            if (!empty($r['id_posko'])) {
+                $srcP = (int)$r['id_posko'];
+                $r['id_posko'] = $poskoIdMap[$srcP] ?? (self::pkExists($db, 'SiagaKhususPosko', 'id_posko', $srcP) ? $srcP : null);
+            }
+            $dropPk = ($needsNewChildIds || self::pkExists($db, 'SiagaKhususRegu', 'id_regu', $srcReguId)) ? 'id_regu' : null;
+            $newReguId = (int)self::insertRow($db, 'SiagaKhususRegu', $r, $dropPk);
+            $reguIdMap[$srcReguId] = $newReguId > 0 ? $newReguId : $srcReguId;
+        }
+
+        foreach ($bundle['SiagaKhususLaporan'] ?? [] as $r) {
+            $srcLapId = (int)($r['id_laporan'] ?? 0);
+            $r['id_periode'] = $newPeriodeId;
+            $srcP = (int)($r['id_posko'] ?? 0);
+            $r['id_posko'] = $poskoIdMap[$srcP] ?? $srcP;
+            $mediaQueueFn('SiagaKhususLaporan', $r, $isKeepBoth);
+            $dropPk = ($needsNewChildIds || self::pkExists($db, 'SiagaKhususLaporan', 'id_laporan', $srcLapId)) ? 'id_laporan' : null;
+            self::insertRow($db, 'SiagaKhususLaporan', $r, $dropPk);
+        }
+
+        foreach ($bundle['SiagaKhususDokumen'] ?? [] as $r) {
+            $srcDokId = (int)($r['id_dokumen'] ?? 0);
+            $r['id_periode'] = $newPeriodeId;
+            if (!empty($r['token'])) {
+                $r['token'] = self::ensureUniqueToken($db, 'SiagaKhususDokumen', (string)$r['token'], $isKeepBoth);
+            }
+            if (!empty($r['konten_json']) && is_string($r['konten_json'])) {
+                $decoded = json_decode($r['konten_json'], true);
+                if (is_array($decoded) && isset($decoded['meta']) && is_array($decoded['meta'])) {
+                    $decoded['meta']['id_periode'] = $newPeriodeId;
+                    $encoded = json_encode($decoded, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                    if ($encoded !== false) {
+                        $r['konten_json'] = $encoded;
+                    }
+                }
+            }
+            $mediaQueueFn('SiagaKhususDokumen', $r, $isKeepBoth);
+            $dropPk = ($needsNewChildIds || self::pkExists($db, 'SiagaKhususDokumen', 'id_dokumen', $srcDokId)) ? 'id_dokumen' : null;
+            self::insertRow($db, 'SiagaKhususDokumen', $r, $dropPk);
+        }
+
+        $seenJadwal = [];
+        foreach ($bundle['SiagaKhususJadwal'] ?? [] as $r) {
+            $srcReguId = (int)($r['id_regu'] ?? 0);
+            $mappedReguId = $reguIdMap[$srcReguId] ?? $srcReguId;
+            $tgl = (string)($r['tanggal'] ?? '');
+            $uKey = $mappedReguId . '|' . $tgl;
+            if ($mappedReguId <= 0 || isset($seenJadwal[$uKey])) {
+                continue;
+            }
+            $seenJadwal[$uKey] = true;
+            $r['id_periode'] = $newPeriodeId;
+            $r['id_regu'] = $mappedReguId;
+            $dropPk = ($needsNewChildIds || self::pkExists($db, 'SiagaKhususJadwal', 'id_jadwal', (int)($r['id_jadwal'] ?? 0))) ? 'id_jadwal' : null;
+            self::insertRow($db, 'SiagaKhususJadwal', $r, $dropPk);
+        }
+
+        $seenHadir = [];
+        foreach ($bundle['SiagaKhususKehadiran'] ?? [] as $r) {
+            $r['id_periode'] = $newPeriodeId;
+            if (!empty($r['id_regu'])) {
+                $srcReguId = (int)$r['id_regu'];
+                $r['id_regu'] = $reguIdMap[$srcReguId] ?? (self::pkExists($db, 'SiagaKhususRegu', 'id_regu', $srcReguId) ? $srcReguId : null);
+            }
+            $uKey = (string)($r['tanggal'] ?? '') . '|' . (int)($r['grup_hadir_no'] ?? 0) . '|' . strtolower(trim((string)($r['nama_personil'] ?? '')));
+            if (isset($seenHadir[$uKey])) {
+                continue;
+            }
+            $seenHadir[$uKey] = true;
+            $dropPk = ($needsNewChildIds || self::pkExists($db, 'SiagaKhususKehadiran', 'id_kehadiran', (int)($r['id_kehadiran'] ?? 0))) ? 'id_kehadiran' : null;
+            self::insertRow($db, 'SiagaKhususKehadiran', $r, $dropPk);
+        }
+
+        return $newPeriodeId;
     }
 
     private static function insertOperasiBundle(
@@ -2299,7 +2611,7 @@ class BackupMergeService {
         $tok = $candidate;
         if ($forceNew || $tok === '' || self::tokenExists($db, $table, $tok)) {
             do {
-                $tok = bin2hex(random_bytes(8));
+                $tok = strtoupper(bin2hex(random_bytes(8)));
             } while (self::tokenExists($db, $table, $tok));
         }
         return $tok;

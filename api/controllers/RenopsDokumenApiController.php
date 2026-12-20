@@ -9,7 +9,7 @@ declare(strict_types=1);
 class RenopsDokumenApiController extends BaseApiController {
     private const MAX_LEN = 20000;
     private const STALE = 'Draf telah diubah pengguna lain. Muat ulang halaman.';
-    private const TEXT_KEYS = ['awareness', 'kronologi', 'jenis_operasi', 'upaya_sebelumnya', 'mission', 'waktu',
+    private const TEXT_KEYS = ['judul_operasi', 'awareness', 'kronologi', 'jenis_operasi', 'upaya_sebelumnya', 'mission', 'waktu',
         'area_pencarian', 'rescue_plan', 'briefing', 'operation_stage'];
     private const LIST_KEYS = ['koordinasi', 'koordinasi_instansi', 'persiapan_personel', 'sarana', 'peralatan',
         'administrasi', 'logistik'];
@@ -22,7 +22,7 @@ class RenopsDokumenApiController extends BaseApiController {
         'staf_intelijen', 'staf_humas', 'staf_komunikasi'];
 
     public static function handle(string $path, string $method, array $input): bool {
-        if (!preg_match('#^/renops/(\d+)/(dokumen|foto)(?:/(terbit|reorder|bulk-delete|\d+))?\z#', $path, $m)) {
+        if (!preg_match('#^/renops/(\d+)/(dokumen|foto)(?:/(terbit|reorder|bulk-delete|studio|\d+))?\z#', $path, $m)) {
             return false;
         }
         self::requireAuth();
@@ -46,6 +46,10 @@ class RenopsDokumenApiController extends BaseApiController {
 
         if ($sub === null && $method === 'POST') {
             self::upload($id);
+        } elseif ($sub === 'studio' && $method === 'GET') {
+            self::listStudio((int)$renops['id_operasi']);
+        } elseif ($sub === 'studio' && $method === 'POST') {
+            self::attachStudio($id, (int)$renops['id_operasi'], $input);
         } elseif ($sub === 'reorder' && $method === 'PUT') {
             $ids = $input['ids'] ?? null;
             if (!is_array($ids)) {
@@ -110,14 +114,29 @@ class RenopsDokumenApiController extends BaseApiController {
     private static function put(int $id, int $idOperasi, array $input): void {
         $rev = self::requireRev($input);
         try {
-            if (!is_array($input['sections'] ?? null)) {
+            $hasSections = array_key_exists('sections', $input);
+            $hasStyles = array_key_exists('styles', $input);
+            if ($hasSections) {
+                if (!is_array($input['sections'])) {
+                    throw new InvalidArgumentException("Isi 'sections' tidak valid.");
+                }
+                $sections = self::sanitizeSections($input['sections']);
+            } elseif ($hasStyles) {
+                $sections = [];
+            } else {
                 throw new InvalidArgumentException("Isi 'sections' tidak valid.");
             }
-            $sections = self::sanitizeSections($input['sections']);
+            $styles = null;
+            if ($hasStyles) {
+                if (!is_array($input['styles'])) {
+                    throw new InvalidArgumentException("Isi 'styles' tidak valid.");
+                }
+                $styles = RenopsDokumenModel::sanitizeStyles($input['styles']);
+            }
         } catch (InvalidArgumentException $e) {
             self::error($e->getMessage(), 422);
         }
-        $rev = RenopsDokumenModel::saveDraft($id, $idOperasi, $sections, $rev);
+        $rev = RenopsDokumenModel::saveDraft($id, $idOperasi, $sections, $rev, $styles);
         $rev === null ? self::error(self::STALE, 409) : self::json(['rev' => $rev]);
     }
 
@@ -228,11 +247,81 @@ class RenopsDokumenApiController extends BaseApiController {
         return null;
     }
 
+    private static function listStudio(int $idOperasi): void {
+        $ops = OperasiModel::getById($idOperasi);
+        $namaOps = trim((string)($ops['nama_operasi'] ?? ''));
+        $rows = OperasiDokumentasiModel::getByOperasiId($idOperasi);
+        $items = [];
+        foreach ($rows as $row) {
+            if (($row['media_type'] ?? '') !== 'image') {
+                continue;
+            }
+            $rel = ltrim(str_replace('\\', '/', (string)($row['file_path'] ?? '')), '/');
+            $abs = $rel !== '' ? ROOT_DIR . '/' . $rel : '';
+            $items[] = [
+                'id_dokumentasi' => (int)($row['id_dokumentasi'] ?? 0),
+                'judul' => (string)($row['judul'] ?? 'Dokumentasi'),
+                'hari_ke' => (string)($row['hari_ke'] ?? ''),
+                'tanggal_label' => (string)($row['tanggal_label'] ?? ''),
+                'nama_operasi' => $namaOps,
+                'path' => $rel,
+                'file_exists' => $abs !== '' && is_file($abs),
+                'created_at' => (string)($row['created_at'] ?? ''),
+            ];
+        }
+        self::json([
+            'items' => $items,
+            'id_operasi' => $idOperasi,
+            'nama_operasi' => $namaOps,
+        ]);
+    }
+
+    private static function attachStudio(int $id, int $idOperasi, array $input): void {
+        $ids = [];
+        if (isset($input['id_dokumentasi']) && (is_int($input['id_dokumentasi']) || (is_string($input['id_dokumentasi']) && ctype_digit($input['id_dokumentasi'])))) {
+            $ids[] = (int)$input['id_dokumentasi'];
+        } elseif (isset($input['ids']) && is_array($input['ids'])) {
+            foreach ($input['ids'] as $rawId) {
+                if (is_int($rawId) || (is_string($rawId) && ctype_digit($rawId))) {
+                    $nid = (int)$rawId;
+                    if ($nid > 0) {
+                        $ids[] = $nid;
+                    }
+                }
+            }
+        }
+        $ids = array_values(array_unique(array_filter($ids, static fn(int $v): bool => $v > 0)));
+        if (empty($ids)) {
+            self::error('Pilih minimal satu gambar dari Studio Dokumentasi.', 422);
+        }
+        $added = [];
+        try {
+            foreach ($ids as $idDok) {
+                $ket = isset($input['keterangan']) && is_string($input['keterangan']) ? $input['keterangan'] : null;
+                $added[] = RenopsFotoModel::storeFromStudio($id, $idOperasi, $idDok, self::userId(), $ket);
+            }
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 422);
+        } catch (RuntimeException $e) {
+            error_log('Attach studio RENOPS #' . $id . ' gagal: ' . $e->getMessage());
+            self::error('Gagal melampirkan gambar dari Studio Dokumentasi.', 422);
+        }
+        self::json([
+            'success' => true,
+            'item' => $added[0] ?? null,
+            'items' => $added,
+            'foto' => RenopsFotoModel::listByRenops($id),
+        ]);
+    }
+
     private static function str(mixed $v, string $key): string {
         if (!is_string($v)) {
             throw new InvalidArgumentException("Isi bagian '{$key}' tidak valid.");
         }
-        return mb_substr($v, 0, self::MAX_LEN);
+        $clean = str_replace(["\r\n", "\r"], "\n", $v);
+        $clean = implode("\n", array_map('rtrim', explode("\n", $clean)));
+        $clean = (string)preg_replace('/\n{3,}/', "\n\n", $clean);
+        return mb_substr($clean, 0, self::MAX_LEN);
     }
 
     /** Saring suntingan draf: hanya kunci kontrak, bentuk nilai dipaksa; null = reset kunci. */

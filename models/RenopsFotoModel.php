@@ -124,6 +124,128 @@ class RenopsFotoModel {
         return $st->fetch(PDO::FETCH_ASSOC);
     }
 
+    /**
+     * Salin kolase/foto dari Studio Dokumentasi (OperasiDokumentasi) milik operasi SAR yang sama
+     * ke uploads/renops_foto/ dan tambahkan ke RenopsFoto. Berkas asli di Studio tidak pernah dihapus.
+     */
+    public static function storeFromStudio(int $idRenops, int $idOperasi, int $idDokumentasi, ?string $userId, ?string $keteranganOverride = null): array {
+        if ($idRenops <= 0 || $idOperasi <= 0 || $idDokumentasi <= 0) {
+            throw new InvalidArgumentException('Parameter dokumentasi Studio tidak valid.');
+        }
+
+        $db = getDB();
+        $stDoc = $db->prepare("SELECT * FROM OperasiDokumentasi WHERE id_dokumentasi = :id LIMIT 1");
+        $stDoc->execute([':id' => $idDokumentasi]);
+        $dok = $stDoc->fetch(PDO::FETCH_ASSOC);
+        if (!$dok) {
+            throw new InvalidArgumentException('Item Studio Dokumentasi tidak ditemukan.');
+        }
+        if ((int)($dok['id_operasi'] ?? 0) !== $idOperasi) {
+            throw new InvalidArgumentException('Dokumentasi Studio tersebut bukan milik operasi SAR ini.');
+        }
+        if (($dok['media_type'] ?? '') !== 'image') {
+            throw new InvalidArgumentException('Hanya dokumentasi gambar/kolase yang dapat dilampirkan ke RENOPS.');
+        }
+
+        $rawPath = ltrim(str_replace('\\', '/', trim((string)($dok['file_path'] ?? ''))), '/');
+        if ($rawPath === '' || str_contains($rawPath, '..') || !str_starts_with($rawPath, 'uploads/operasi_dokumentasi/')) {
+            throw new InvalidArgumentException('Lokasi berkas dokumentasi Studio tidak valid.');
+        }
+        $studioBase = realpath(ROOT_DIR . '/uploads/operasi_dokumentasi');
+        $srcAbs = realpath(ROOT_DIR . '/' . $rawPath);
+        if ($studioBase === false || $srcAbs === false || !str_starts_with($srcAbs, $studioBase . DIRECTORY_SEPARATOR) || !is_file($srcAbs)) {
+            throw new InvalidArgumentException('Berkas gambar dokumentasi Studio tidak ditemukan di server.');
+        }
+
+        $info = @getimagesize($srcAbs);
+        if ($info === false || $info[0] < 1 || $info[1] < 1) {
+            throw new InvalidArgumentException('Berkas dokumentasi Studio bukan gambar yang valid.');
+        }
+        if ($info[0] * $info[1] > self::MAX_PIXELS) {
+            throw new InvalidArgumentException('Dimensi gambar Studio terlalu besar (maksimal 40 megapiksel).');
+        }
+        $data = @file_get_contents($srcAbs);
+        if ($data === false || $data === '') {
+            throw new InvalidArgumentException('Berkas gambar Studio tidak dapat dibaca.');
+        }
+        @set_time_limit(60);
+        $limit = (string)ini_get('memory_limit');
+        if ($limit !== '-1' && ini_parse_quantity($limit) < 512 * 1024 * 1024) {
+            @ini_set('memory_limit', '512M');
+        }
+        $img = @imagecreatefromstring($data);
+        unset($data);
+        if ($img === false) {
+            throw new InvalidArgumentException('Berkas gambar Studio gagal diproses.');
+        }
+
+        $w = imagesx($img);
+        $h = imagesy($img);
+        $maxSideStudio = 2000;
+        if (max($w, $h) > $maxSideStudio) {
+            $scaled = $w >= $h
+                ? imagescale($img, $maxSideStudio)
+                : imagescale($img, (int)max(1, round($w * $maxSideStudio / $h)), $maxSideStudio);
+            if ($scaled === false) {
+                throw new RuntimeException('Gagal menyesuaikan resolusi gambar Studio.');
+            }
+            unset($img);
+            $img = $scaled;
+        }
+        $flat = imagecreatetruecolor(imagesx($img), imagesy($img));
+        if ($flat === false) {
+            throw new RuntimeException('Gagal memproses gambar Studio.');
+        }
+        imagefill($flat, 0, 0, imagecolorallocate($flat, 255, 255, 255));
+        imagecopy($flat, $img, 0, 0, 0, 0, imagesx($img), imagesy($img));
+
+        $dir = self::ensureUploadDir();
+        $rel = self::REL_DIR . '/' . bin2hex(random_bytes(16)) . '.jpg';
+        $abs = ROOT_DIR . '/' . $rel;
+        $savedOk = is_dir($dir) && @imagejpeg($flat, $abs, 88);
+        unset($flat, $img);
+        if (!$savedOk) {
+            @unlink($abs);
+            throw new RuntimeException('Gagal menyalin gambar Studio ke lampiran RENOPS.');
+        }
+
+        $keterangan = trim((string)($keteranganOverride ?? ($dok['judul'] ?? '')));
+        try {
+            $db->beginTransaction();
+            $lock = $db->prepare("SELECT id_renops FROM Renops WHERE id_renops = :r FOR UPDATE");
+            $lock->execute([':r' => $idRenops]);
+            if ($lock->fetchColumn() === false) {
+                throw new InvalidArgumentException('RENOPS tidak ditemukan.');
+            }
+            $st = $db->prepare("SELECT COUNT(*), COALESCE(MAX(urutan), 0) FROM RenopsFoto WHERE id_renops = :r");
+            $st->execute([':r' => $idRenops]);
+            [$count, $maxUrut] = $st->fetch(PDO::FETCH_NUM);
+            if ((int)$count >= self::MAX_PER_RENOPS) {
+                throw new InvalidArgumentException('Maksimal ' . self::MAX_PER_RENOPS . ' foto per RENOPS.');
+            }
+            $ins = $db->prepare("INSERT INTO RenopsFoto (id_renops, path, keterangan, urutan, uploaded_by) VALUES (:r, :p, :k, :u, :b)");
+            $ins->execute([
+                ':r' => $idRenops,
+                ':p' => $rel,
+                ':k' => mb_substr($keterangan, 0, 255),
+                ':u' => (int)$maxUrut + 1,
+                ':b' => $userId,
+            ]);
+            $id = (int)$db->lastInsertId();
+            $db->commit();
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            @unlink($abs);
+            throw $e;
+        }
+
+        $stOut = $db->prepare("SELECT * FROM RenopsFoto WHERE id_foto = :i");
+        $stOut->execute([':i' => $id]);
+        return $stOut->fetch(PDO::FETCH_ASSOC);
+    }
+
     /** @return list<array> */
     public static function listByRenops(int $idRenops): array {
         $st = getDB()->prepare("SELECT * FROM RenopsFoto WHERE id_renops = :r ORDER BY urutan, id_foto");

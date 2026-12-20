@@ -135,7 +135,18 @@
         }
     });
 
-    async function open({ baseUrl = '', initialItems = [], attachedPaths = [], titleSubtitle = '', onPick = null }) {
+    async function open({
+        baseUrl = '',
+        initialItems = [],
+        attachedPaths = [],
+        titleSubtitle = '',
+        onPick = null,
+        fetchUrl = '/siaga-khusus/studio-kolase',
+        pickLabel = '+ Pilih',
+        emptyMessage = 'Belum ada kolase gambar di Studio Dokumentasi.',
+        searchPlaceholder = 'Cari judul, tanggal, atau nama operasi...',
+        alreadyCheck = null,
+    }) {
         const modal = ensurePickerModal();
         const body = modal.querySelector('#skStudioListBody');
         const subEl = modal.querySelector('#skStudioListSubtitle');
@@ -143,8 +154,10 @@
         const countEl = modal.querySelector('#skStudioCountBadge');
         const base = String(baseUrl || window.BASE_URL || '').replace(/\/+$/, '');
         const attachedSet = new Set((attachedPaths || []).map((p) => String(p || '').replace(/^\/+/, '')));
+        const isAlreadyAttached = (it, rel) => typeof alreadyCheck === 'function' ? Boolean(alreadyCheck(it, rel)) : attachedSet.has(rel);
 
         subEl.textContent = titleSubtitle || 'Seluruh kolase gambar dari Studio Dokumentasi QR-SAR';
+        searchEl.placeholder = searchPlaceholder;
         searchEl.value = '';
         modal.classList.remove('hidden');
         modal.classList.add('flex');
@@ -160,12 +173,12 @@
             });
             countEl.textContent = `${filtered.length} / ${items.length} gambar`;
             if (!filtered.length) {
-                body.innerHTML = `<div class="p-6 text-center text-slate-400 italic">${items.length ? 'Tidak ada dokumentasi yang cocok dengan pencarian.' : 'Belum ada kolase gambar di Studio Dokumentasi.'}</div>`;
+                body.innerHTML = `<div class="p-6 text-center text-slate-400 italic">${items.length ? 'Tidak ada dokumentasi yang cocok dengan pencarian.' : esc(emptyMessage)}</div>`;
                 return;
             }
             body.innerHTML = filtered.map((it, idx) => {
                 const rel = String(it.path || '').replace(/^\/+/, '');
-                const already = attachedSet.has(rel);
+                const already = isAlreadyAttached(it, rel);
                 const sub = [it.tanggal_label, it.nama_operasi].filter(Boolean).join(' • ');
                 const missingBadge = it.file_exists === false
                     ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 text-[10px] font-bold">File hilang</span>'
@@ -182,7 +195,7 @@
                         </button>
                         ${already
                             ? '<span class="inline-flex items-center px-2.5 py-1.5 rounded-lg bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300 text-[11px] font-bold">Terpasang</span>'
-                            : `<button type="button" class="sk-studio-pick px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-[11px] font-bold cursor-pointer" data-idx="${idx}">+ Pilih</button>`
+                            : `<button type="button" class="sk-studio-pick px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-[11px] font-bold cursor-pointer" data-idx="${idx}">${esc(pickLabel)}</button>`
                         }
                     </div>
                 </div>`;
@@ -193,7 +206,7 @@
                     const it = filtered[Number(btn.dataset.idx)];
                     if (!it) return;
                     const rel = String(it.path || '').replace(/^\/+/, '');
-                    const already = attachedSet.has(rel);
+                    const already = isAlreadyAttached(it, rel);
                     previewImage({
                         url: normalizeUrl(base, rel),
                         title: it.judul || 'Kolase Dokumentasi',
@@ -221,17 +234,19 @@
         renderRows();
 
         // Segarkan langsung dari server agar kolase terbaru di Studio selalu tampil
-        try {
-            const url = `${base}/api/index.php?path=${encodeURIComponent('/siaga-khusus/studio-kolase')}`;
-            const res = await fetch(url, { credentials: 'same-origin' });
-            const json = await res.json().catch(() => ({}));
-            const data = json.data !== undefined ? json.data : json;
-            if (res.ok && Array.isArray(data.items)) {
-                items = data.items;
-                renderRows();
+        if (fetchUrl) {
+            try {
+                const url = `${base}/api/index.php?path=${encodeURIComponent(fetchUrl)}`;
+                const res = await fetch(url, { credentials: 'same-origin' });
+                const json = await res.json().catch(() => ({}));
+                const data = json.data !== undefined ? json.data : json;
+                if (res.ok && Array.isArray(data.items)) {
+                    items = data.items;
+                    renderRows();
+                }
+            } catch {
+                // fallback ke initialItems
             }
-        } catch {
-            // fallback ke initialItems
         }
     }
 

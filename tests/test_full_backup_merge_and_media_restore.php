@@ -175,6 +175,9 @@ try {
     $relPdf = "uploads/renops_dokumen/test_renops_{$testTokenSuffix}.pdf";
     $relIcon = "uploads/icons/test_icon_{$testTokenSuffix}.svg";
     $relAvatar = "uploads/avatars/test_avatar_{$testTokenSuffix}.png";
+    $relSkFoto = "uploads/siaga_khusus/test_sk_{$testTokenSuffix}.jpg";
+    $relSkDokFrozen = "uploads/siaga_khusus_dokumen/test_sk_dok_{$testTokenSuffix}.jpg";
+    $relSkHeal = "uploads/siaga_khusus/test_sk_heal_{$testTokenSuffix}.jpg";
 
     $makeMedia = static function (string $rel, string $content) use (&$createdUploadFiles): void {
         $abs = ROOT_DIR . '/' . $rel;
@@ -192,6 +195,9 @@ try {
     $makeMedia($relPdf, '%PDF-1.4 TEST');
     $makeMedia($relIcon, '<svg viewBox="0 0 16 16"><rect width="16" height="16"/></svg>');
     $makeMedia($relAvatar, 'AVATAR_PNG_BYTES');
+    $makeMedia($relSkFoto, 'SK_REMOTE_PHOTO_V2');
+    $makeMedia($relSkDokFrozen, 'SK_FROZEN_DOK_BYTES');
+    $makeMedia($relSkHeal, 'SK_HEAL_PHOTO_BYTES');
 
     // Bangun Data Sumber Remote lalu ekspor ke Full & Lite ZIP
     $db->prepare("INSERT INTO `AppSettings` (`id`, `satker_kode`, `satker_nama`, `logo_url`) VALUES (1, 'KDI', 'Basarnas Remote Server', ?)")->execute(['https://app.qrsar.my.id/' . $relLogo]);
@@ -232,6 +238,40 @@ try {
         (1, 'admin', 'admin', 'LOGIN', 'Users', '1', 'Login sama', '127.0.0.1', '2026-12-10 08:00:00'),
         (2, 'admin', 'admin', 'CREATE_OP', 'Operasi', '2', 'Log baru dari remote', '127.0.0.1', '2026-12-15 10:05:00')");
 
+    // Seed Siaga SAR Khusus (Periode 1 Konflik, Periode 2 Baru, Periode 3 Duplikat + heal media)
+    $db->exec("INSERT INTO `SiagaKhususPeriode` (`id_periode`, `nama_periode`, `judul_dokumen`, `tanggal_mulai`, `tanggal_selesai`, `is_active`) VALUES
+        (1, 'Siaga Nataru Konflik', 'Siaga SAR Khusus Nataru', '2026-12-18', '2027-01-05', 1),
+        (2, 'Siaga Lebaran Baru', 'Siaga SAR Khusus Lebaran', '2027-03-10', '2027-03-25', 0),
+        (3, 'Siaga Heal Media', 'Siaga Heal', '2026-11-01', '2026-11-05', 0)");
+    $db->exec("INSERT INTO `SiagaKhususPosko` (`id_posko`, `id_periode`, `urutan_wa`, `nama_unit_wa`, `grup_pdf_no`, `grup_pdf_nama`) VALUES
+        (10, 1, 1, 'KPP Kendari', 1, 'Kantor SAR Kendari'),
+        (20, 2, 1, 'Pos SAR Baubau', 2, 'Pos SAR Baubau'),
+        (30, 3, 1, 'USS Kolaka', 3, 'Unit Siaga SAR Kolaka')");
+    $db->exec("INSERT INTO `SiagaKhususRegu` (`id_regu`, `id_periode`, `id_posko`, `grup_hadir_no`, `grup_hadir_nama`, `nama_regu`, `anggota_json`) VALUES
+        (100, 1, 10, 1, 'Kantor SAR Kendari', 'Regu A', '[\"Budi\",\"Andi\"]'),
+        (200, 2, 20, 2, 'Pos SAR Baubau', 'Regu B', '[\"Sari\"]')");
+    $db->prepare("INSERT INTO `SiagaKhususLaporan` (`id_laporan`, `id_periode`, `id_posko`, `tanggal`, `shift_ke`, `shift_label`, `dokumentasi_json`, `hasil_kegiatan`) VALUES
+        (1000, 1, 10, '2026-12-18', 1, 'Shift 1', ?, 'Laporan Remote Nataru'),
+        (2000, 2, 20, '2027-03-10', 1, 'Shift 1', '[]', 'Laporan Lebaran Baru'),
+        (3000, 3, 30, '2026-11-01', 1, 'Shift 1', ?, 'Laporan Heal Sama')")
+        ->execute([
+            json_encode([['path' => 'https://app.qrsar.my.id/' . $relSkFoto, 'judul' => 'Pelabuhan']], JSON_UNESCAPED_SLASHES),
+            json_encode([['path' => $relSkHeal, 'judul' => 'Heal Doc']], JSON_UNESCAPED_SLASHES),
+        ]);
+    $db->prepare("INSERT INTO `SiagaKhususDokumen` (`id_dokumen`, `id_periode`, `tanggal`, `versi`, `status`, `rev`, `konten_json`, `token`) VALUES
+        (10, 1, '2026-12-18', 0, 'DRAF', 1, '{\"sections\":{}}', NULL),
+        (11, 1, '2026-12-18', 1, 'TERBIT', 0, ?, 'ABCDEF1234567890'),
+        (20, 2, '2027-03-10', 1, 'TERBIT', 0, '{\"meta\":{\"id_periode\":2},\"bagian_d\":[]}', '1234567890ABCDEF')")
+        ->execute([
+            json_encode(['meta' => ['id_periode' => 1], 'bagian_d' => [['path' => $relSkDokFrozen, 'judul' => 'Beku']]], JSON_UNESCAPED_SLASHES),
+        ]);
+    $db->exec("INSERT INTO `SiagaKhususJadwal` (`id_jadwal`, `id_periode`, `id_regu`, `tanggal`, `kode_tugas`, `lokasi_tugas`) VALUES
+        (1, 1, 100, '2026-12-18', 'SK', 'Bandara Haluoleo'),
+        (2, 2, 200, '2027-03-10', 'SK', 'Pelabuhan Murhum')");
+    $db->exec("INSERT INTO `SiagaKhususKehadiran` (`id_kehadiran`, `id_periode`, `tanggal`, `id_regu`, `grup_hadir_no`, `nama_personil`, `status`) VALUES
+        (1, 1, '2026-12-18', 100, 1, 'Budi', 'HADIR'),
+        (2, 2, '2027-03-10', 200, 2, 'Sari', 'HADIR')");
+
     // Ekspor arsip FULL dan LITE
     $fullZipOut = sys_get_temp_dir() . '/qrsar_test_full_' . $testTokenSuffix . '.zip';
     $liteZipOut = sys_get_temp_dir() . '/qrsar_test_lite_' . $testTokenSuffix . '.zip';
@@ -251,7 +291,9 @@ try {
     $zf->close();
 
     assertBk(!str_contains((string)$manifestRaw, (string)APP_KEY), 'manifest.json tidak pernah mengekspos plaintext APP_KEY');
-    assertBk(in_array('files/' . $relDokVideo, $fullZipContents, true) && in_array('files/' . $relPdf, $fullZipContents, true), 'Full Backup mengemas video dokumentasi dan PDF RENOPS');
+    assertBk(in_array('files/' . $relDokVideo, $fullZipContents, true) && in_array('files/' . $relPdf, $fullZipContents, true)
+        && in_array('files/' . $relSkFoto, $fullZipContents, true) && in_array('files/' . $relSkDokFrozen, $fullZipContents, true),
+        'Full Backup mengemas video dokumentasi, PDF RENOPS, serta lampiran/dokumen beku Siaga SAR Khusus');
     assertBk(str_contains((string)$dataRaw, '"uploads/') && !str_contains((string)$dataRaw, 'app.qrsar.my.id'), 'data.json pada arsip menggunakan path relatif uploads/ tanpa domain asal');
 
     $zl = new ZipArchive();
@@ -335,12 +377,32 @@ try {
     $db->exec("INSERT INTO `BraSection` (`id`, `id_bra`, `kode`, `isi`) VALUES (1, 1, 'A', 'Isi BRA Lokal')");
     $db->exec("INSERT INTO `AuditLog` (`id`, `username`, `role`, `action`, `target_type`, `target_id`, `description`, `ip_address`, `created_at`) VALUES (1, 'admin', 'admin', 'LOGIN', 'Users', '1', 'Login sama', '127.0.0.1', '2026-12-10 08:00:00')");
 
+    // Seed Lokal Siaga SAR Khusus: Periode 1 Konflik, Periode 3 Duplikat (file hilang -> heal), Periode 99 Lokal Eksklusif
+    $db->exec("INSERT INTO `SiagaKhususPeriode` (`id_periode`, `nama_periode`, `judul_dokumen`, `tanggal_mulai`, `tanggal_selesai`, `is_active`) VALUES
+        (1, 'Siaga Nataru Konflik', 'Siaga SAR Khusus Nataru', '2026-12-18', '2027-01-05', 1),
+        (3, 'Siaga Heal Media', 'Siaga Heal', '2026-11-01', '2026-11-05', 0),
+        (99, 'Siaga Lokal Eksklusif', 'Siaga Lokal', '2026-12-01', '2026-12-05', 0)");
+    $db->exec("INSERT INTO `SiagaKhususPosko` (`id_posko`, `id_periode`, `urutan_wa`, `nama_unit_wa`, `grup_pdf_no`, `grup_pdf_nama`) VALUES
+        (10, 1, 1, 'KPP Kendari', 1, 'Kantor SAR Kendari'),
+        (30, 3, 1, 'USS Kolaka', 3, 'Unit Siaga SAR Kolaka'),
+        (990, 99, 1, 'Pos Lokal', 1, 'Pos Lokal')");
+    $db->prepare("INSERT INTO `SiagaKhususLaporan` (`id_laporan`, `id_periode`, `id_posko`, `tanggal`, `shift_ke`, `shift_label`, `dokumentasi_json`, `hasil_kegiatan`) VALUES
+        (1000, 1, 10, '2026-12-18', 1, 'Shift 1', ?, 'Laporan Lokal Nataru'),
+        (3000, 3, 30, '2026-11-01', 1, 'Shift 1', ?, 'Laporan Heal Sama')")
+        ->execute([
+            json_encode([['path' => $relSkFoto, 'judul' => 'Pelabuhan Lokal']], JSON_UNESCAPED_SLASHES),
+            json_encode([['path' => $relSkHeal, 'judul' => 'Heal Doc']], JSON_UNESCAPED_SLASHES),
+        ]);
+
     // Ubah isi foto shared lokal & hapus foto heal + video/pdf remote untuk menguji keep_both suffix & self-healing!
     file_put_contents(ROOT_DIR . '/' . $relFotoShared, 'LOCAL_ORIGINAL_PHOTO_DO_NOT_OVERWRITE');
+    file_put_contents(ROOT_DIR . '/' . $relSkFoto, 'LOCAL_SK_ORIGINAL_DO_NOT_OVERWRITE');
     @unlink(ROOT_DIR . '/' . $relFotoHeal);
     @unlink(ROOT_DIR . '/' . $relDokVideo);
     @unlink(ROOT_DIR . '/' . $relPdf);
     @unlink(ROOT_DIR . '/' . $relSnap);
+    @unlink(ROOT_DIR . '/' . $relSkHeal);
+    @unlink(ROOT_DIR . '/' . $relSkDokFrozen);
 
     // 7. Dry-Run Analysis dari hasil chunked assembly
     $assembledMeta = BackupChunkUploadService::getAssembledArchive($sessId);
@@ -356,6 +418,9 @@ try {
     assertBk(($itemByKey['operasi:2']['status'] ?? '') === 'new', 'Dry-Run mendeteksi Operasi #2 sebagai data baru');
     assertBk(($itemByKey['operasi:3']['status'] ?? '') === 'duplicate' && (int)($itemByKey['operasi:3']['missing_local_media_count'] ?? 0) >= 1, 'Dry-Run mendeteksi Operasi #3 sebagai duplikat beserta media hilang untuk self-healing');
     assertBk(($itemByKey['bra_sar:1']['status'] ?? '') === 'conflict', 'Dry-Run mendeteksi konflik BraSar #1 (BRA-TEST-001)');
+    assertBk(($itemByKey['siaga_khusus:1']['status'] ?? '') === 'conflict', 'Dry-Run mendeteksi konflik SiagaKhusus #1');
+    assertBk(($itemByKey['siaga_khusus:2']['status'] ?? '') === 'new', 'Dry-Run mendeteksi SiagaKhusus #2 sebagai data baru');
+    assertBk(($itemByKey['siaga_khusus:3']['status'] ?? '') === 'duplicate' && (int)($itemByKey['siaga_khusus:3']['missing_local_media_count'] ?? 0) >= 1, 'Dry-Run mendeteksi SiagaKhusus #3 duplikat beserta media hilang untuk self-healing');
     assertBk((int)($analysis['summary']['audit_new_count'] ?? 0) === 1 && (int)($analysis['summary']['audit_duplicate_count'] ?? 0) === 1, 'Dry-Run menghitung AuditLog baru (1) dan duplikat (1)');
     assertBk((int)$db->query("SELECT COUNT(*) FROM `Operasi`")->fetchColumn() === 3, 'Dry-Run sama sekali tidak memodifikasi database lokal');
 
@@ -365,6 +430,7 @@ try {
     $resolutions = [
         'operasi:1' => 'keep_both',
         'bra_sar:1' => 'keep_both',
+        'siaga_khusus:1' => 'keep_both',
     ];
     $mergeStats = BackupMergeService::executeMergeRestore($loadedPayload, $resolutions);
     BackupChunkUploadService::cleanupSession($sessId);
@@ -408,6 +474,24 @@ try {
     assertBk($op3Count === 1, 'Operasi duplikat otomatis di-skip tanpa duplikasi baris DB');
     assertBk($auditCount >= 2, 'AuditLog baru tergabung non-destruktif sambil melewati log duplikat');
 
+    // Verifikasi hasil Merge Restore Siaga SAR Khusus (all 7 tables + media + uppercase 16-char token)
+    $skPeriodeCount = (int)$db->query("SELECT COUNT(*) FROM `SiagaKhususPeriode`")->fetchColumn();
+    $sk99Still = (int)$db->query("SELECT COUNT(*) FROM `SiagaKhususPeriode` WHERE id_periode = 99")->fetchColumn();
+    $skBackupCopy = (int)$db->query("SELECT COUNT(*) FROM `SiagaKhususPeriode` WHERE nama_periode LIKE 'Siaga Nataru Konflik (Backup%'")->fetchColumn();
+    $skDokTokens = $db->query("SELECT token FROM `SiagaKhususDokumen` WHERE token IS NOT NULL")->fetchAll(PDO::FETCH_COLUMN);
+    $allTokensValidUpper = count($skDokTokens) === count(array_unique($skDokTokens))
+        && count(array_filter($skDokTokens, static fn($t) => (bool)preg_match('/^[0-9A-F]{16}$/', (string)$t))) === count($skDokTokens);
+    assertBk($skPeriodeCount === 5 && $sk99Still === 1 && $skBackupCopy === 1, 'SiagaKhusus merge menjaga lokal (1,3,99), menyisipkan baru (2), & menggandakan konflik (1 -> Backup)');
+    assertBk($allTokensValidUpper && count($skDokTokens) === 2, 'Token SiagaKhususDokumen hasil merge & keep_both unik dan berformat 16-hex huruf besar');
+    assertBk(@file_get_contents(ROOT_DIR . '/' . $relSkFoto) === 'LOCAL_SK_ORIGINAL_DO_NOT_OVERWRITE', 'SiagaKhusus keep_both tidak menimpa berkas foto lokal di disk');
+    assertBk(is_file(ROOT_DIR . '/' . $relSkHeal) && @file_get_contents(ROOT_DIR . '/' . $relSkHeal) === 'SK_HEAL_PHOTO_BYTES', 'Self-healing memulihkan berkas foto SiagaKhusus duplikat yang hilang');
+    assertBk(is_file(ROOT_DIR . '/' . $relSkDokFrozen) && (int)$db->query("SELECT COUNT(*) FROM `SiagaKhususJadwal`")->fetchColumn() === 2 && (int)$db->query("SELECT COUNT(*) FROM `SiagaKhususKehadiran`")->fetchColumn() === 2,
+        'Media beku SiagaKhususDokumen serta jadwal/kehadiran hasil merge tersimpan utuh');
+    $dupSkJson = (string)$db->query("SELECT dokumentasi_json FROM `SiagaKhususLaporan` WHERE hasil_kegiatan = 'Laporan Remote Nataru'")->fetchColumn();
+    if (preg_match('#uploads/siaga_khusus/[^"]+_dup_[^"]+#', $dupSkJson, $skDupM)) {
+        $createdUploadFiles[] = ROOT_DIR . '/' . $skDupM[0];
+    }
+
     // 9. Uji Fallback Legacy .sql Merge & Parser
     $sqlDump = BackupService::generateSQLDump();
     $legacySqlFile = sys_get_temp_dir() . '/qrsar_legacy_' . $testTokenSuffix . '.sql';
@@ -430,8 +514,8 @@ try {
     // Pastikan statistik media & DB berfungsi
     $dbStats = BackupService::getDbStats();
     $mediaStats = BackupArchiveService::getMediaStats();
-    assertBk(isset($dbStats['total_dokumentasi'], $dbStats['total_peta_snapshots'], $dbStats['total_users']), 'BackupService::getDbStats() mengembalikan key statistik tambahan lengkap');
-    assertBk(isset($mediaStats['categories']['operasi_dokumentasi'], $mediaStats['app_key_fingerprint']) && $mediaStats['app_key_fingerprint'] !== (string)APP_KEY, 'BackupArchiveService::getMediaStats() melaporkan inventaris 7 kategori dan fingerprint non-rahasia');
+    assertBk(isset($dbStats['total_dokumentasi'], $dbStats['total_peta_snapshots'], $dbStats['total_users'], $dbStats['total_siaga_khusus_periode'], $dbStats['total_siaga_khusus_dokumen']), 'BackupService::getDbStats() mengembalikan key statistik tambahan lengkap termasuk Siaga SAR Khusus');
+    assertBk(isset($mediaStats['categories']['operasi_dokumentasi'], $mediaStats['categories']['siaga_khusus'], $mediaStats['categories']['siaga_khusus_dokumen'], $mediaStats['app_key_fingerprint']) && $mediaStats['app_key_fingerprint'] !== (string)APP_KEY, 'BackupArchiveService::getMediaStats() melaporkan inventaris kategori lengkap (termasuk Siaga SAR Khusus) dan fingerprint non-rahasia');
 } finally {
     $cleanup();
 }

@@ -160,17 +160,21 @@ assertDash(
 );
 
 assertDash(
-    'Seluruh 5 aset gambar generatif lokal Dashboard (termasuk Dokumentasi & BRA) tersedia dan dimuat di views/dashboard.php',
+    'Seluruh 6 aset gambar generatif lokal Dashboard (termasuk Siaga SAR Khusus, Dokumentasi & BRA) tersedia dan dimuat di views/dashboard.php',
     file_exists($rootDir . '/assets/images/dashboard/hero-sar-ops.jpg')
         && file_exists($rootDir . '/assets/images/dashboard/feature-gis-tactical.jpg')
+        && file_exists($rootDir . '/assets/images/dashboard/feature-siaga-khusus.jpg')
         && file_exists($rootDir . '/assets/images/dashboard/feature-dokumentasi-kolase.jpg')
         && file_exists($rootDir . '/assets/images/dashboard/feature-command-desk.jpg')
         && file_exists($rootDir . '/assets/images/dashboard/feature-bra-radio.jpg')
         && str_contains($htmlUser, 'assets/images/dashboard/hero-sar-ops.jpg')
         && str_contains($htmlUser, 'assets/images/dashboard/feature-gis-tactical.jpg')
+        && str_contains($htmlUser, 'assets/images/dashboard/feature-siaga-khusus.jpg')
         && str_contains($htmlUser, 'assets/images/dashboard/feature-dokumentasi-kolase.jpg')
         && str_contains($htmlUser, 'assets/images/dashboard/feature-command-desk.jpg')
         && str_contains($htmlUser, 'assets/images/dashboard/feature-bra-radio.jpg')
+        && str_contains($htmlUser, 'Siaga SAR Khusus')
+        && str_contains($htmlUser, '/siaga_khusus.php')
 );
 
 assertDash(

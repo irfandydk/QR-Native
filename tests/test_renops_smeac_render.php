@@ -123,9 +123,12 @@ try {
         $doc12['foto'][] = ['id_foto' => $fi, 'path' => "uploads/renops_foto/f{$fi}.jpg", 'keterangan' => "Foto {$fi}"];
     }
     $html12 = $render($doc12, 'draft', null, 'v1');
-    assertCondition(substr_count($html12, 'class="page-sheet renops-smeac hal-lampiran-foto') === 2
-        && substr_count($html12, 'id="btnUploadFoto"') === 1,
-        'Lampiran foto maksimal 6 gambar per halaman (12 foto = 2 lembar lampiran)');
+    assertCondition(substr_count($html12, 'class="page-sheet renops-smeac hal-lampiran-foto') === 12
+        && substr_count($html12, 'id="btnUploadFoto"') === 1
+        && substr_count($html12, 'id="btnPilihStudioFoto"') === 1
+        && str_contains($html12, 'renops-doc-frame')
+        && str_contains($html12, 'object-fit: contain;'),
+        'Lampiran foto 1 halaman penuh per gambar seperti Siaga SAR Khusus (12 foto = 12 lembar + tombol Studio Dokumentasi)');
     $posJaring = strpos($html, 'class="page-sheet renops-smeac hal-jaring" data-pdf-orientation="portrait"');
     assertCondition($posJaring !== false && $posJaring < $posLanskap && strpos($html, 'KOORDINASI, PENGENDALIAN, DAN KOMUNIKASI') > $posJaring
         && strpos($html, 'Jaring Komunikasi</h3>') > $posJaring && strpos($html, 'ADMINISTRATION AND LOGISTICS') < $posJaring
@@ -158,6 +161,37 @@ try {
     $html2 = $render($docX, 'final', $qrUrl);
     assertCondition(!str_contains($html2, '<script>alert(1)</script>') && str_contains($html2, '&lt;script&gt;'), 'Suntingan di-escape (Review Focus 1)');
     assertCondition(!str_contains($html2, '<img src=x') && !str_contains($html2, '<script>alert(2)') && !str_contains($html2, 'onerror="alert(4)'), 'Sel tabel, path gambar, dan header CSS tidak bisa menyisipkan HTML');
+
+    // Uji styles whitelist & proteksi CSS injection
+    $docStyle = $doc;
+    $docStyle['styles'] = [
+        'global' => [
+            'fontFamily' => 'Georgia',
+            'fontSizePt' => 11.5,
+            'lineHeight' => 1.4,
+            'background' => 'url(javascript:alert(1))',
+        ],
+        'elements' => [
+            'sec_mission' => [
+                'fontWeight' => 'bold',
+                'textAlign' => 'center',
+                'fontFamily' => 'Arial</style><script>alert(9)</script>',
+            ],
+            'bad key!!' => ['fontWeight' => 'bold'],
+        ],
+    ];
+    $htmlStyled = $render($docStyle, 'final', $qrUrl, 'v3');
+    assertCondition(
+        str_contains($htmlStyled, '--renops-font-family:Georgia, serif;')
+        && str_contains($htmlStyled, '--renops-font-size:11.5pt;')
+        && str_contains($htmlStyled, '--renops-line-height:1.4;')
+        && str_contains($htmlStyled, '--el-fw:700;')
+        && str_contains($htmlStyled, 'data-s-ta="center"')
+        && !str_contains($htmlStyled, 'javascript:alert(1)')
+        && !str_contains($htmlStyled, 'alert(9)')
+        && !str_contains($htmlStyled, 'bad key'),
+        'Styles whitelist merender CSS custom properties aman & menolak injeksi CSS/XSS'
+    );
 
     assertCondition(str_contains($htmlDraft, 'data-sec="mission"') && str_contains($htmlDraft, 'DRAF') && !str_contains($htmlDraft, 'qrCanvas'), 'Mode draf: atribut sunting, watermark, tanpa QR');
     assertCondition(str_contains($htmlDraft, 'QR terbit setelah diterbitkan'), 'Mode draf: kotak pengganti QR');

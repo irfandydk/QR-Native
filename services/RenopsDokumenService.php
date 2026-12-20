@@ -37,8 +37,11 @@ class RenopsDokumenService {
         $smc = PejabatModel::getDefaultSmc() ?? [];
 
         $sections = self::defaultSections($ops, $renops, $sumber);
-        $over = RenopsDokumenModel::getDraft($idRenops)['konten']['sections'] ?? [];
+        $draftRow = RenopsDokumenModel::getDraft($idRenops);
+        $draftKonten = is_array($draftRow['konten'] ?? null) ? $draftRow['konten'] : [];
+        $over = $draftKonten['sections'] ?? [];
         $over = is_array($over) ? $over : [];
+        $styles = RenopsDokumenModel::sanitizeStyles(is_array($draftKonten['styles'] ?? null) ? $draftKonten['styles'] : []);
         $edited = [];
         foreach ($sections as $key => $val) {
             $ov = array_key_exists($key, $over) ? self::sesuaiBentuk($key, $over[$key]) : null;
@@ -83,6 +86,7 @@ class RenopsDokumenService {
                 'source_hash' => '', // diisi sesudah dokumen lengkap
             ],
             'sections' => $sections,
+            'styles' => $styles,
             'edited' => $edited,
             'peta' => $peta,
             'peta_rencana' => $petaRencana,
@@ -102,11 +106,13 @@ class RenopsDokumenService {
         ];
         // R14: seluruh isi tercetak; 'closed' dikecualikan (menutup operasi bukan perubahan isi).
         // Foto lengkap (bukan hanya id) agar perubahan keterangan/urutan ikut terdeteksi.
+        $hasCustomStyles = !empty($styles['global']) || !empty($styles['elements']);
         $doc['meta']['source_hash'] = hash('sha256', (string)json_encode([
             array_diff_key($doc['meta'], ['source_hash' => 0, 'closed' => 0]),
             $sections, $peta['path'], $foto, $doc['kontak'], $doc['pengesahan'],
-            // Hanya bila ada: hash dokumen lama tanpa peta rencana tetap sama (tidak memunculkan "belum terbit").
+            // Hanya bila ada: hash dokumen lama tanpa peta rencana / styles tetap sama (tidak memunculkan "belum terbit").
             ...($petaRencana['path'] !== null ? [$petaRencana['path']] : []),
+            ...($hasCustomStyles ? [$styles] : []),
         ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
         return $doc;
     }
@@ -382,6 +388,12 @@ class RenopsDokumenService {
         return $out;
     }
 
+    private static function normalizeText(string $val): string {
+        $clean = str_replace(["\r\n", "\r"], "\n", $val);
+        $clean = implode("\n", array_map('rtrim', explode("\n", $clean)));
+        return (string)preg_replace('/\n{3,}/', "\n\n", $clean);
+    }
+
     /**
      * Suntingan draf dipakai hanya bila bentuknya sama dengan default (teks / daftar teks / baris tabel / struktur).
      * Baris tabel hanya membawa kolom kontrak. null = abaikan suntingan.
@@ -391,7 +403,7 @@ class RenopsDokumenService {
             if (!is_array($val) || ($val !== [] && array_is_list($val))) {
                 return null;
             }
-            $out = array_map(fn($x) => is_scalar($x) ? (string)$x : '', array_intersect_key($val, array_flip(self::STRUKTUR_JABATAN)));
+            $out = array_map(fn($x) => is_scalar($x) ? self::normalizeText((string)$x) : '', array_intersect_key($val, array_flip(self::STRUKTUR_JABATAN)));
             if (array_key_exists('sru', $val)) {
                 $sru = is_array($val['sru']) && array_is_list($val['sru']) ? self::baris($val['sru'], ['nama', 'keterangan']) : null;
                 if ($sru === null) {
@@ -405,9 +417,9 @@ class RenopsDokumenService {
             return is_array($val) && array_is_list($val) ? self::baris($val, self::ROW_KEYS[$key]) : null;
         }
         if (in_array($key, self::LIST_KEYS, true)) {
-            return is_array($val) && array_is_list($val) && !array_filter($val, fn($x) => !is_scalar($x)) ? array_map('strval', $val) : null;
+            return is_array($val) && array_is_list($val) && !array_filter($val, fn($x) => !is_scalar($x)) ? array_map(fn($x) => self::normalizeText((string)$x), $val) : null;
         }
-        return is_string($val) ? $val : null;
+        return is_string($val) ? self::normalizeText($val) : null;
     }
 
     /** Baris tabel -> hanya kolom $cols (string); null bila ada baris yang bukan objek. */
@@ -417,7 +429,7 @@ class RenopsDokumenService {
             if (!is_array($r)) {
                 return null;
             }
-            $out[] = array_map(fn($c) => is_scalar($r[$c] ?? null) ? (string)$r[$c] : '', array_combine($cols, $cols));
+            $out[] = array_map(fn($c) => is_scalar($r[$c] ?? null) ? self::normalizeText((string)$r[$c]) : '', array_combine($cols, $cols));
         }
         return $out;
     }

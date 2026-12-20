@@ -14,8 +14,32 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  const MIN_SLOTS = 4;
+  const MIN_SLOTS = 1;
   const MAX_SLOTS = 12;
+
+  const COLLAGE_MODES = [
+    {
+      id: 'biasa',
+      label: 'Kolase Biasa',
+      desc: 'Tanpa label',
+      defaultSlotOrientation: 'landscape',
+      defaultFitMode: 'cover',
+    },
+    {
+      id: 'gabungan',
+      label: 'Gabungan Berlabel',
+      desc: 'Gabungkan beberapa kolase',
+      defaultSlotOrientation: 'portrait',
+      defaultFitMode: 'contain',
+    },
+    {
+      id: 'berlabel',
+      label: 'Kolase Berlabel',
+      desc: 'Pil label oranye per foto',
+      defaultSlotOrientation: 'landscape',
+      defaultFitMode: 'cover',
+    },
+  ];
 
   const CANVAS_PRESETS = [
     { id: 'portrait_2_3', label: '2:3 Poster Vertikal (Standar)', ratio: '2:3', orientation: 'vertical', width: 1080, height: 1620 },
@@ -85,7 +109,8 @@
   }
 
   function clampSlotCount(n) {
-    const num = Math.round(Number(n) || 6);
+    const raw = (n === null || n === undefined || n === '') ? 6 : Number(n);
+    const num = Number.isFinite(raw) ? Math.round(raw) : 6;
     return Math.max(MIN_SLOTS, Math.min(MAX_SLOTS, num));
   }
 
@@ -136,6 +161,22 @@
   }
 
   const LAYOUT_BANK = {
+    1: [
+      { id: 'single_1_full', label: '1 Foto Penuh', prefer: 'all', slots: rowsSpec([1]) },
+      { id: 'single_1_portrait', label: '1 Kartu Portrait', prefer: 'vertical', slots: [{ x: 0.14, y: 0.02, w: 0.72, h: 0.96 }] },
+      { id: 'single_1_landscape', label: '1 Kartu Landscape', prefer: 'horizontal', slots: [{ x: 0.02, y: 0.14, w: 0.96, h: 0.72 }] },
+    ],
+    2: [
+      { id: 'grid_2_cols', label: '2 Kolom Sejajar', prefer: 'horizontal', slots: rowsSpec([2]) },
+      { id: 'grid_2_rows', label: '2 Baris Bertumpuk', prefer: 'vertical', slots: rowsSpec([1, 1]) },
+      { id: 'hero_2_top', label: '1 Utama Atas + 1 Bawah', prefer: 'vertical', slots: rowsSpec([1, 1], [1.45, 1]) },
+    ],
+    3: [
+      { id: 'grid_3_cols', label: '3 Kolom Sejajar', prefer: 'horizontal', slots: rowsSpec([3]) },
+      { id: 'grid_3_1_2', label: '1 Utama Atas + 2 Bawah', prefer: 'vertical', slots: rowsSpec([1, 2], [1.35, 1]) },
+      { id: 'grid_3_2_1', label: '2 Atas + 1 Bawah', prefer: 'vertical', slots: rowsSpec([2, 1], [1.15, 1]) },
+      { id: 'grid_3_rows', label: '3 Baris Bertumpuk', prefer: 'vertical', slots: rowsSpec([1, 1, 1]) },
+    ],
     4: [
       { id: 'grid_4_2x2', label: '2x2 Simetris', prefer: 'all', slots: rowsSpec([2, 2]) },
       { id: 'hero_4_top', label: '1 Utama Atas + 3 Bawah', prefer: 'vertical', slots: rowsSpec([1, 3], [1.45, 1]) },
@@ -163,6 +204,7 @@
     7: [
       { id: 'v_7_1_2_2_2', label: '1 Utama + 6 (2x3)', prefer: 'vertical', slots: rowsSpec([1, 2, 2, 2], [1.25, 1, 1, 1]) },
       { id: 'h_7_3_4', label: '3 Atas + 4 Bawah', prefer: 'horizontal', slots: rowsSpec([3, 4], [1.15, 1]) },
+      { id: 'p_7_4_3', label: '4 Atas + 3 Bawah', prefer: 'horizontal', slots: rowsSpec([4, 3]) },
       { id: 'ed_7_2_3_2', label: '2 + 3 + 2 Editorial', prefer: 'all', slots: rowsSpec([2, 3, 2]) },
     ],
     8: [
@@ -176,6 +218,18 @@
       { id: 'v_9_2_2_2_3', label: '6 (2x3) + 3 Bawah', prefer: 'vertical', slots: rowsSpec([2, 2, 2, 3]) },
     ],
     10: [
+      { id: 'hero_10_1_3x3', label: '1 Utama + 9 (3x3)', prefer: 'vertical', slots: [
+        { x: 0.12, y: 0, w: 0.76, h: 0.28 },
+        { x: 0, y: 0.28, w: 1 / 3, h: 0.24 },
+        { x: 1 / 3, y: 0.28, w: 1 / 3, h: 0.24 },
+        { x: 2 / 3, y: 0.28, w: 1 / 3, h: 0.24 },
+        { x: 0, y: 0.52, w: 1 / 3, h: 0.24 },
+        { x: 1 / 3, y: 0.52, w: 1 / 3, h: 0.24 },
+        { x: 2 / 3, y: 0.52, w: 1 / 3, h: 0.24 },
+        { x: 0, y: 0.76, w: 1 / 3, h: 0.24 },
+        { x: 1 / 3, y: 0.76, w: 1 / 3, h: 0.24 },
+        { x: 2 / 3, y: 0.76, w: 1 / 3, h: 0.24 },
+      ] },
       { id: 'v_10_2x5', label: '2x5 Vertikal', prefer: 'vertical', slots: rowsSpec([2, 2, 2, 2, 2]) },
       { id: 'h_10_5x2', label: '5x2 Horizontal', prefer: 'horizontal', slots: rowsSpec([5, 5]) },
       { id: 'ed_10_2_4_4', label: '2 Utama + 8 (4x2)', prefer: 'all', slots: rowsSpec([2, 4, 4], [1.3, 1, 1]) },
@@ -208,7 +262,52 @@
     return list.find((l) => l.id === layoutId) || list[0];
   }
 
-  function getDefaultLayoutId(count, orientation) {
+  function getRecommendedLayoutId(count, canvasOrientation, slotOrientation, collageMode) {
+    const c = clampSlotCount(count);
+    const list = getLayoutsForCount(c);
+    const mode = String(collageMode || 'biasa').toLowerCase();
+    const sOrient = String(slotOrientation || '').toLowerCase();
+
+    if (mode === 'berlabel' && c === 10 && sOrient !== 'portrait') {
+      if (list.some((l) => l.id === 'hero_10_1_3x3')) return 'hero_10_1_3x3';
+    }
+    if (mode === 'gabungan' && c === 8 && sOrient === 'portrait') {
+      if (list.some((l) => l.id === 'h_8_4x2')) return 'h_8_4x2';
+    }
+
+    if (sOrient !== 'portrait' && sOrient !== 'landscape') {
+      const orient = canvasOrientation || 'vertical';
+      const match = list.find((l) => l.prefer === orient) || list.find((l) => l.prefer === 'all') || list[0];
+      return match.id;
+    }
+
+    const estBox = canvasOrientation === 'horizontal'
+      ? { x: 0, y: 0, width: 1750, height: 740 }
+      : (canvasOrientation === 'square'
+          ? { x: 0, y: 0, width: 988, height: 740 }
+          : { x: 0, y: 0, width: 988, height: 1100 });
+    const targetRatio = sOrient === 'portrait' ? 0.68 : 1.42;
+
+    let bestId = list[0].id;
+    let bestScore = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const l = list[i];
+      const rects = computeSlotRects(l, estBox, 16);
+      const ratios = rects.map((r) => r.w / Math.max(1, r.h)).sort((a, b) => a - b);
+      const medianRatio = ratios[Math.floor(ratios.length / 2)] || 1;
+      const score = Math.abs(Math.log(medianRatio / targetRatio));
+      if (score < bestScore) {
+        bestScore = score;
+        bestId = l.id;
+      }
+    }
+    return bestId;
+  }
+
+  function getDefaultLayoutId(count, orientation, slotOrientation, collageMode) {
+    if (slotOrientation || collageMode) {
+      return getRecommendedLayoutId(count, orientation, slotOrientation, collageMode);
+    }
     const list = getLayoutsForCount(count);
     const orient = orientation || 'vertical';
     const match = list.find((l) => l.prefer === orient) || list.find((l) => l.prefer === 'all') || list[0];
@@ -241,6 +340,78 @@
 
       return { x, y, w, h, radius };
     });
+  }
+
+  /**
+   * Hitung koordinat slot dengan mempertimbangkan orientasi kartu foto (portrait/landscape)
+   * dan ruang kepala (labelHeadroomPx) agar pil label oranye di tepi atas tidak bertabrakan.
+   */
+  function computeOrientedSlotRects(layoutPreset, gridBox, gapPx, opts) {
+    const options = opts && typeof opts === 'object' ? opts : {};
+    const slotOrient = String(options.slotOrientation || 'auto').toLowerCase();
+    const headroom = Math.max(0, Number(options.labelHeadroomPx) || 0);
+    const baseRects = computeSlotRects(layoutPreset, gridBox, gapPx);
+
+    return baseRects.map((r) => {
+      let x = r.x;
+      let y = r.y;
+      let w = r.w;
+      let h = r.h;
+
+      if (headroom > 0) {
+        const applied = Math.min(headroom, Math.max(0, h - 24));
+        y += applied;
+        h = Math.max(24, h - applied);
+      }
+
+      if (slotOrient === 'portrait') {
+        const ratio = w / Math.max(1, h);
+        if (ratio > 0.78) {
+          const newW = Math.max(24, h * 0.70);
+          x = x + (w - newW) / 2;
+          w = newW;
+        } else if (ratio < 0.58) {
+          const newH = Math.max(24, w / 0.67);
+          y = y + (h - newH) / 2;
+          h = newH;
+        }
+      } else if (slotOrient === 'landscape') {
+        const ratio = w / Math.max(1, h);
+        if (ratio < 1.15) {
+          const newH = Math.max(24, w / 1.32);
+          y = y + (h - newH) / 2;
+          h = newH;
+        }
+      }
+
+      const radius = Math.max(8, Math.min(24, Math.round(Math.min(w, h) * 0.06)));
+      return { x, y, w, h, radius };
+    });
+  }
+
+  /**
+   * Hitung area gambar tujuan untuk mode "Fit Utuh" (object-fit: contain) di dalam slot.
+   * Mengembalikan { dx, dy, dw, dh } relatif terhadap sudut kiri-atas slot (0, 0).
+   */
+  function computeContainDrawRect(mediaW, mediaH, slotW, slotH, zoom, offsetX, offsetY) {
+    const mw = Math.max(1, Number(mediaW) || 1);
+    const mh = Math.max(1, Number(mediaH) || 1);
+    const sw = Math.max(1, Number(slotW) || 1);
+    const sh = Math.max(1, Number(slotH) || 1);
+    const z = Math.max(1, Math.min(3, Number(zoom) || 1));
+
+    const scale = Math.min(sw / mw, sh / mh) * z;
+    const dw = mw * scale;
+    const dh = mh * scale;
+
+    const normX = Math.max(-100, Math.min(100, Number(offsetX) || 0)) / 100;
+    const normY = Math.max(-100, Math.min(100, Number(offsetY) || 0)) / 100;
+    const panRoomX = Math.max(0, (dw - sw) / 2);
+    const panRoomY = Math.max(0, (dh - sh) / 2);
+
+    const dx = (sw - dw) / 2 - normX * panRoomX;
+    const dy = (sh - dh) / 2 - normY * panRoomY;
+    return { dx, dy, dw, dh };
   }
 
   /**
@@ -334,6 +505,7 @@
     MIN_SLOTS,
     MAX_SLOTS,
     CANVAS_PRESETS,
+    COLLAGE_MODES,
     COLLAGE_STYLES,
     QUALITY_PRESETS,
     LAYOUT_BANK,
@@ -344,8 +516,11 @@
     formatEmergencyLine,
     getLayoutsForCount,
     getLayoutById,
+    getRecommendedLayoutId,
     getDefaultLayoutId,
     computeSlotRects,
+    computeOrientedSlotRects,
+    computeContainDrawRect,
     computeCoverCrop,
     wrapCanvasLines,
     formatCollageFilename,

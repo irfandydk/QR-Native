@@ -115,14 +115,60 @@ try {
         'Store video kolase WebM + thumbnail poster berhasil tersimpan ke DB dan disk'
     );
 
-    // 3. Validasi jumlah slot di luar 4..12 ditolak
+    // 3. Validasi jumlah slot 1..12 diterima, di luar 1..12 ditolak
     $slotLowRejected = false;
     try {
-        OperasiDokumentasiModel::store($testOpsId, ['judul' => 'Terlalu Sedikit', 'slot_count' => 3], ['tmp_name' => $tmpImg, 'size' => strlen($jpegBytes), 'name' => 'a.jpg'], null, 'USR-ADMIN');
+        OperasiDokumentasiModel::store($testOpsId, ['judul' => 'Terlalu Sedikit', 'slot_count' => 0], ['tmp_name' => $tmpImg, 'size' => strlen($jpegBytes), 'name' => 'a.jpg'], null, 'USR-ADMIN');
     } catch (InvalidArgumentException) {
         $slotLowRejected = true;
     }
-    assertDok($slotLowRejected, 'slot_count = 3 (kurang dari 4) ditolak dengan InvalidArgumentException');
+    assertDok($slotLowRejected, 'slot_count = 0 (kurang dari 1) ditolak dengan InvalidArgumentException');
+
+    $savedOne = OperasiDokumentasiModel::store($testOpsId, ['judul' => 'Uji 1 Slot', 'slot_count' => 1], ['tmp_name' => $tmpImg, 'size' => strlen($jpegBytes), 'name' => 'one.jpg'], null, 'USR-ADMIN');
+    $savedThree = OperasiDokumentasiModel::store($testOpsId, ['judul' => 'Uji 3 Slot', 'slot_count' => 3], ['tmp_name' => $tmpImg, 'size' => strlen($jpegBytes), 'name' => 'three.jpg'], null, 'USR-ADMIN');
+    assertDok(
+        (int)($savedOne['slot_count'] ?? 0) === 1 && (int)($savedThree['slot_count'] ?? 0) === 3,
+        'slot_count = 1 dan 3 diterima oleh OperasiDokumentasiModel::store()'
+    );
+
+    // Uji project_json composite (gabungan) merujuk file dok_* arsip lain + collageMode/slotOrientation/fitMode/label
+    $tmpComp = $makeTmp($jpegBytes, '.jpg');
+    $compPj = json_encode([
+        'version' => 1,
+        'styleId' => 'klasik_kpp',
+        'collageMode' => 'gabungan',
+        'slotOrientation' => 'portrait',
+        'fitMode' => 'contain',
+        'slotCount' => 2,
+        'layoutId' => 'grid_2_cols',
+        'slots' => [
+            ['type' => 'image', 'path' => $savedOne['file_path'], 'name' => 'Kolase 1', 'label' => 'KPP KENDARI', 'fitMode' => 'contain', 'zoom' => 1, 'offsetX' => 0, 'offsetY' => 0],
+            ['type' => 'image', 'path' => $savedThree['file_path'], 'name' => 'Kolase 3', 'label' => 'POS SAR KOLAKA', 'fitMode' => 'contain', 'zoom' => 1, 'offsetX' => 0, 'offsetY' => 0],
+        ],
+    ]);
+    $savedComp = OperasiDokumentasiModel::store($testOpsId, [
+        'judul' => 'Uji Gabungan Berlabel',
+        'slot_count' => 2,
+        'layout_preset' => 'klasik_kpp:grid_2_cols',
+        'project_json' => $compPj,
+    ], ['tmp_name' => $tmpComp, 'size' => strlen($jpegBytes), 'name' => 'comp.jpg'], null, 'USR-ADMIN');
+    $compDecoded = OperasiDokumentasiModel::decodeProjectForClient($savedComp['project_json'] ?? null, 'http://127.0.0.1:8000');
+    assertDok(
+        is_array($compDecoded)
+            && ($compDecoded['collageMode'] ?? '') === 'gabungan'
+            && ($compDecoded['slotOrientation'] ?? '') === 'portrait'
+            && ($compDecoded['fitMode'] ?? '') === 'contain'
+            && (($compDecoded['slots'][0]['label'] ?? '') === 'KPP KENDARI')
+            && (($compDecoded['slots'][0]['path'] ?? '') === $savedOne['file_path']),
+        'project_json gabungan menyimpan collageMode/slotOrientation/fitMode/label dan referensi dok_* utuh'
+    );
+    OperasiDokumentasiModel::delete((int)$savedComp['id_dokumentasi'], $testOpsId);
+    assertDok(
+        is_file(ROOT_DIR . '/' . $savedOne['file_path']) && is_file(ROOT_DIR . '/' . $savedThree['file_path']),
+        'Menghapus kolase gabungan TIDAK menghapus berkas dok_* asli yang dirujuknya'
+    );
+    OperasiDokumentasiModel::delete((int)$savedOne['id_dokumentasi'], $testOpsId);
+    OperasiDokumentasiModel::delete((int)$savedThree['id_dokumentasi'], $testOpsId);
 
     $slotHighRejected = false;
     try {
