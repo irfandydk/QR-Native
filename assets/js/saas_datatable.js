@@ -467,6 +467,20 @@
       }
     }
 
+    removeRow(row) {
+      if (!row) return;
+      const idxAll = this.allRows.indexOf(row);
+      if (idxAll !== -1) this.allRows.splice(idxAll, 1);
+      const idxFilt = this.filteredRows.indexOf(row);
+      if (idxFilt !== -1) this.filteredRows.splice(idxFilt, 1);
+      const cb = row.querySelector('.sdt-row-check');
+      if (cb && this.selectedIds.has(cb.value)) {
+        this.selectedIds.delete(cb.value);
+      }
+      if (row.parentNode) row.parentNode.removeChild(row);
+      this.renderVisibleBatch(false);
+    }
+
     syncSelectionUI() {
       const count = this.selectedIds.size;
 

@@ -751,14 +751,20 @@ class BackupMergeService {
                 } elseif ($action === self::RESOLUTION_KEEP_EXISTING) {
                     $stats['kept_existing']++;
                 } elseif ($action === 'insert') {
-                    self::insertRow($db, 'Pejabat', $row, isset($localLookup['PejabatById'][$srcId]) ? 'id' : null);
+                    if ($srcId === '' || isset($localLookup['PejabatById'][$srcId]) || self::pkExists($db, 'Pejabat', 'id', $srcId)) {
+                        $row['id'] = 'pej-' . time() . '-' . bin2hex(random_bytes(3));
+                    }
+                    self::insertRow($db, 'Pejabat', $row);
+                    $localLookup['PejabatById'][(string)$row['id']] = $row;
                     $stats['inserted']++;
                 } elseif ($action === self::RESOLUTION_KEEP_BOTH) {
                     $row['is_default_smc'] = 0;
                     if ($localRow !== null && trim((string)($row['nama'] ?? '')) === trim((string)($localRow['nama'] ?? ''))) {
                         $row['nama'] = (string)$row['nama'] . ' (Backup)';
                     }
-                    self::insertRow($db, 'Pejabat', $row, 'id');
+                    $row['id'] = 'pej-' . time() . '-' . bin2hex(random_bytes(3));
+                    self::insertRow($db, 'Pejabat', $row);
+                    $localLookup['PejabatById'][(string)$row['id']] = $row;
                     $stats['kept_both']++;
                 } elseif ($action === self::RESOLUTION_OVERWRITE && $localRow !== null) {
                     $row['id'] = $localRow['id'];
@@ -1221,10 +1227,10 @@ class BackupMergeService {
             self::releaseRestoreLock($lockHandle);
             $lockHandle = null;
 
-            $restoreResult = BackupService::restoreFromSQL($sql);
+            BackupService::restoreFromSQL($sql);
             $stats = [
                 'mode' => 'full_replace',
-                'statements_executed' => (int)($restoreResult['executed'] ?? 0),
+                'statements_executed' => BackupService::getLastExecutedStatementCount(),
                 'media_extracted' => 0,
                 'media_healed' => 0,
                 'warnings' => [],
@@ -2093,12 +2099,14 @@ class BackupMergeService {
 
         foreach ($bundle['Korban'] as $r) {
             $r['id_operasi'] = $newOpId;
-            self::insertRow($db, 'Korban', $r, $needsNewChildIds ? 'id_korban' : null);
+            $dropPk = ($needsNewChildIds || self::pkExists($db, 'Korban', 'id_korban', (int)($r['id_korban'] ?? 0))) ? 'id_korban' : null;
+            self::insertRow($db, 'Korban', $r, $dropPk);
         }
 
         foreach ($bundle['DetailUnsur'] as $r) {
             $r['id_operasi'] = $newOpId;
-            self::insertRow($db, 'DetailUnsur', $r, $needsNewChildIds ? 'id_detail_unsur' : null);
+            $dropPk = ($needsNewChildIds || self::pkExists($db, 'DetailUnsur', 'id_detail_unsur', (int)($r['id_detail_unsur'] ?? 0))) ? 'id_detail_unsur' : null;
+            self::insertRow($db, 'DetailUnsur', $r, $dropPk);
         }
 
         foreach ($bundle['DetailAlut'] as $r) {
@@ -2106,7 +2114,8 @@ class BackupMergeService {
             if (isset($r['id_alut'], $alutIdMap[(int)$r['id_alut']])) {
                 $r['id_alut'] = $alutIdMap[(int)$r['id_alut']];
             }
-            self::insertRow($db, 'DetailAlut', $r, $needsNewChildIds ? 'id_detail_alut' : null);
+            $dropPk = ($needsNewChildIds || self::pkExists($db, 'DetailAlut', 'id_detail_alut', (int)($r['id_detail_alut'] ?? 0))) ? 'id_detail_alut' : null;
+            self::insertRow($db, 'DetailAlut', $r, $dropPk);
         }
 
         foreach ($bundle['DetailTimBerangkat'] as $r) {
@@ -2114,7 +2123,8 @@ class BackupMergeService {
             if (isset($r['id_tim'], $timIdMap[(int)$r['id_tim']])) {
                 $r['id_tim'] = $timIdMap[(int)$r['id_tim']];
             }
-            self::insertRow($db, 'DetailTimBerangkat', $r, $needsNewChildIds ? 'id_detail_tim' : null);
+            $dropPk = ($needsNewChildIds || self::pkExists($db, 'DetailTimBerangkat', 'id_detail_tim', (int)($r['id_detail_tim'] ?? 0))) ? 'id_detail_tim' : null;
+            self::insertRow($db, 'DetailTimBerangkat', $r, $dropPk);
         }
 
         foreach ($bundle['Renops'] as $r) {
@@ -2128,14 +2138,16 @@ class BackupMergeService {
         foreach ($bundle['RenopsSRU'] as $r) {
             $srcRId = (int)($r['id_renops'] ?? 0);
             $r['id_renops'] = $renopsIdMap[$srcRId] ?? $srcRId;
-            self::insertRow($db, 'RenopsSRU', $r, $needsNewChildIds ? 'id_sru' : null);
+            $dropPk = ($needsNewChildIds || self::pkExists($db, 'RenopsSRU', 'id_sru', (int)($r['id_sru'] ?? 0))) ? 'id_sru' : null;
+            self::insertRow($db, 'RenopsSRU', $r, $dropPk);
         }
 
         foreach ($bundle['RenopsFoto'] as $r) {
             $srcRId = (int)($r['id_renops'] ?? 0);
             $r['id_renops'] = $renopsIdMap[$srcRId] ?? $srcRId;
             $mediaQueueFn('RenopsFoto', $r, $isKeepBoth);
-            self::insertRow($db, 'RenopsFoto', $r, $needsNewChildIds ? 'id_foto' : null);
+            $dropPk = ($needsNewChildIds || self::pkExists($db, 'RenopsFoto', 'id_foto', (int)($r['id_foto'] ?? 0))) ? 'id_foto' : null;
+            self::insertRow($db, 'RenopsFoto', $r, $dropPk);
         }
 
         foreach ($bundle['RenopsDokumen'] as $r) {

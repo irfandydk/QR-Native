@@ -27,6 +27,15 @@ class BackupService {
         'Users', 'AuditLog'
     ];
 
+    private static int $lastExecutedStatementCount = 0;
+
+    /**
+     * Jumlah pernyataan SQL yang berhasil dieksekusi pada pemanggilan restoreFromSQL() terakhir.
+     */
+    public static function getLastExecutedStatementCount(): int {
+        return self::$lastExecutedStatementCount;
+    }
+
     /**
      * Retrieve count statistics across all managed tables.
      *
@@ -287,12 +296,10 @@ class BackupService {
     }
 
     /**
-     * Ambil daftar kolom fisik tabel yang dapat di-INSERT (mengecualikan STORED/VIRTUAL GENERATED columns).
+     * Ambil daftar kolom fisik tabel yang dapat di-INSERT (mengecualikan kolom komputasi VIRTUAL/STORED/PERSISTENT GENERATED).
+     * Mempertahankan kolom DEFAULT_GENERATED milik MySQL 8/9/26 (mis. DEFAULT CURRENT_TIMESTAMP).
      *
      * @return array<string>
-     */
-    /**
-     * Ambil daftar kolom yang boleh di-INSERT (mengecualikan kolom GENERATED).
      */
     public static function getInsertableColumns(PDO $db, string $table): array {
         try {
@@ -301,7 +308,8 @@ class BackupService {
             foreach ($rows as $r) {
                 $field = (string)($r['Field'] ?? '');
                 $extra = (string)($r['Extra'] ?? '');
-                if ($field !== '' && stripos($extra, 'GENERATED') === false) {
+                $isComputedGenerated = (bool)preg_match('/\b(?:VIRTUAL|STORED|PERSISTENT)\s+GENERATED\b/i', $extra);
+                if ($field !== '' && !$isComputedGenerated) {
                     $cols[] = $field;
                 }
             }
@@ -438,6 +446,7 @@ class BackupService {
      * @throws Throwable
      */
     public static function restoreFromSQL(string $sql): bool {
+        self::$lastExecutedStatementCount = 0;
         $rawStatements = self::splitSqlStatements($sql);
         $validatedStatements = [];
         foreach ($rawStatements as $stmtText) {
@@ -473,6 +482,7 @@ class BackupService {
             foreach ($validatedStatements as $stmtText) {
                 $ddlStarted = true;
                 $db->exec($stmtText);
+                self::$lastExecutedStatementCount++;
             }
 
             $db->exec("SET FOREIGN_KEY_CHECKS = 1");

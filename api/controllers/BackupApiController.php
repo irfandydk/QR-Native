@@ -164,6 +164,9 @@ class BackupApiController extends BaseApiController {
         } catch (InvalidArgumentException $e) {
             self::error($e->getMessage(), 400, 'INVALID_ARCHIVE_ANALYSIS');
         } catch (Throwable $e) {
+            if (class_exists('LogService')) {
+                LogService::logException($e, 'BACKUP_ANALYZE_FAILED');
+            }
             self::error('Gagal menganalisis paket backup: ' . $e->getMessage(), 500, 'ANALYZE_ERROR');
         }
     }
@@ -202,6 +205,9 @@ class BackupApiController extends BaseApiController {
         } catch (InvalidArgumentException $e) {
             self::error($e->getMessage(), 400, 'INVALID_RESTORE_REQUEST');
         } catch (Throwable $e) {
+            if (class_exists('LogService')) {
+                LogService::logException($e, 'BACKUP_RESTORE_FAILED');
+            }
             self::error('Pemulihan backup gagal (perubahan telah di-rollback aman): ' . $e->getMessage(), 500, 'RESTORE_FAILED');
         }
     }

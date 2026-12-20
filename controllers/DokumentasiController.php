@@ -87,6 +87,28 @@ class DokumentasiController extends BaseController {
     }
 
     /**
+     * Format tanggal singkat Indonesia beserta jam & unix timestamp untuk pengurutan tabel (gaya BRA SAR).
+     *
+     * @return array{label: string, time: string, timestamp: int}
+     */
+    public static function formatShortDateIndo(?string $timestamp): array {
+        $raw = trim((string)($timestamp ?? ''));
+        if ($raw === '') {
+            return ['label' => '-', 'time' => '', 'timestamp' => 0];
+        }
+        $ts = strtotime($raw);
+        if ($ts === false) {
+            return ['label' => $raw, 'time' => '', 'timestamp' => 0];
+        }
+        $bln = self::BULAN_PENDEK_INDO[(int)date('n', $ts)] ?? date('M', $ts);
+        return [
+            'label' => date('d', $ts) . ' ' . $bln . ' ' . date('Y', $ts),
+            'time' => date('H:i', $ts) . ' WITA',
+            'timestamp' => $ts,
+        ];
+    }
+
+    /**
      * Halaman utama arsip kronologis seluruh dokumentasi kolase (Umum + Operasi SAR).
      */
     protected function index(): void {

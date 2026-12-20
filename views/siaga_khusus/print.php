@@ -51,17 +51,17 @@ if (!empty($isPublic) && !empty($_GET['token'])) {
 
     <header class="no-print sticky top-0 z-50 bg-slate-900/95 backdrop-blur border-b border-slate-800 text-white px-4 py-3 shadow-md">
         <div class="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
-            <div class="flex items-center gap-3">
+            <div class="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
                 <?php if (!empty($backUrl)): ?>
-                    <a href="<?= e($backUrl) ?>" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition">
-                        <svg class="w-4 h-4 text-orange-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18"/></svg>
+                    <a href="<?= e($backUrl) ?>" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition no-underline">
+                        <svg class="w-4 h-4 text-orange-500" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18"/></svg>
                         <span>Kembali</span>
                     </a>
                 <?php endif; ?>
-                <span class="text-xs font-mono font-bold text-orange-400">SIAGA <?= e($pLabelHari) ?> &bull; <?= e($versiLabel) ?></span>
+                <span class="text-xs font-mono tabular-nums font-bold text-orange-400">SIAGA <?= e($pLabelHari) ?> &bull; <?= e($versiLabel) ?></span>
                 <span class="text-xs text-slate-300 font-semibold truncate max-w-[200px] sm:max-w-xs"><?= e((string)($pMeta['tanggal_indo'] ?? $pTanggal)) ?></span>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
                 <button type="button" id="btnDownloadPdf" data-pdf-filename="<?= e($pdfName) ?>" data-pdf-url="<?= e($pdfDownloadUrl) ?>" onclick="downloadOfficialPdf(null, this)" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition shadow-sm cursor-pointer">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>
                     <span>Unduh PDF</span>

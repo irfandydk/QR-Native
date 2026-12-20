@@ -94,6 +94,16 @@ try {
     $mysql8Ddl = "CREATE TABLE `TestTbl2` (`id` INT) COLLATE=utf8mb4_0900_ai_ci";
     assertBk(str_contains(BackupService::normalizeCrossEngineDdl($mysql8Ddl), 'utf8mb4_unicode_ci'), 'normalizeCrossEngineDdl menormalkan utf8mb4_0900_ai_ci ke utf8mb4_unicode_ci');
 
+    // 1b. Cross-Engine getInsertableColumns: MySQL DEFAULT_GENERATED dipertahankan, STORED/VIRTUAL GENERATED dikecualikan
+    $lapCols = BackupService::getInsertableColumns($db, 'LaporanHarian');
+    $opCols = BackupService::getInsertableColumns($db, 'Operasi');
+    $renDokCols = BackupService::getInsertableColumns($db, 'RenopsDokumen');
+    $skDokCols = BackupService::getInsertableColumns($db, 'SiagaKhususDokumen');
+    assertBk(in_array('waktu_laporan', $lapCols, true) && in_array('created_at', $opCols, true), 'getInsertableColumns mempertahankan kolom DEFAULT_GENERATED (waktu_laporan, created_at)');
+    assertBk(!in_array('draf_lock', $renDokCols, true) && !in_array('terbit_lock', $renDokCols, true)
+        && !in_array('draf_lock', $skDokCols, true) && !in_array('terbit_lock', $skDokCols, true),
+        'getInsertableColumns tetap mengecualikan kolom komputasi STORED GENERATED (draf_lock, terbit_lock)');
+
     // 2. Normalisasi URL Media Lintas-Host & Nested JSON
     assertBk(
         BackupArchiveService::normalizeUploadPath('http://127.0.0.1:8000/uploads/satker_logo_1.png?t=123') === 'uploads/satker_logo_1.png',
@@ -203,6 +213,7 @@ try {
     $db->prepare("INSERT INTO `AppSettings` (`id`, `satker_kode`, `satker_nama`, `logo_url`) VALUES (1, 'KDI', 'Basarnas Remote Server', ?)")->execute(['https://app.qrsar.my.id/' . $relLogo]);
     $db->prepare("INSERT INTO `Users` (`id`, `username`, `password_hash`, `nama`, `email`, `avatar_url`, `role`, `is_active`, `created_at`, `updated_at`) VALUES ('usr_admin', 'admin', 'hash_remote', 'Admin Remote', 'remote@qrsar.my.id', ?, 'admin', 1, NOW(), NOW())")->execute([$relAvatar]);
     $db->prepare("INSERT INTO `MasterAlut` (`id_alut`, `nama_alut`, `satuan`, `kategori`) VALUES (1, 'KN SAR Pacitan', 'Unit', 'Laut')")->execute();
+    $db->prepare("INSERT INTO `Pejabat` (`id`, `nama`, `nip`, `pangkat`, `jabatan`, `is_default_smc`) VALUES ('pej-test-001', 'Pejabat Remote', '199001012020121001', 'Pembina', 'Kepala KPP', 1)")->execute();
     $db->prepare("INSERT INTO `GisCustomIcon` (`id`, `name`, `url`, `createdAt`) VALUES ('ico_1', 'Helipad Test', ?, NOW())")->execute(['https://app.qrsar.my.id/' . $relIcon]);
 
     // Operasi 1 (Akan Konflik di Lokal), Operasi 2 (Baru di Lokal), Operasi 3 (Duplikat tapi file disk lokal hilang -> uji self-healing)
@@ -230,6 +241,7 @@ try {
             json_encode(['cover' => 'http://127.0.0.1:8000/' . $relDokImg], JSON_UNESCAPED_SLASHES)
         ]);
     $db->prepare("INSERT INTO `DokumenPetaSnapshot` (`id_snapshot`, `id_operasi`, `jenis_dokumen`, `id_referensi`, `image_path`) VALUES (1, 2, 'renops', 20, ?)")->execute([$relSnap]);
+    $db->exec("INSERT INTO `LaporanHarian` (`id_laporan`, `id_operasi`, `hari_ke`, `jenis_laporan`, `isi_laporan`, `full_text_wa`, `waktu_laporan`) VALUES (1, 2, 'H.1', 'LAPBANG', 'Isi laporan remote', 'WA Lapbang', '2026-11-11 19:25:00')");
     $db->exec("INSERT INTO `GisPolygon` (`id`, `name`, `strokeColor`, `strokeWeight`, `fillColor`, `fillOpacity`, `shapeType`, `id_operasi`) VALUES ('poly_rem_1', 'Search Area Op 1', '#f97316', 2, '#f97316', 0.2, 'polygon', 1), ('poly_rem_2', 'Search Area Op 2', '#3b82f6', 2, '#3b82f6', 0.2, 'box', 2)");
     $db->exec("INSERT INTO `GisPolygonPoint` (`id`, `polygonId`, `lat`, `lng`, `label`) VALUES (1, 'poly_rem_1', -4.0, 122.5, 'A'), (2, 'poly_rem_2', -4.1, 122.6, 'B')");
     $insertTestBra($db, 1, 'BRA-TEST-001', 1, 'OPS SAR KONFLIK TEST', 'Perihal Versi Remote');
@@ -360,6 +372,7 @@ try {
     $db->prepare("INSERT INTO `AppSettings` (`id`, `satker_kode`, `satker_nama`, `logo_url`) VALUES (1, 'KDI', 'Basarnas Lokal Mac', ?)")->execute(['http://127.0.0.1:8000/' . $relLogo]);
     $db->prepare("INSERT INTO `Users` (`id`, `username`, `password_hash`, `nama`, `email`, `avatar_url`, `role`, `is_active`, `created_at`, `updated_at`) VALUES ('usr_admin', 'admin', 'hash_local_stays', 'Admin Lokal', 'local@kppkendari.id', ?, 'admin', 1, NOW(), NOW())")->execute([$relAvatar]);
     $db->exec("INSERT INTO `MasterAlut` (`id_alut`, `nama_alut`, `satuan`, `kategori`) VALUES (1, 'KN SAR Pacitan', 'Unit', 'Laut'), (9, 'RIB Lokal Khusus', 'Unit', 'Laut')");
+    $db->exec("INSERT INTO `Pejabat` (`id`, `nama`, `nip`, `pangkat`, `jabatan`, `is_default_smc`) VALUES ('pej-test-001', 'Pejabat Lokal', '199001012020121001', 'Penata', 'Kepala KPP', 1)");
 
     // Lokal Op 1 konflik dengan Remote Op 1, Lokal Op 3 identik dengan Remote Op 3, Lokal Op 99 hanya di Lokal!
     $insertTestOp($db, 1, 'OPS SAR KONFLIK TEST', 'Kecelakaan Kapal', '2026-12-10 08:00:00', 'SELESAI');
@@ -421,6 +434,7 @@ try {
     assertBk(($itemByKey['siaga_khusus:1']['status'] ?? '') === 'conflict', 'Dry-Run mendeteksi konflik SiagaKhusus #1');
     assertBk(($itemByKey['siaga_khusus:2']['status'] ?? '') === 'new', 'Dry-Run mendeteksi SiagaKhusus #2 sebagai data baru');
     assertBk(($itemByKey['siaga_khusus:3']['status'] ?? '') === 'duplicate' && (int)($itemByKey['siaga_khusus:3']['missing_local_media_count'] ?? 0) >= 1, 'Dry-Run mendeteksi SiagaKhusus #3 duplikat beserta media hilang untuk self-healing');
+    assertBk(($itemByKey['pejabat:pej-test-001']['status'] ?? '') === 'conflict', 'Dry-Run mendeteksi konflik Pejabat #pej-test-001');
     assertBk((int)($analysis['summary']['audit_new_count'] ?? 0) === 1 && (int)($analysis['summary']['audit_duplicate_count'] ?? 0) === 1, 'Dry-Run menghitung AuditLog baru (1) dan duplikat (1)');
     assertBk((int)$db->query("SELECT COUNT(*) FROM `Operasi`")->fetchColumn() === 3, 'Dry-Run sama sekali tidak memodifikasi database lokal');
 
@@ -428,6 +442,7 @@ try {
     // - AppSettings & Users: biarkan default (keep_existing)
     // - Operasi #1 & BraSar #1: keep_both
     $resolutions = [
+        'pejabat:pej-test-001' => 'keep_both',
         'operasi:1' => 'keep_both',
         'bra_sar:1' => 'keep_both',
         'siaga_khusus:1' => 'keep_both',
@@ -444,6 +459,24 @@ try {
     $op99Exists = (int)$db->query("SELECT COUNT(*) FROM `Operasi` WHERE id_operasi = 99")->fetchColumn();
     $op2Exists = (int)$db->query("SELECT COUNT(*) FROM `Operasi` WHERE id_operasi = 2")->fetchColumn();
     assertBk($opCount === 5 && $op99Exists === 1 && $op2Exists === 1, 'Merge menjaga Operasi lokal (1,3,99), menyisipkan Operasi baru (2), dan menggandakan Operasi konflik (1 -> copy baru)');
+
+    // Pastikan Pejabat keep_both membuat ID string baru pej-... tanpa error default value
+    $pejRows = $db->query("SELECT id, nama FROM `Pejabat`")->fetchAll(PDO::FETCH_ASSOC);
+    $pejCopyOk = false;
+    foreach ($pejRows as $pr) {
+        if ($pr['id'] !== 'pej-test-001' && str_starts_with((string)$pr['id'], 'pej-') && $pr['nama'] === 'Pejabat Remote') {
+            $pejCopyOk = true;
+        }
+    }
+    assertBk(count($pejRows) === 2 && $pejCopyOk, 'Pejabat keep_both menyisipkan salinan baru ber-ID string pej-... tanpa gagal');
+
+    // Pastikan timestamp LaporanHarian historis dipertahankan dan re-analyze tidak memicu konflik palsu
+    $op2LapWaktu = (string)$db->query("SELECT waktu_laporan FROM `LaporanHarian` WHERE id_operasi = 2 LIMIT 1")->fetchColumn();
+    $postMergeAnalysis = BackupMergeService::analyzeArchive($loadedPayload);
+    $postMergeByKey = [];
+    foreach ($postMergeAnalysis['items'] as $it) $postMergeByKey[$it['key']] = $it;
+    assertBk($op2LapWaktu === '2026-11-11 19:25:00' && ($postMergeByKey['operasi:2']['status'] ?? '') === 'duplicate',
+        'LaporanHarian.waktu_laporan historis dipertahankan lintas-engine sehingga re-analyze menandai operasi:2 duplicate (bukan konflik palsu)');
 
     // Pastikan foto shared lokal TIDAK tertimpa dan salinan keep_both memakai nama file baru
     $localFotoBytes = @file_get_contents(ROOT_DIR . '/' . $relFotoShared);
@@ -510,6 +543,41 @@ try {
     $bra1Perihal = $db->query("SELECT perihal FROM `BraSar` WHERE no_bra = 'BRA-TEST-001'")->fetchColumn();
     $braLokal999Still = (int)$db->query("SELECT COUNT(*) FROM `BraSar` WHERE no_bra = 'BRA-LOKAL-999'")->fetchColumn();
     assertBk($bra1Perihal === 'Perihal Versi Remote' && $braLokal999Still === 1, 'Resolusi overwrite menimpa entitas konflik terpilih secara terisolasi tanpa menghapus BRA lokal lain');
+
+    // 10b. Uji Overwrite Operasi dengan bentrokan PK anak lintas-Operasi (RenopsSRU, RenopsFoto, Korban)
+    $insertTestRenops($db, 99, 99, '1', '2026-12-17');
+    $db->exec("INSERT INTO `Korban` (`id_korban`, `id_operasi`, `nama_korban`, `umur`, `jk`, `alamat`, `status_korban`) VALUES (1, 99, 'Korban Op99 Untouched', '40', 'P', 'Baubau', 'Selamat')");
+    $db->exec("INSERT INTO `RenopsSRU` (`id_sru`, `id_renops`, `nama_sru`, `koordinat_area`, `luas_area`, `pola_pencarian`) VALUES (100, 99, 'SRU Op99 Untouched', '-5.0, 123.0', '5 NM2', 'Sector')");
+    $db->exec("UPDATE `RenopsFoto` SET `id_renops` = 99, `keterangan` = 'Foto Op99 Untouched' WHERE `id_foto` = 1");
+
+    $fullZipPayload = BackupArchiveService::loadBackupPayload($fullZipOut);
+    $ovOpStats = BackupMergeService::executeMergeRestore($fullZipPayload, [
+        'operasi:1' => 'overwrite',
+    ]);
+    $op1StatusAfter = (string)$db->query("SELECT status FROM `Operasi` WHERE id_operasi = 1")->fetchColumn();
+    $op1KorbanRemote = (int)$db->query("SELECT COUNT(*) FROM `Korban` WHERE id_operasi = 1 AND nama_korban = 'Korban Remote Satu' AND id_korban <> 1")->fetchColumn();
+    $op1SruRemote = (int)$db->query("SELECT COUNT(*) FROM `RenopsSRU` s JOIN `Renops` r ON r.id_renops = s.id_renops WHERE r.id_operasi = 1 AND s.nama_sru = 'SRU Alpha Remote' AND s.id_sru <> 100")->fetchColumn();
+    $op1FotoRemote = (int)$db->query("SELECT COUNT(*) FROM `RenopsFoto` f JOIN `Renops` r ON r.id_renops = f.id_renops WHERE r.id_operasi = 1 AND f.keterangan = 'Foto Remote Op 1' AND f.id_foto <> 1")->fetchColumn();
+    $op99KorbanIntact = (int)$db->query("SELECT COUNT(*) FROM `Korban` WHERE id_korban = 1 AND id_operasi = 99 AND nama_korban = 'Korban Op99 Untouched'")->fetchColumn();
+    $op99SruIntact = (int)$db->query("SELECT COUNT(*) FROM `RenopsSRU` WHERE id_sru = 100 AND id_renops = 99 AND nama_sru = 'SRU Op99 Untouched'")->fetchColumn();
+    $op99FotoIntact = (int)$db->query("SELECT COUNT(*) FROM `RenopsFoto` WHERE id_foto = 1 AND id_renops = 99 AND keterangan = 'Foto Op99 Untouched'")->fetchColumn();
+    assertBk(
+        ($ovOpStats['overwritten'] ?? 0) === 1
+        && $op1StatusAfter === 'AKTIF'
+        && $op1KorbanRemote === 1 && $op1SruRemote === 1 && $op1FotoRemote === 1
+        && $op99KorbanIntact === 1 && $op99SruIntact === 1 && $op99FotoIntact === 1,
+        'Overwrite Operasi aman terhadap bentrokan PK anak lintas-Operasi (Korban, RenopsSRU, RenopsFoto) tanpa menghapus data Operasi lain'
+    );
+
+    // 10c. Uji Full Replace statements_executed & return bool restoreFromSQL()
+    $fullRepStats = BackupMergeService::executeFullReplace($fullZipPayload);
+    $sqlRestoreOk = BackupService::restoreFromSQL($sqlDump);
+    assertBk(
+        ($fullRepStats['statements_executed'] ?? 0) > 0
+        && $sqlRestoreOk === true
+        && BackupService::getLastExecutedStatementCount() > 0,
+        'executeFullReplace melaporkan statements_executed > 0 dan restoreFromSQL tetap mengembalikan bool true'
+    );
 
     // Pastikan statistik media & DB berfungsi
     $dbStats = BackupService::getDbStats();

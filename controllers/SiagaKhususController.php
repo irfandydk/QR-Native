@@ -43,8 +43,8 @@ class SiagaKhususController extends BaseController {
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $selectedDate)) {
             $selectedDate = date('Y-m-d');
         }
-        $tabRaw = strtolower(trim((string)($_GET['tab'] ?? 'wa')));
-        $activeTab = in_array($tabRaw, ['wa', 'ringkasan', 'kehadiran', 'dokumentasi'], true) ? $tabRaw : 'wa';
+        $tabRaw = strtolower(trim((string)($_GET['tab'] ?? 'laporan')));
+        $activeTab = in_array($tabRaw, ['laporan', 'wa', 'kehadiran', 'dokumentasi', 'ringkasan'], true) ? $tabRaw : 'laporan';
 
         $activePeriode = $activePeriodeId > 0 ? SiagaKhususModel::getPeriodeById($activePeriodeId) : null;
         $poskos = $activePeriode ? SiagaKhususModel::getPoskos($activePeriodeId, true) : [];

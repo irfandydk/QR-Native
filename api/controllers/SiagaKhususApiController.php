@@ -71,12 +71,20 @@ class SiagaKhususApiController extends BaseApiController {
             self::saveKehadiran($input);
             return true;
         }
-        if ($path === '/siaga-khusus/jadwal' && $method === 'GET') {
-            self::getJadwal();
+        if ($path === '/siaga-khusus/kehadiran/reconcile-ai' && $method === 'POST') {
+            self::reconcileKehadiranAi($input);
             return true;
         }
-        if ($path === '/siaga-khusus/jadwal/seed-nataru' && $method === 'POST') {
-            self::seedNataru($input);
+        if ($path === '/siaga-khusus/kehadiran/add' && $method === 'POST') {
+            self::addKehadiranPerson($input);
+            return true;
+        }
+        if ($path === '/siaga-khusus/kehadiran/delete' && $method === 'POST') {
+            self::deleteKehadiranPersons($input);
+            return true;
+        }
+        if ($path === '/siaga-khusus/jadwal' && $method === 'GET') {
+            self::getJadwal();
             return true;
         }
         if ($path === '/siaga-khusus/jadwal/regu' && $method === 'POST') {
@@ -173,16 +181,80 @@ class SiagaKhususApiController extends BaseApiController {
             self::error('Tempelkan teks laporan WA terlebih dahulu.', 400);
         }
         $idPeriode = (int)($input['id_periode'] ?? 0);
+        $tanggal = trim((string)($input['tanggal'] ?? date('Y-m-d')));
         $mode = strtolower(trim((string)($input['mode'] ?? 'regex')));
         $lockedPoskoId = !empty($input['locked_posko_id']) ? (int)$input['locked_posko_id'] : null;
         $poskos = $idPeriode > 0 ? SiagaKhususModel::getPoskos($idPeriode, true) : [];
+        $rosterCandidates = ($idPeriode > 0 && preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal) && class_exists('SiagaKhususJadwalService'))
+            ? SiagaKhususJadwalService::buildRosterCandidates($idPeriode, $tanggal)
+            : [];
+        $rosterHints = array_values(array_unique(array_map(
+            static fn(array $c): string => (string)$c['nama'],
+            $rosterCandidates
+        )));
+
+        $canonicalizeParsedPersonil = static function (array $parsed) use ($rosterCandidates, $lockedPoskoId): array {
+            $matchedCount = 0;
+            $rawList = is_array($parsed['personil_kehadiran'] ?? null) ? $parsed['personil_kehadiran'] : [];
+            if (empty($rawList) && is_array($parsed['personil_nama'] ?? null)) {
+                foreach ($parsed['personil_nama'] as $nm) {
+                    $rawList[] = ['nama' => (string)$nm, 'status' => 'HADIR', 'keterangan' => ''];
+                }
+            }
+            if (empty($rawList)) {
+                $parsed['personil_matched_count'] = 0;
+                return $parsed;
+            }
+            $prefGrup = null;
+            $seen = [];
+            $cleanNama = [];
+            $cleanKehadiran = [];
+            foreach ($rawList as $pk) {
+                if (!is_array($pk)) continue;
+                $rawNm = SiagaKhususJadwalService::cleanDisplayName((string)($pk['nama'] ?? ''));
+                if ($rawNm === '') continue;
+                $st = strtoupper(trim((string)($pk['status'] ?? 'HADIR')));
+                if (!in_array($st, SiagaKhususJadwalService::VALID_STATUS, true)) $st = 'HADIR';
+                $ket = trim((string)($pk['keterangan'] ?? ''));
+                $finalNm = $rawNm;
+                if (!empty($rosterCandidates)) {
+                    $m = SiagaKhususJadwalService::matchCanonicalPerson($rawNm, $rosterCandidates, $prefGrup);
+                    if ($m !== null) {
+                        $candNm = (string)$m['candidate']['nama'];
+                        if (mb_strtolower($candNm) !== mb_strtolower($rawNm)) {
+                            $matchedCount++;
+                        }
+                        $finalNm = $candNm;
+                    }
+                }
+                $key = mb_strtolower($finalNm);
+                if (isset($seen[$key])) {
+                    $idx = $seen[$key];
+                    if ($cleanKehadiran[$idx]['status'] === 'HADIR' && $st !== 'HADIR') {
+                        $cleanKehadiran[$idx]['status'] = $st;
+                        $cleanKehadiran[$idx]['keterangan'] = $ket;
+                        $cleanNama[$idx] = $ket !== '' ? "{$finalNm} ({$ket})" : $finalNm;
+                    }
+                    continue;
+                }
+                $seen[$key] = count($cleanKehadiran);
+                $cleanKehadiran[] = ['nama' => $finalNm, 'status' => $st, 'keterangan' => $st !== 'HADIR' ? $ket : ''];
+                $cleanNama[] = $st !== 'HADIR' && $ket !== '' ? "{$finalNm} ({$ket})" : $finalNm;
+            }
+            $parsed['personil_nama'] = $cleanNama;
+            $parsed['personil_kehadiran'] = $cleanKehadiran;
+            $parsed['personil_matched_count'] = $matchedCount;
+            return $parsed;
+        };
 
         if ($mode === 'ai') {
             self::checkAiRateLimit();
             if (session_status() === PHP_SESSION_ACTIVE) {
                 session_write_close();
             }
-            $aiRes = AiHelper::parseSiagaKhususWa($rawText, $poskos, $lockedPoskoId);
+            $aiRes = AiHelper::parseSiagaKhususWa($rawText, $poskos, $lockedPoskoId, $rosterHints);
+            $aiRes['parsed'] = $canonicalizeParsedPersonil((array)($aiRes['parsed'] ?? []));
+            $aiRes['personil_matched_count'] = (int)($aiRes['parsed']['personil_matched_count'] ?? 0);
             self::json($aiRes);
             return;
         }
@@ -191,11 +263,13 @@ class SiagaKhususApiController extends BaseApiController {
         if ($lockedPoskoId !== null && $lockedPoskoId > 0) {
             $parsed['matched_posko_id'] = $lockedPoskoId;
         }
+        $parsed = $canonicalizeParsedPersonil($parsed);
         self::json([
             'parsed' => $parsed,
             'engine' => 'regex',
             'provider_label' => 'Parser Lokal (Regex)',
             'model' => '',
+            'personil_matched_count' => (int)($parsed['personil_matched_count'] ?? 0),
             'notice' => '',
         ]);
     }
@@ -421,6 +495,87 @@ class SiagaKhususApiController extends BaseApiController {
         }
     }
 
+    private static function reconcileKehadiranAi(array $input): void {
+        self::requireAuth();
+        try {
+            $idPeriode = (int)($input['id_periode'] ?? 0);
+            $tanggal = trim((string)($input['tanggal'] ?? ''));
+            if ($idPeriode <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal)) {
+                self::error('Periode dan tanggal wajib valid.', 400);
+            }
+            if (class_exists('AiHelper') && AiHelper::isConfigured()) {
+                self::checkAiRateLimit();
+                if (session_status() === PHP_SESSION_ACTIVE) {
+                    session_write_close();
+                }
+            }
+            $res = SiagaKhususJadwalService::reconcileAttendanceWithAi($idPeriode, $tanggal);
+            self::json($res);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal merapikan & mencocokkan daftar hadir: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private static function addKehadiranPerson(array $input): void {
+        self::requireAuth();
+        try {
+            $idPeriode = (int)($input['id_periode'] ?? 0);
+            $tanggal = trim((string)($input['tanggal'] ?? ''));
+            if (is_array($input['items'] ?? null) && !empty($input['items'])) {
+                $res = SiagaKhususJadwalService::addManualAttendanceBulk($idPeriode, $tanggal, $input['items']);
+                if (class_exists('AuditHelper')) {
+                    AuditHelper::log(
+                        'SIAGA_KHUSUS_KEHADIRAN_ADD',
+                        "Menambah {$res['added_count']} personil daftar hadir tanggal {$tanggal}",
+                        'SiagaKhususKehadiran',
+                        $idPeriode . ':' . $tanggal
+                    );
+                }
+                self::json($res);
+                return;
+            }
+            $res = SiagaKhususJadwalService::addManualAttendancePerson($idPeriode, $tanggal, $input);
+            if (class_exists('AuditHelper')) {
+                AuditHelper::log(
+                    'SIAGA_KHUSUS_KEHADIRAN_ADD',
+                    "Menambah personil daftar hadir '{$res['added']}' (grup {$res['grup_hadir_no']}) tanggal {$tanggal}",
+                    'SiagaKhususKehadiran',
+                    $idPeriode . ':' . $tanggal
+                );
+            }
+            self::json($res);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal menambahkan personil daftar hadir: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private static function deleteKehadiranPersons(array $input): void {
+        self::requireAuth();
+        try {
+            $idPeriode = (int)($input['id_periode'] ?? 0);
+            $tanggal = trim((string)($input['tanggal'] ?? ''));
+            $items = is_array($input['items'] ?? null) ? $input['items'] : [];
+            $res = SiagaKhususJadwalService::deleteAttendanceEntries($idPeriode, $tanggal, $items);
+            if (class_exists('AuditHelper')) {
+                AuditHelper::log(
+                    'SIAGA_KHUSUS_KEHADIRAN_DELETE',
+                    "Menghapus {$res['deleted_count']} entri daftar hadir tanggal {$tanggal}",
+                    'SiagaKhususKehadiran',
+                    $idPeriode . ':' . $tanggal
+                );
+            }
+            self::json($res);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal menghapus personil daftar hadir: ' . $e->getMessage(), 500);
+        }
+    }
+
     private static function getJadwal(): void {
         self::requireAuth();
         $idPeriode = (int)($_GET['id_periode'] ?? 0);
@@ -428,20 +583,6 @@ class SiagaKhususApiController extends BaseApiController {
             self::error('Periode tidak valid.', 400);
         }
         self::json(SiagaKhususJadwalService::getJadwalMatrix($idPeriode));
-    }
-
-    private static function seedNataru(array $input): void {
-        self::requireAuth();
-        try {
-            $idPeriode = (int)($input['id_periode'] ?? 0);
-            $overwrite = !empty($input['overwrite']);
-            $res = SiagaKhususJadwalService::seedNataru2026Preset($idPeriode, $overwrite);
-            self::json($res);
-        } catch (InvalidArgumentException $e) {
-            self::error($e->getMessage(), 400);
-        } catch (Throwable $e) {
-            self::error('Gagal memuat preset jadwal: ' . $e->getMessage(), 500);
-        }
     }
 
     private static function saveRegu(array $input): void {

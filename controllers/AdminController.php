@@ -404,12 +404,15 @@ class AdminController extends BaseController {
 
             // F. Restore Basis Data dari SQL (.sql murni)
             if ($action === 'restore_sql') {
-                if (!empty($_FILES['backup_file']['name']) && $_FILES['backup_file']['error'] === UPLOAD_ERR_OK) {
-                    $ext = strtolower(pathinfo($_FILES['backup_file']['name'], PATHINFO_EXTENSION));
+                $uploadedSql = !empty($_FILES['sql_file']['name'])
+                    ? $_FILES['sql_file']
+                    : ($_FILES['backup_file'] ?? null);
+                if (is_array($uploadedSql) && !empty($uploadedSql['name']) && (int)($uploadedSql['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+                    $ext = strtolower(pathinfo($uploadedSql['name'], PATHINFO_EXTENSION));
                     if ($ext !== 'sql') {
                         $this->setFlash('error', 'Format berkas tidak valid! Hanya berkas dump database SQL (.sql) yang diizinkan untuk pemulihan.');
                     } else {
-                        $sqlContent = file_get_contents($_FILES['backup_file']['tmp_name']);
+                        $sqlContent = file_get_contents($uploadedSql['tmp_name']);
                         if ($sqlContent !== false && trim($sqlContent) !== '') {
                             try {
                                 BackupService::restoreFromSQL($sqlContent);

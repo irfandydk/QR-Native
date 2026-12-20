@@ -72,7 +72,9 @@ class SiagaKhususComposerService {
     }
 
     private static function normalizePersonName(string $raw): string {
-        $clean = (string)preg_replace('/\s*\([^)]+\)\s*$/u', '', trim($raw));
+        $clean = class_exists('SiagaKhususJadwalService')
+            ? SiagaKhususJadwalService::stripAcademicTitles($raw, false)
+            : (string)preg_replace('/\s*\([^)]+\)\s*$/u', '', trim($raw));
         $clean = (string)preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $clean);
         $clean = (string)preg_replace('/\s+/u', ' ', trim($clean));
         return mb_strtolower($clean);
@@ -792,12 +794,17 @@ class SiagaKhususComposerService {
                 $kStmt->execute([$opId]);
                 $s = 0; $md = 0; $dp = 0; $h = 0;
                 foreach ($kStmt->fetchAll(PDO::FETCH_ASSOC) as $kr) {
-                    $st = strtoupper((string)$kr['status_korban']);
+                    $st = strtoupper(trim((string)($kr['status_korban'] ?? '')));
                     $cnt = (int)$kr['jml'];
-                    if (str_contains($st, 'SELAMAT')) $s += $cnt;
-                    elseif (str_contains($st, 'MENINGGAL') || $st === 'MD') $md += $cnt;
-                    elseif (str_contains($st, 'HILANG') || $st === 'H') $h += $cnt;
-                    else $dp += $cnt;
+                    if ($st === 'S' || str_contains($st, 'SELAMAT')) {
+                        $s += $cnt;
+                    } elseif ($st === 'MD' || str_contains($st, 'MENINGGAL')) {
+                        $md += $cnt;
+                    } elseif ($st === 'H' || str_contains($st, 'HILANG')) {
+                        $h += $cnt;
+                    } else {
+                        $dp += $cnt;
+                    }
                 }
                 $jml = $s + $md + $dp + $h;
 

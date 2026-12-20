@@ -465,11 +465,13 @@ TXT;
     assertSk(
         $posKantor !== false && $posPos !== false && $posUnit !== false
         && $posKantor < $posPos && $posPos < $posUnit
-        && str_contains($waHad, 'Muhammad Abid Mujetahid (sakit)')
-        && str_contains($waHad, 'Jimat Gustiman (Cuti)')
+        && str_contains($waHad, 'Muhammad Abid Mujetahid❌ (sakit)')
+        && str_contains($waHad, 'Jimat Gustiman❌ (Cuti)')
+        && str_contains($waHad, '✅')
+        && !str_contains($waHad, '☑️')
         && str_contains($waHad, '*2. KN SAR Pacitan (ALFA, BRAVO, CHARLIE) :*')
         && str_contains($waHad, 'Demikian Sebagai Laporan, Terima Kasih.'),
-        'V2 #8: WA Rekap Kehadiran terkategorisasi (KANTOR/POS/UNIT) & merender status hadir/sakit/cuti'
+        'V2 #8: WA Rekap Kehadiran terkategorisasi (KANTOR/POS/UNIT) & merender status hadir ✅ / absen ❌ (keterangan)'
     );
 
     // 16. Impor Jadwal via applyImportedSchedule (#8)
@@ -1062,14 +1064,16 @@ TXT;
         && str_contains($waV8, '*Personil Team Echo (Bandara Haluoleo Kendari) :*')
         && !str_contains($waV8, 'Team Tim ')
         && !str_contains($waV8, 'Team Tambahan')
-        && str_contains($waV8, 'Dewi Sartika (Kom)☑️')
-        && str_contains($waV8, 'Jimat Gustiman, A.Md (Cuti)')
+        && str_contains($waV8, 'Dewi Sartika (Kom)✅')
+        && str_contains($waV8, 'Jimat Gustiman❌ (Cuti)')
+        && !str_contains($waV8, 'A.Md')
         && substr_count($waV8, 'Jimat Gustiman') === 1
-        && str_contains($waV8, 'abd rahim☑️')
-        && !str_contains($waV8, '•☑️')
+        && str_contains($waV8, 'abd rahim✅')
+        && !str_contains($waV8, '•✅')
+        && !str_contains($waV8, '☑️')
         && str_contains($waV8, '*1. Pos SAR Kolaka dan ABK RB 307*')
         && str_contains($waV8, '*1. Unit Siaga SAR Muna*'),
-        'V8 #1: Tanpa preset jadwal, WA Daftar Hadir tetap terkelompok KANTOR/POS/UNIT tanpa duplikat & bersih bullet'
+        'V8 #1: Tanpa preset jadwal, WA Daftar Hadir tetap terkelompok KANTOR/POS/UNIT tanpa duplikat, tanpa gelar & bersih bullet'
     );
 
     // Pastikan syncAttendanceFromLaporan memetakan grup_hadir_no sesuai posko (bukan selalu 1)
@@ -1119,6 +1123,621 @@ TXT;
     $docV9Rm = SiagaKhususComposerService::resolveDocument($idPerNoRegu, $tglV8);
     $bagDV9Rm = array_values(array_filter($docV9Rm['bagian_d'] ?? [], static fn($d) => ($d['path'] ?? '') === $sharedPath));
     assertSk(count($bagDV9Rm) === 1, 'V9 #3: manageLaporanDokumentasi remove hanya melepas dari posko target');
+
+    // --- V10: Validasi status korban 'S', strip gelar WA, anti-duplikat & fuzzy matching, rekonsiliasi & kontrak view ---
+    // 10.1 Status korban 'S' pada Bagian C dokumen Siaga SAR Khusus
+    $tglV10 = '2026-12-20';
+    $db->prepare("INSERT INTO Operasi (
+            nama_operasi, jenis_kejadian, nama_pelapor, hubungan_pelapor, no_telp_pelapor,
+            waktu_kejadian, waktu_lapor, waktu_berangkat, tim_berangkat, eta_tiba,
+            lokasi_kejadian, koordinat, jarak, eta_lokasi, kronologi, jumlah_pob,
+            unsur_terlibat, alut_palsar, faktor_penghambat, cuaca, gelombang, angin,
+            waktu_selesai, status, full_text_wa
+        ) VALUES (
+            'OPS UJI KORBAN SELAMAT', 'Kecelakaan Kapal', 'Pelapor Uji', 'Keluarga', '081200000000',
+            ?, ?, ?, 'Tim Rescue', ?,
+            'Perairan Test', '03 58 00 S - 122 30 00 E', '10 NM', '30 Menit', 'Kronologi uji', 7,
+            'Basarnas', 'RIB', 'Nihil', 'Cerah', 'Tenang', 'Tenang',
+            ?, 'CLOSED', 'WA Uji'
+        )")
+        ->execute([$tglV10 . ' 08:00:00', $tglV10 . ' 08:30:00', $tglV10 . ' 08:45:00', $tglV10 . ' 09:15:00', $tglV10 . ' 16:00:00']);
+    $opsTestId = (int)$db->lastInsertId();
+    $insK = $db->prepare("INSERT INTO Korban (id_operasi, nama_korban, umur, jk, alamat, status_korban) VALUES (?, ?, '30 Thn', 'Laki-laki', 'Kendari', ?)");
+    foreach ([['K1', 'S'], ['K2', 'S'], ['K3', 'S'], ['K4', 'S'], ['K5', 'MD'], ['K6', 'H'], ['K7', 'DP']] as $kv) {
+        $insK->execute([$opsTestId, $kv[0], $kv[1]]);
+    }
+    $docV10 = SiagaKhususComposerService::resolveDocument($idPeriode, $tglV10);
+    $foundOpV10 = null;
+    foreach ($docV10['bagian_c'] ?? [] as $grpC) {
+        foreach ($grpC['items'] ?? [] as $opC) {
+            if ((int)$opC['id_operasi'] === $opsTestId) {
+                $foundOpV10 = $opC;
+                break 2;
+            }
+        }
+    }
+    assertSk(
+        $foundOpV10 !== null
+        && (int)$foundOpV10['korban']['s'] === 4
+        && (int)$foundOpV10['korban']['md'] === 1
+        && (int)$foundOpV10['korban']['h'] === 1
+        && (int)$foundOpV10['korban']['dp'] === 1
+        && (int)$foundOpV10['korban']['jml'] === 7,
+        'V10 #1: Bagian C memetakan kode status korban S/MD/H/DP dengan benar (4 selamat tidak masuk DP)'
+    );
+
+    // 10.2 stripAcademicTitles menghapus gelar tanpa merusak inisial atau peran (Kom)/(Korlap)
+    assertSk(
+        SiagaKhususJadwalService::stripAcademicTitles('Taufan pradana Putra S.I.P.,M.A.P') === 'Taufan pradana Putra'
+        && SiagaKhususJadwalService::stripAcademicTitles('M. Histi Abu Umar, S.ST.Pi., M.I.Kom.') === 'M. Histi Abu Umar'
+        && SiagaKhususJadwalService::stripAcademicTitles('Rivaldi Iskandar A.Md Kep') === 'Rivaldi Iskandar'
+        && SiagaKhususJadwalService::stripAcademicTitles('Erni Kadir Amk') === 'Erni Kadir'
+        && SiagaKhususJadwalService::stripAcademicTitles('Zaenal Abidin S.I.P(Kom)') === 'Zaenal Abidin (Kom)'
+        && SiagaKhususJadwalService::stripAcademicTitles('Basrano S.E., M.A.P (Korlap)') === 'Basrano (Korlap)'
+        && SiagaKhususJadwalService::stripAcademicTitles('Makmur N.') === 'Makmur N.'
+        && SiagaKhususJadwalService::stripAcademicTitles('Fahreza M') === 'Fahreza M'
+        && SiagaKhususJadwalService::stripAcademicTitles('M. Hafiz P') === 'M. Hafiz P'
+        && SiagaKhususJadwalService::stripAcademicTitles('L.M. Syaiful Manafi.S') === 'L.M. Syaiful Manafi.S'
+        && SiagaKhususJadwalService::stripAcademicTitles('Uzi Sampe A., S.E.') === 'Uzi Sampe A.',
+        'V10 #2: stripAcademicTitles menghapus gelar Indonesia & mempertahankan inisial serta peran (Kom)/(Korlap)'
+    );
+
+    // 10.3 Pencocokan cerdas fuzzy/typo/nomor/karakter tak terlihat ke roster Nataru + non-collision
+    $rosterV10 = SiagaKhususJadwalService::buildRosterCandidates($idPeriode, $tglV10);
+    $matchCases = [
+        '1.Taufan pradana putra' => 'Taufan Pradana P, S.I.P., M.A.P',
+        '5.erlangga derrisyawan' => 'Erlangga Derisyawan',
+        '7.idul rahman' => 'Muh. Idul Rahman',
+        "8. \u{2060}Muh. Ridwa" => 'Muhammad Ridwan',
+        'Abdul Altief' => 'Abdul Latief',
+        'Dewi Sartika' => 'Sartika Dewi, S.I.P',
+        '3.bambang' => 'Bambang Supriyanto, S.I.P',
+        'Manarva' => 'Man Arfa',
+        'Irfandi' => 'Irfandy Dwi Kusuma',
+        'Sutoro' => 'Sutoro Jodi Indarto',
+        'Rehan Ciptadi' => 'Rehan Ciptahadi',
+    ];
+    $allMatchedOk = true;
+    foreach ($matchCases as $rawIn => $expectedCanon) {
+        $m = SiagaKhususJadwalService::matchCanonicalPerson($rawIn, $rosterV10, 1);
+        $got = $m ? (string)$m['candidate']['nama'] : 'NULL';
+        if ($got !== $expectedCanon) {
+            echo "  [DEBUG] Match gagal: '{$rawIn}' => '{$got}' (harapan: '{$expectedCanon}')\n";
+            $allMatchedOk = false;
+        }
+    }
+    $falsePosRizal = SiagaKhususJadwalService::matchCanonicalPerson('Muh. Rizal', $rosterV10, 2);
+    $mFirmanSip = SiagaKhususJadwalService::matchCanonicalPerson('Firman, S.I.P', $rosterV10, 1);
+    $mFirmanSsos = SiagaKhususJadwalService::matchCanonicalPerson('Firman, S.Sos', $rosterV10, 1);
+    assertSk(
+        $allMatchedOk
+        && $falsePosRizal === null
+        && ($mFirmanSip['candidate']['nama'] ?? '') === 'Firman, S.I.P'
+        && ($mFirmanSsos['candidate']['nama'] ?? '') === 'Firman, S.Sos',
+        'V10 #3: matchCanonicalPerson cocokkan nama bernomor/typo/terbalik tanpa salah gabung Muh. Rizal atau Firman berbeda'
+    );
+
+    // 10.4 Anti-duplikat & rekonsiliasi DB (simulasi baris kotor langsung di DB)
+    $insRaw = $db->prepare("INSERT INTO SiagaKhususKehadiran (id_periode, tanggal, id_regu, grup_hadir_no, nama_personil, status, keterangan, is_included) VALUES (?, ?, NULL, 1, ?, ?, ?, 1)");
+    $insRaw->execute([$idPeriode, $tglV10, '5.erlangga derrisyawan', 'SAKIT', 'demam']);
+    $insRaw->execute([$idPeriode, $tglV10, 'Erlangga Derisyawan', 'HADIR', '']);
+    $insRaw->execute([$idPeriode, $tglV10, "8. \u{2060}Muh. Ridwa", 'HADIR', '']);
+    $insRaw->execute([$idPeriode, $tglV10, 'Muhammad Ridwan', 'CUTI', 'Cuti']);
+    $recRes = SiagaKhususJadwalService::reconcileAttendanceWithAi($idPeriode, $tglV10);
+    $waRec = (string)($recRes['wa_kehadiran'] ?? '');
+    assertSk(
+        $recRes['merged_count'] >= 2
+        && substr_count($waRec, 'Erlangga Derisyawan') === 1
+        && str_contains($waRec, 'Erlangga Derisyawan❌ (demam)')
+        && substr_count($waRec, 'Muhammad Ridwan') === 1
+        && str_contains($waRec, 'Muhammad Ridwan❌ (Cuti)')
+        && !str_contains($waRec, 'S.I.P')
+        && !str_contains($waRec, 'M.A.P'),
+        'V10 #4: reconcileAttendanceWithAi menggabungkan baris duplikat DB & mempertahankan status absen tanpa gelar di WA'
+    );
+
+    // 10.5 Kontrak view: Dokumentasi SaasDataTable & Siaga Khusus List + Ringkasan A-C
+    $dokView = (string)file_get_contents(ROOT_DIR . '/views/dokumentasi/index.php');
+    $skView = (string)file_get_contents(ROOT_DIR . '/views/siaga_khusus/index.php');
+    $skTabDok = (string)file_get_contents(ROOT_DIR . '/views/siaga_khusus/partials/tab_dokumentasi.php');
+    $skJs = (string)file_get_contents(ROOT_DIR . '/assets/js/pages/siaga_khusus.js');
+    assertSk(
+        str_contains($dokView, 'data-sdt-root')
+        && str_contains($dokView, 'id="dokArchiveTable"')
+        && str_contains($dokView, '<span>Tanggal</span>')
+        && str_contains($dokView, '<span>Nama</span>')
+        && str_contains($dokView, '<span>Kategori</span>')
+        && str_contains($dokView, "AuthHelper::canDelete('dokumentasi')"),
+        'V10 #5: views/dokumentasi/index.php memakai SaasDataTable dengan kolom Tanggal/Nama/Kategori/Aksi'
+    );
+    assertSk(
+        str_contains($skView, 'Ringkasan Dokumen A&ndash;C')
+        && !str_contains($skView, 'skRingkasanDokWrap')
+        && !str_contains($skView, 'btnSkSeedNataru')
+        && str_contains($skView, 'id="btnSkReconcileAttendance"')
+        && str_contains($skTabDok, 'divide-y')
+        && !str_contains($skTabDok, 'lg:grid-cols-3')
+        && str_contains($skJs, 'sk-dok-card-preview')
+        && str_contains($skJs, 'sk-dok-card-edit')
+        && str_contains($skJs, 'sk-dok-card-rm')
+        && str_contains($skJs, 'download='),
+        'V10 #6: Siaga Khusus Ringkasan A-C tanpa blok D, tombol Rapikan AI, & Tab Dokumentasi tampilan List (Lihat/Edit/Unduh/Hapus)'
+    );
+
+    // --- V11: Report-First Attendance + Schedule-as-Reference Audit ---
+    $tglV11 = '2026-12-20';
+    $idPerV11 = SiagaKhususModel::savePeriode([
+        'nama_periode' => 'Uji Report-First Nataru',
+        'tanggal_mulai' => '2026-12-18',
+        'tanggal_selesai' => '2027-01-04',
+        'tanggal_puncak' => '2026-12-25',
+    ], 'test_user');
+    SiagaKhususModel::seedDefaultPoskos($idPerV11);
+    SiagaKhususJadwalService::seedNataru2026Preset($idPerV11, true);
+    $poskosV11 = SiagaKhususModel::getPoskos($idPerV11, true);
+    $pkV11 = static function (string $kw) use ($poskosV11): int {
+        foreach ($poskosV11 as $pk) {
+            if (stripos((string)$pk['nama_unit_wa'], $kw) !== false) return (int)$pk['id_posko'];
+        }
+        return 0;
+    };
+    $idKpp11 = $pkV11('KANTOR PENCARIAN');
+    $idPac11 = $pkV11('PACITAN');
+    $idKol11 = $pkV11('KOLAKA');
+    $idMun11 = $pkV11('Muna');
+
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerV11, 'id_posko' => $idKpp11, 'tanggal' => $tglV11, 'shift_ke' => 1,
+        'shift_label' => 'Shift Bravo', 'tempat' => 'Pelabuhan Wawonii', 'personil_regu' => 'Regu Bravo',
+        'personil_nama' => ['Basrano S.E., M.A.P', 'Abdul Rahman'],
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerV11, 'id_posko' => $idKpp11, 'tanggal' => $tglV11, 'shift_ke' => 2,
+        'shift_label' => 'Shift Charlie', 'tempat' => 'Bandara Haluoleo', 'personil_regu' => 'Shift Charlie',
+        'personil_nama' => ['Taufan pradana Putra S.I.P.,M.A.P', 'Aris Daeng', 'Irfandy Dwi Kusuma'],
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerV11, 'id_posko' => $idKpp11, 'tanggal' => $tglV11, 'shift_ke' => 3,
+        'shift_label' => 'Tim Drone', 'tempat' => 'Amolenggo', 'personil_regu' => 'Tim Drone',
+        'personil_nama' => ['Irfandi'],
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerV11, 'id_posko' => $idPac11, 'tanggal' => $tglV11, 'shift_ke' => 1,
+        'shift_label' => 'Shift 1', 'tempat' => 'Pelabuhan Nusantara', 'personil_regu' => 'ALFA, DELTA, ECHO',
+        'personil_nama' => ['Abd. Rahman', 'La Ode Muh. Syaeful M', 'Jems Samosir'],
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerV11, 'id_posko' => $idKol11, 'tanggal' => $tglV11, 'shift_ke' => 1,
+        'shift_label' => 'Shift 1', 'tempat' => 'ASDP Kolaka', 'personil_regu' => 'Regu Alpha dan Bravo',
+        'personil_nama' => ['Osing K'],
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerV11, 'id_posko' => $idMun11, 'tanggal' => $tglV11, 'shift_ke' => 1,
+        'shift_label' => 'Shift 1', 'tempat' => 'Pelabuhan Raha', 'personil_regu' => 'Alfa, Bravo',
+        'personil_nama' => ['Isradjiman S'],
+    ], 'test_user');
+
+    $da11 = SiagaKhususJadwalService::getDailyAttendance($idPerV11, $tglV11);
+    $wa11 = SiagaKhususJadwalService::formatWaKehadiran(SiagaKhususModel::getPeriodeById($idPerV11), $tglV11, $da11);
+    $byName11 = [];
+    foreach ($da11['groups'] as $g11) {
+        foreach ($g11['items'] as $it11) {
+            $byName11[(int)$g11['grup_hadir_no'] . '|' . $it11['nama']] = $it11;
+        }
+    }
+    $refByName11 = [];
+    foreach (($da11['schedule_reference']['groups'] ?? []) as $rg11) {
+        foreach ($rg11['items'] as $ri11) {
+            $refByName11[$ri11['nama_regu'] . '|' . $ri11['nama']] = $ri11;
+        }
+    }
+    assertSk(
+        ($da11['source_mode'] ?? '') === 'laporan'
+        && isset($byName11['1|Laode Abd Rahman'])
+        && ($byName11['1|Laode Abd Rahman']['jadwal_status'] ?? '') === 'SESUAI_JADWAL'
+        && isset($byName11['2|Abdul Rahman'])
+        && ($byName11['2|Abdul Rahman']['jadwal_status'] ?? '') === 'SESUAI_JADWAL'
+        && isset($byName11['2|L.M. Syaiful Manafi.S'])
+        && ($byName11['2|L.M. Syaiful Manafi.S']['jadwal_status'] ?? '') === 'SESUAI_JADWAL'
+        && isset($byName11['3|Osing Kertarajasa'])
+        && ($byName11['3|Osing Kertarajasa']['jadwal_status'] ?? '') === 'SESUAI_JADWAL'
+        && isset($byName11['7|Israjidman Sumala'])
+        && ($byName11['7|Israjidman Sumala']['jadwal_status'] ?? '') === 'PENGGANTI'
+        && isset($byName11['2|Jems Samosir'])
+        && ($byName11['2|Jems Samosir']['jadwal_status'] ?? '') === 'LINTAS_SATUAN'
+        && isset($byName11['1|Aris Daeng'])
+        && ($byName11['1|Aris Daeng']['jadwal_status'] ?? '') === 'PENGGANTI'
+        && substr_count($wa11, 'Irfandy Dwi Kusuma') === 1
+        && !isset($byName11['1|Soerajab, S.T'])
+        && ($refByName11['ALFA|Soerajab, S.T']['check_status'] ?? '') === 'BELUM_TERCATAT'
+        && str_contains($wa11, 'Soerajab❌')
+        && !str_contains($wa11, 'S.I.P')
+        && !str_contains($wa11, 'M.A.P'),
+        'V11 #1: Report-first memakai laporan shift, jadwal sebagai acuan (SESUAI/LINTAS/PENGGANTI/BELUM_TERCATAT), zero duplikat, tampil ❌ di WA & tanpa gelar WA'
+    );
+    assertSk(
+        str_contains($skView, 'id="skAttSourceBadge"')
+        && str_contains($skView, 'id="skScheduleRefContainer"')
+        && str_contains($skView, 'id="btnSkJumpScheduleRef"')
+        && str_contains($skJs, 'renderScheduleReference'),
+        'V11 #2: UI Tab Daftar Hadir memuat badge sumber, counter audit jadwal, dan panel acuan jadwal'
+    );
+
+    // --- V12: Tambah Personil Manual (Pengawas/Terlewat), Single & Bulk Delete, UI Modal WA & Filter Regu ---
+    // 12.1 Tambah Pengawas roster (Iwan Gunawan, S.E), Pengawas non-roster (Budi Santoso), dan personil Grup 1 terlewat (Soerajab, S.T)
+    $addIwan = SiagaKhususJadwalService::addManualAttendancePerson($idPerV11, $tglV11, [
+        'grup_hadir_no' => 0,
+        'nama' => 'Iwan Gunawan, S.E',
+        'peran' => 'Pengawas',
+        'status' => 'HADIR',
+    ]);
+    $addBudi = SiagaKhususJadwalService::addManualAttendancePerson($idPerV11, $tglV11, [
+        'grup_hadir_no' => 0,
+        'nama' => 'Budi Santoso, S.T',
+        'peran' => 'Pengawas',
+        'status' => 'HADIR',
+    ]);
+    $addSoer = SiagaKhususJadwalService::addManualAttendancePerson($idPerV11, $tglV11, [
+        'grup_hadir_no' => 1,
+        'nama' => 'Soerajab',
+        'peran' => 'Korlap',
+        'status' => 'HADIR',
+    ]);
+
+    $dupRejected = false;
+    try {
+        SiagaKhususJadwalService::addManualAttendancePerson($idPerV11, $tglV11, [
+            'grup_hadir_no' => 0,
+            'nama' => 'Iwan Gunawan',
+            'status' => 'HADIR',
+        ]);
+    } catch (InvalidArgumentException) {
+        $dupRejected = true;
+    }
+
+    // Pastikan bertahan setelah saveAttendanceBulk (simulasi klik "Simpan Kehadiran" dari UI)
+    $bulkPayload12 = [];
+    foreach (($addSoer['kehadiran']['groups'] ?? []) as $g12) {
+        foreach ((array)($g12['items'] ?? []) as $it12) {
+            $bulkPayload12[] = [
+                'grup_hadir_no' => (int)$g12['grup_hadir_no'],
+                'id_regu' => $it12['id_regu'] ?? null,
+                'nama' => (string)$it12['nama'],
+                'raw_nama_db' => (string)($it12['raw_nama_db'] ?? ''),
+                'from_manual' => !empty($it12['from_manual']),
+                'status' => (string)$it12['status'],
+                'keterangan' => (string)($it12['keterangan'] ?? ''),
+                'is_included' => !empty($it12['is_included']),
+            ];
+        }
+    }
+    SiagaKhususJadwalService::saveAttendanceBulk($idPerV11, $tglV11, $bulkPayload12);
+    $da12After = SiagaKhususJadwalService::getDailyAttendance($idPerV11, $tglV11);
+    $wa12After = SiagaKhususJadwalService::formatWaKehadiran(SiagaKhususModel::getPeriodeById($idPerV11), $tglV11, $da12After);
+    $found12 = [];
+    foreach (($da12After['groups'] ?? []) as $g12) {
+        foreach ((array)($g12['items'] ?? []) as $it12) {
+            $found12[(int)$g12['grup_hadir_no'] . '|' . $it12['nama']] = $it12;
+        }
+    }
+    assertSk(
+        $dupRejected
+        && isset($found12['0|Iwan Gunawan, S.E'])
+        && isset($found12['0|Budi Santoso, S.T'])
+        && isset($found12['1|Soerajab, S.T'])
+        && str_contains($wa12After, 'Iwan Gunawan✅ (Pengawas)')
+        && str_contains($wa12After, 'Budi Santoso✅ (Pengawas)')
+        && str_contains($wa12After, 'Soerajab✅')
+        && !str_contains($wa12After, 'S.E')
+        && !str_contains($wa12After, 'S.T'),
+        'V12 #1: addManualAttendancePerson tambah Pengawas roster/non-roster & personil terlewat, tolak duplikat, tahan Simpan Kehadiran & tanpa gelar WA'
+    );
+
+    // 12.2 Single delete & bulk delete (hapus dari SiagaKhususKehadiran sekaligus SiagaKhususLaporan.personil_nama_json)
+    // Tambah timeline/alut pada Shift Bravo agar terverifikasi tidak ikut berubah saat personil dihapus
+    $lapBravo = null;
+    foreach (SiagaKhususModel::getLaporanByTanggal($idPerV11, $tglV11) as $lr12) {
+        if ((int)$lr12['id_posko'] === $idKpp11 && (int)$lr12['shift_ke'] === 1) {
+            $lapBravo = $lr12;
+            break;
+        }
+    }
+    $lapBravoId = (int)($lapBravo['id_laporan'] ?? 0);
+    $db->prepare('UPDATE SiagaKhususLaporan SET timeline_json = ?, alut_json = ? WHERE id_laporan = ?')
+        ->execute([
+            json_encode([['jam' => '08.00', 'uraian' => 'Apel kesiapan']]),
+            json_encode([['nama' => 'Rescue Car', 'jumlah' => 1, 'satuan' => 'Unit']]),
+            $lapBravoId,
+        ]);
+
+    // Single delete Pengawas non-roster (Budi Santoso)
+    $delOne = SiagaKhususJadwalService::deleteAttendanceEntries($idPerV11, $tglV11, [
+        [
+            'grup_hadir_no' => 0,
+            'nama' => 'Budi Santoso, S.T',
+            'raw_nama_db' => (string)($found12['0|Budi Santoso, S.T']['raw_nama_db'] ?? ''),
+        ],
+    ]);
+    // Bulk delete: Laode Abd Rahman (dari laporan shift Bravo) + Soerajab, S.T (manual Grup 1)
+    $delBulk = SiagaKhususJadwalService::deleteAttendanceEntries($idPerV11, $tglV11, [
+        ['grup_hadir_no' => 1, 'nama' => 'Laode Abd Rahman', 'raw_nama_db' => ''],
+        ['grup_hadir_no' => 1, 'nama' => 'Soerajab, S.T', 'raw_nama_db' => (string)($found12['1|Soerajab, S.T']['raw_nama_db'] ?? '')],
+    ]);
+    $wa12Del = (string)($delBulk['wa_kehadiran'] ?? '');
+    $lapBravoAfter = SiagaKhususModel::getLaporanById($lapBravoId);
+    assertSk(
+        (int)($delOne['deleted_count'] ?? 0) >= 1
+        && (int)($delBulk['deleted_count'] ?? 0) >= 2
+        && !str_contains($wa12Del, 'Budi Santoso')
+        && str_contains($wa12Del, 'Laode Abd Rahman❌')
+        && !str_contains($wa12Del, 'Laode Abd Rahman✅')
+        && str_contains($wa12Del, 'Soerajab❌')
+        && !str_contains($wa12Del, 'Soerajab✅')
+        && str_contains($wa12Del, 'Basrano✅')
+        && str_contains($wa12Del, 'Iwan Gunawan✅ (Pengawas)')
+        && count((array)($lapBravoAfter['timeline'] ?? [])) === 1
+        && count((array)($lapBravoAfter['alut'] ?? [])) === 1
+        && count((array)($lapBravoAfter['personil_nama'] ?? [])) === 1,
+        'V12 #2: deleteAttendanceEntries (satuan & bulk) menghapus dari Kehadiran + personil_nama_json tanpa merusak timeline/alut shift'
+    );
+
+    // 12.3 Kontrak UI Modal WA Kehadiran, Filter Regu (non-mutasi), Tambah/Delete/Bulk Delete & Tailwind CSS
+    $twCss = (string)file_get_contents(ROOT_DIR . '/assets/css/tailwind.css');
+    assertSk(
+        str_contains($skView, 'id="btnSkOpenWaKehadiranModal"')
+        && str_contains($skView, 'id="skModalWaKehadiran"')
+        && str_contains($skView, 'id="skWaKehadiranPre"')
+        && str_contains($skView, 'id="btnSkCopyWaKehadiran"')
+        && str_contains($skView, 'id="btnSkAddPersonil"')
+        && str_contains($skView, 'id="skModalAddPersonil"')
+        && str_contains($skView, 'id="skAttBulkBar"')
+        && str_contains($skView, 'id="btnSkBulkDeleteAtt"')
+        && str_contains($skView, 'id="skAttCategoryFilterBar"')
+        && str_contains($skView, 'id="skAttSearchInput"')
+        && str_contains($skJs, 'sk-btn-filter-regu')
+        && !str_contains($skJs, 'sk-btn-toggle-regu')
+        && str_contains($twCss, 'lg\\:col-span-8')
+        && str_contains($twCss, 'bg-emerald-500\\/15')
+        && str_contains($twCss, 'border-amber-500\\/40'),
+        'V12 #3: Kontrak UI Modal WA Kehadiran, filter regu non-mutasi, Tambah/Delete/Bulk Delete & utilitas Tailwind terkompilasi'
+    );
+
+    // 12.4 Batch Add Multiple (addManualAttendanceBulk) + Kontrak Dropdown Satuan & Multiple Checklist
+    $bulkAddRes = SiagaKhususJadwalService::addManualAttendanceBulk($idPerV11, $tglV11, [
+        ['grup_hadir_no' => 0, 'nama' => 'Asmar, S.Sos', 'peran' => 'Pengawas', 'status' => 'HADIR'],
+        ['grup_hadir_no' => 0, 'nama' => 'Wahyudi, A.Md', 'peran' => 'Pilot Drone', 'status' => 'HADIR'],
+        ['grup_hadir_no' => 0, 'nama' => 'Iwan Gunawan, S.E', 'peran' => 'Pengawas', 'status' => 'HADIR'], // duplikat, harus dilewati aman
+    ]);
+    $wa12BulkAdd = (string)($bulkAddRes['wa_kehadiran'] ?? '');
+    assertSk(
+        (int)($bulkAddRes['added_count'] ?? 0) === 2
+        && count((array)($bulkAddRes['skipped_duplicates'] ?? [])) === 1
+        && str_contains($wa12BulkAdd, 'Asmar✅ (Pengawas)')
+        && str_contains($wa12BulkAdd, 'Wahyudi✅ (Pilot Drone)')
+        && !str_contains($wa12BulkAdd, 'S.Sos')
+        && !str_contains($wa12BulkAdd, 'A.Md')
+        && str_contains($skView, 'id="skAttUnitFilter"')
+        && str_contains($skView, 'id="skAddAttSelectAll"')
+        && str_contains($skView, 'id="btnSkAddClearChecked"')
+        && str_contains($skJs, 'sk-add-sched-cb')
+        && str_contains($skJs, 'id="skRefBulkBar"')
+        && str_contains($skJs, 'id="btnSkRefBulkAdd"')
+        && str_contains($skJs, 'sk-ref-sel')
+        && str_contains($skJs, 'sk-ref-sel-all'),
+        'V12 #4: addManualAttendanceBulk tambah multiple + lewati duplikat, dropdown satuan & multiple checklist UI/Acuan Jadwal'
+    );
+
+    // 12.5 Reproduksi bug live: Pengawas (Amiruddin, Syaiful, Iwan, Asmar) + Humas/Drone (Wahyudi)
+    // tidak boleh hilang/tertabrak dengan Aswar Anas (Grup 2) atau Amirudin (Grup 7) saat Simpan Kehadiran,
+    // dan status/toggle WA Pengawas wajib tercermin akurat pada teks WA.
+    $idPerV125 = SiagaKhususModel::savePeriode([
+        'nama_periode' => 'Uji Bug Pengawas Live',
+        'tanggal_mulai' => '2026-12-18',
+        'tanggal_selesai' => '2027-01-04',
+        'tanggal_puncak' => '2026-12-25',
+    ], 'test_user');
+    SiagaKhususModel::seedDefaultPoskos($idPerV125);
+    SiagaKhususJadwalService::seedNataru2026Preset($idPerV125, true);
+    $poskos125 = SiagaKhususModel::getPoskos($idPerV125, true);
+    $pk125 = static function (string $kw) use ($poskos125): int {
+        foreach ($poskos125 as $pk) {
+            if (stripos((string)$pk['nama_unit_wa'], $kw) !== false) return (int)$pk['id_posko'];
+        }
+        return 0;
+    };
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerV125, 'id_posko' => $pk125('PACITAN'), 'tanggal' => '2026-12-20', 'shift_ke' => 1,
+        'shift_label' => 'Shift 1', 'tempat' => 'Pelabuhan Nusantara', 'personil_regu' => 'ALFA, DELTA',
+        'personil_nama' => ['Aswar Anas', 'Heriyanto Patabang'],
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerV125, 'id_posko' => $pk125('Muna'), 'tanggal' => '2026-12-20', 'shift_ke' => 1,
+        'shift_label' => 'Shift 1', 'tempat' => 'Pelabuhan Raha', 'personil_regu' => 'Alfa',
+        'personil_nama' => ['Amirudin', 'Ld. Muh. Bohari'],
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerV125, 'id_posko' => $pk125('KANTOR PENCARIAN'), 'tanggal' => '2026-12-20', 'shift_ke' => 1,
+        'shift_label' => 'Shift Hotel', 'tempat' => 'Pelabuhan Amolengo', 'personil_regu' => 'Regu Hotel',
+        'personil_nama' => ['Irham Herman', 'Muh. Aris, S.H'],
+    ], 'test_user');
+
+    $bulk125 = SiagaKhususJadwalService::addManualAttendanceBulk($idPerV125, '2026-12-20', [
+        ['grup_hadir_no' => 0, 'nama' => 'Amiruddin, A.S., S.Sos', 'peran' => 'Kepala Kantor / Pengawas', 'status' => 'HADIR'],
+        ['grup_hadir_no' => 0, 'nama' => 'Syaiful Wijanarta, S.E', 'peran' => 'Kasi Operasi & Siaga', 'status' => 'HADIR'],
+        ['grup_hadir_no' => 0, 'nama' => 'Iwan Gunawan, S.E', 'peran' => 'Pengawas', 'status' => 'HADIR'],
+        ['grup_hadir_no' => 0, 'nama' => 'Asmar, S.Sos', 'peran' => 'Pengawas', 'status' => 'HADIR'],
+        ['grup_hadir_no' => 0, 'nama' => 'Wahyudi, A.Md', 'peran' => 'Humas', 'status' => 'HADIR'],
+    ]);
+
+    // Simulasi klik Simpan Kehadiran dari UI (termasuk preserve_group: true)
+    $saveItems125 = [];
+    foreach (($bulk125['kehadiran']['groups'] ?? []) as $g125) {
+        foreach ((array)($g125['items'] ?? []) as $it125) {
+            $saveItems125[] = [
+                'grup_hadir_no' => (int)$g125['grup_hadir_no'],
+                'id_regu' => $it125['id_regu'] ?? null,
+                'nama' => (string)$it125['nama'],
+                'raw_nama_db' => (string)($it125['raw_nama_db'] ?? ''),
+                'from_manual' => !empty($it125['from_manual']),
+                'preserve_group' => true,
+                'status' => (string)$it125['status'],
+                'keterangan' => (string)($it125['keterangan'] ?? ''),
+                'is_included' => !empty($it125['is_included']),
+            ];
+        }
+    }
+    SiagaKhususJadwalService::saveAttendanceBulk($idPerV125, '2026-12-20', $saveItems125);
+    $da125 = SiagaKhususJadwalService::getDailyAttendance($idPerV125, '2026-12-20');
+    $wa125 = SiagaKhususJadwalService::formatWaKehadiran(SiagaKhususModel::getPeriodeById($idPerV125), '2026-12-20', $da125);
+    $map125 = [];
+    foreach (($da125['groups'] ?? []) as $g125) {
+        foreach ((array)($g125['items'] ?? []) as $it125) {
+            $map125[(int)$g125['grup_hadir_no'] . '|' . $it125['nama']] = $it125;
+        }
+    }
+
+    // Ubah status Syaiful -> DINAS_LUAR & matikan is_included Iwan Gunawan
+    foreach ($saveItems125 as &$si) {
+        if ($si['grup_hadir_no'] === 0 && str_contains($si['nama'], 'Syaiful Wijanarta')) {
+            $si['status'] = 'DINAS_LUAR';
+            $si['keterangan'] = 'DL Jakarta';
+        }
+        if ($si['grup_hadir_no'] === 0 && str_contains($si['nama'], 'Iwan Gunawan')) {
+            $si['is_included'] = false;
+        }
+    }
+    unset($si);
+    SiagaKhususJadwalService::saveAttendanceBulk($idPerV125, '2026-12-20', $saveItems125);
+    $da125b = SiagaKhususJadwalService::getDailyAttendance($idPerV125, '2026-12-20');
+    $wa125b = SiagaKhususJadwalService::formatWaKehadiran(SiagaKhususModel::getPeriodeById($idPerV125), '2026-12-20', $da125b);
+
+    assertSk(
+        (int)($bulk125['added_count'] ?? 0) === 5
+        && isset($map125['0|Amiruddin, A.S., S.Sos'])
+        && isset($map125['0|Syaiful Wijanarta, S.E'])
+        && isset($map125['0|Iwan Gunawan, S.E'])
+        && isset($map125['0|Asmar, S.Sos'])
+        && isset($map125['0|Wahyudi, A.Md'])
+        && isset($map125['1|Muh. Aris, S.H'])
+        && isset($map125['2|Aswar Anas'])
+        && isset($map125['7|Amirudin'])
+        && str_contains($wa125, 'Amiruddin, A.S.✅ (Kepala Kantor / Pengawas)')
+        && str_contains($wa125, 'Syaiful Wijanarta✅ (Kasi Operasi & Siaga)')
+        && str_contains($wa125, 'Iwan Gunawan✅ (Pengawas)')
+        && str_contains($wa125, 'Asmar✅ (Pengawas)')
+        && str_contains($wa125, '*Humas & Pilot Drone :*')
+        && str_contains($wa125, 'Wahyudi✅')
+        && str_contains($wa125, 'Aswar Anas✅')
+        && str_contains($wa125, 'Amirudin✅')
+        && str_contains($wa125b, 'Syaiful Wijanarta❌ (DL Jakarta)')
+        && !str_contains($wa125b, 'Iwan Gunawan')
+        && str_contains($skView, 'id="skAddAttLoadingBanner"')
+        && str_contains($skJs, 'setButtonLoading')
+        && str_contains($skJs, 'preserve_group: true'),
+        'V12 #5: Pengawas & Humas/Drone tahan Simpan Kehadiran tanpa tabrakan Aswar/Amirudin, WA sinkron status/toggle, & indikator loading aktif'
+    );
+
+    // 12.6 Verifikasi 4 koreksi: WA ✅ / ❌ (keterangan), BELUM_TERCATAT tampil ❌ tanpa header ganda, hapus toggle WA, & ikon aksi Lihat/Edit/Hapus/Unduh
+    $idPerV126 = SiagaKhususModel::savePeriode([
+        'nama_periode' => 'Uji WA Belum Tercatat',
+        'tanggal_mulai' => '2026-12-18',
+        'tanggal_selesai' => '2027-01-04',
+        'tanggal_puncak' => '2026-12-25',
+    ], 'test_user');
+    SiagaKhususModel::seedDefaultPoskos($idPerV126);
+    SiagaKhususJadwalService::seedNataru2026Preset($idPerV126, true);
+    $poskos126 = SiagaKhususModel::getPoskos($idPerV126, true);
+    $pk126 = static function (string $kw) use ($poskos126): int {
+        foreach ($poskos126 as $pk) {
+            if (stripos((string)$pk['nama_unit_wa'], $kw) !== false) return (int)$pk['id_posko'];
+        }
+        return 0;
+    };
+    // Input laporan shift parsial hanya untuk Regu Echo (sisakan anggota Echo & seluruh regu Alfa belum tercatat)
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerV126, 'id_posko' => $pk126('KANTOR PENCARIAN'), 'tanggal' => '2026-12-20', 'shift_ke' => 1,
+        'shift_label' => 'Regu Echo', 'tempat' => 'Pelabuhan Torobulu', 'personil_regu' => 'Regu Echo',
+        'personil_nama' => ['Sarlan'],
+    ], 'test_user');
+    $da126 = SiagaKhususJadwalService::getDailyAttendance($idPerV126, '2026-12-20');
+    $wa126 = SiagaKhususJadwalService::formatWaKehadiran(SiagaKhususModel::getPeriodeById($idPerV126), '2026-12-20', $da126);
+    $echoHeaderCount = substr_count($wa126, '*Personil Team Echo');
+    $alfaMissing = false;
+    $echoMissingCount = 0;
+    $grup2to7Missing = null;
+    foreach (($da126['schedule_reference']['groups'] ?? []) as $rg126) {
+        $rgNo = (int)($rg126['grup_hadir_no'] ?? 0);
+        foreach ((array)($rg126['items'] ?? []) as $ri126) {
+            if (($ri126['check_status'] ?? '') !== 'BELUM_TERCATAT') continue;
+            $rNmClean = SiagaKhususJadwalService::stripAcademicTitles((string)$ri126['nama'], true);
+            if ($rgNo === 1 && strtoupper((string)($ri126['nama_regu'] ?? '')) === 'ALFA') {
+                $alfaMissing = str_contains($wa126, $rNmClean . '❌');
+            }
+            if ($rgNo === 1 && strtoupper((string)($ri126['nama_regu'] ?? '')) === 'ECHO') {
+                if (str_contains($wa126, $rNmClean . '❌')) {
+                    $echoMissingCount++;
+                }
+            }
+            if ($rgNo >= 2 && $grup2to7Missing === null) {
+                $grup2to7Missing = $rNmClean;
+            }
+        }
+    }
+    $dokViewFresh = (string)file_get_contents(ROOT_DIR . '/views/dokumentasi/index.php');
+    $cleanedWaTest = SiagaKhususJadwalService::cleanDisplayName('1. Amiruddin✅ ❌');
+    assertSk(
+        !str_contains($wa126, '☑️')
+        && $echoHeaderCount === 1
+        && str_contains($wa126, 'Sarlan✅')
+        && str_contains($wa126, 'Amiruddin, A.S.❌ (Kepala Kantor / Pengawas)')
+        && str_contains($wa126, 'Syaiful Wijanarta❌ (Kasi Operasi & Siaga)')
+        && str_contains($wa126, 'Asmar❌ (Pengawas)')
+        && $alfaMissing
+        && $echoMissingCount >= 1
+        && $grup2to7Missing !== null
+        && str_contains($wa126, $grup2to7Missing . '❌')
+        && substr_count($wa126, 'Kepala Kantor Pencarian dan Pertolongan Kelas A Kendari') === 0
+        && substr_count($wa126, 'Kasi Operasi dan Siaga KPP Kendari') === 0
+        && $cleanedWaTest === 'Amiruddin'
+        && !str_contains($skView, 'skp-wa-toggle')
+        && !str_contains($skJs, 'skp-wa-toggle')
+        && !str_contains($skJs, 'sk-att-inc')
+        && str_contains($skJs, 'EYE_SVG')
+        && str_contains($skJs, 'EDIT_SVG')
+        && str_contains($skJs, 'DOWNLOAD_SVG')
+        && str_contains($skJs, 'TRASH_SVG')
+        && str_contains($skJs, '${EYE_SVG}<span>Lihat</span>')
+        && str_contains($skJs, '${EDIT_SVG}<span>Edit</span>')
+        && str_contains($skJs, '${DOWNLOAD_SVG}<span>Unduh</span>')
+        && str_contains($skJs, '${TRASH_SVG}<span>Hapus</span>')
+        && str_contains($skView, 'sk-btn-edit-shift inline-flex items-center gap-1')
+        && str_contains($dokViewFresh, '<span>Lihat</span>')
+        && str_contains($dokViewFresh, '<span>Edit</span>')
+        && str_contains($dokViewFresh, '<span>Unduh</span>'),
+        'V12 #6: WA tampilkan BELUM_TERCATAT (Grup 0, 1 gabung team tanpa duplikat header, & Grup 2-7) dengan ❌, ikon ✅/❌, toggle WA terhapus, & ikon SVG Lihat/Edit/Hapus/Unduh aktif'
+    );
+
+    // 12.7 Deduplikasi token nama regu header Grup non-1 & prefix fonetik gabungan kata (Muh. Wira Hadi <-> Muh. Wirahadi Putra B)
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPerV126, 'id_posko' => $pk126('PACITAN'), 'tanggal' => '2026-12-19', 'shift_ke' => 1,
+        'shift_label' => 'Shift 1', 'tempat' => 'Pelabuhan Nusantara', 'personil_regu' => 'ALFA, BRAVO, DELTA',
+        'personil_nama' => ['Heriyanto Patabang', 'Muh. Wirahadi Putra B'],
+    ], 'test_user');
+    $da127 = SiagaKhususJadwalService::getDailyAttendance($idPerV126, '2026-12-19');
+    $wa127 = SiagaKhususJadwalService::formatWaKehadiran(SiagaKhususModel::getPeriodeById($idPerV126), '2026-12-19', $da127);
+    $mWira = SiagaKhususJadwalService::matchCanonicalPerson('Muh. Wira Hadi', [['nama' => 'Muh. Wirahadi Putra B', 'grup_hadir_no' => 2]], 2);
+    $mRizAlfi = SiagaKhususJadwalService::matchCanonicalPerson('Muh. Rizal', [['nama' => 'Muh. Rizal Alfi', 'grup_hadir_no' => 2]], 2);
+    $mRizRidwan = SiagaKhususJadwalService::matchCanonicalPerson('Muh. Rizal', [['nama' => 'Muh. Ridwan', 'grup_hadir_no' => 2]], 2);
+    assertSk(
+        str_contains($wa127, '*2. KN SAR Pacitan (ALFA, BRAVO, DELTA) :*')
+        && !str_contains($wa127, 'BRAVO, DELTA, BRAVO')
+        && str_contains($wa127, 'Muh. Wira Hadi✅')
+        && !str_contains($wa127, 'Muh. Wira Hadi❌')
+        && $mWira !== null && ($mWira['method'] ?? '') === 'phonetic'
+        && ($mRizAlfi['method'] ?? '') !== 'phonetic'
+        && $mRizRidwan === null,
+        'V12 #7: Header Grup non-1 deduplikasi token regu koma & prefix fonetik cocokkan "Muh. Wira Hadi" <-> "Muh. Wirahadi Putra B" tanpa memicu single-sig-token'
+    );
 } finally {
     if ($initialSqlDump !== '') {
         try {

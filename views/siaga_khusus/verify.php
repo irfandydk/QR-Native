@@ -58,7 +58,7 @@ $borderTop = $isTerbit ? 'bg-emerald-600' : 'bg-amber-500';
                     </div>
                     <div class="py-2 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
                         <dt class="text-slate-500 dark:text-slate-400">Versi / Status</dt>
-                        <dd class="sm:col-span-2 font-mono font-bold text-slate-900 dark:text-slate-100">v<?= (int)($versi['versi'] ?? 0) ?> &bull; <?= e((string)($versi['status'] ?? '-')) ?></dd>
+                        <dd class="sm:col-span-2 font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">v<?= (int)($versi['versi'] ?? 0) ?> &bull; <?= e((string)($versi['status'] ?? '-')) ?></dd>
                     </div>
                     <div class="py-2 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
                         <dt class="text-slate-500 dark:text-slate-400">Token Verifikasi</dt>
@@ -66,7 +66,7 @@ $borderTop = $isTerbit ? 'bg-emerald-600' : 'bg-amber-500';
                     </div>
                     <div class="py-2 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
                         <dt class="text-slate-500 dark:text-slate-400">Waktu Terbit</dt>
-                        <dd class="sm:col-span-2 text-slate-900 dark:text-slate-100"><?= e((string)($versi['issued_at'] ?? '-')) ?> WITA</dd>
+                        <dd class="sm:col-span-2 tabular-nums text-slate-900 dark:text-slate-100"><?= e((string)($versi['issued_at'] ?? '-')) ?> WITA</dd>
                     </div>
                     <div class="py-2 last:pb-0 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
                         <dt class="text-slate-500 dark:text-slate-400">Sidik Jari (SHA-256)</dt>
@@ -76,8 +76,9 @@ $borderTop = $isTerbit ? 'bg-emerald-600' : 'bg-amber-500';
             </div>
 
             <div class="flex flex-wrap items-center gap-3">
-                <a href="<?= e($publicUrl) ?>" class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-sm font-bold shadow-sm transition">
-                    Buka Dokumen Resmi (PDF/Cetak)
+                <a href="<?= e($publicUrl) ?>" class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-sm font-bold shadow-sm transition no-underline">
+                    <svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z"/></svg>
+                    <span>Buka Dokumen Resmi (PDF/Cetak)</span>
                 </a>
                 <?php if (!$isTerbit && !empty($latestUrl)): ?>
                     <a href="<?= e($latestUrl) ?>" class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold shadow-sm transition">

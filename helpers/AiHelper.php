@@ -892,10 +892,14 @@ INSTRUCTION;
         ];
     }
 
+    public static function isConfigured(): bool {
+        return !empty(self::resolvePlan());
+    }
+
     /**
      * Smart Parse AI untuk laporan WA Siaga SAR Khusus (Gemini/DeepSeek + fallback regex otomatis).
      */
-    public static function parseSiagaKhususWa(string $rawText, array $poskos = [], ?int $lockedPoskoId = null): array {
+    public static function parseSiagaKhususWa(string $rawText, array $poskos = [], ?int $lockedPoskoId = null, array $rosterHints = []): array {
         $regexParsed = SiagaKhususWaParserService::parse($rawText, $poskos);
         if ($lockedPoskoId !== null && $lockedPoskoId > 0) {
             $regexParsed['matched_posko_id'] = $lockedPoskoId;
@@ -934,8 +938,17 @@ INSTRUCTION;
             . '"update_mode":"pelabuhan","update":{"kedatangan_pesawat":"","kedatangan_penumpang":"","keberangkatan_pesawat":"","keberangkatan_penumpang":"","extra_pesawat":"","extra_penumpang":"","narasi":"","kapal":[{"nama":"","status":"Berangkat","jam":"","rute":"","naik":"","turun":"","lanjut":"","kendaraan":""}],"catatan":""},'
             . '"alut":[{"nama":"","jumlah":1,"satuan":"Unit"}],"cuaca":"Cerah","hasil_kegiatan":"","kondisi_kesehatan":"Personil PAM dalam keadaan baik dan sehat."}';
 
+        $rosterHintsClean = array_values(array_unique(array_filter(array_map(
+            static fn($nm): string => trim((string)$nm),
+            $rosterHints
+        ))));
+        if (!empty($rosterHintsClean)) {
+            $sysPrompt .= "\n6. Gunakan daftar referensi nama personil jadwal siaga (roster) untuk mencocokkan nama yang kurang lengkap, disingkat, bernomor, atau typo ke ejaan kanonik paling tepat di roster, dan JANGAN ada nama personil dobel.";
+        }
+
         $userPrompt = "Daftar Posko Resmi:\n" . json_encode($poskoCatalog, JSON_UNESCAPED_UNICODE)
             . "\nlocked_posko_id: " . ($lockedPoskoId && $lockedPoskoId > 0 ? $lockedPoskoId : 'null')
+            . (!empty($rosterHintsClean) ? "\nReferensi Nama Personil Roster:\n" . json_encode(array_slice($rosterHintsClean, 0, 200), JSON_UNESCAPED_UNICODE) : '')
             . "\n\nTeks WA:\n" . $rawText;
 
         $aiRes = self::callConfiguredAi($sysPrompt, $userPrompt, $plan);
@@ -986,6 +999,114 @@ INSTRUCTION;
             'engine' => 'ai',
             'provider_label' => (string)($aiRes['provider_label'] ?? 'AI'),
             'model' => (string)($aiRes['model'] ?? ''),
+            'notice' => !empty($aiRes['used_fallback']) ? 'Menggunakan API Key AI cadangan.' : '',
+        ];
+    }
+
+    /**
+     * Rekonsiliasi nama personil yang belum cocok / ambigu / typo terhadap daftar nama roster jadwal siaga via AI.
+     *
+     * @param array<int, string> $unmatchedNames
+     * @param array<int, string> $rosterCandidates
+     * @return array{ai_used: bool, provider_label: string, model: string, matches: array<int, array{input: string, canonical: ?string, confidence: string, reason: string}>, notice: string}
+     */
+    public static function reconcileSiagaKhususNames(array $unmatchedNames, array $rosterCandidates): array {
+        $inputs = array_values(array_unique(array_filter(array_map(
+            static fn($v): string => trim((string)$v),
+            $unmatchedNames
+        ))));
+        $candidates = array_values(array_unique(array_filter(array_map(
+            static fn($v): string => trim((string)$v),
+            $rosterCandidates
+        ))));
+
+        if (empty($inputs) || empty($candidates)) {
+            return [
+                'ai_used' => false,
+                'provider_label' => '',
+                'model' => '',
+                'matches' => [],
+                'notice' => '',
+            ];
+        }
+
+        $plan = self::resolvePlan();
+        if (empty($plan)) {
+            return [
+                'ai_used' => false,
+                'provider_label' => '',
+                'model' => '',
+                'matches' => [],
+                'notice' => 'API Key AI belum dikonfigurasi; menggunakan pencocokan lokal.',
+            ];
+        }
+
+        $sysPrompt = "Anda adalah asisten rekonsiliasi daftar hadir Siaga SAR Khusus Basarnas KPP Kelas A Kendari. "
+            . "Cocokkan setiap nama input yang belum rapi (mungkin kurang lengkap, disingkat, typo, gelar akademik berbeda, atau urutan nama terbalik) "
+            . "dengan SATU nama kanonik dari daftar roster resmi jika memang orang yang sama.\n"
+            . "ATURAN WAJIB:\n"
+            . "1. Nilai \"canonical\" HARUS persis sama (karakter demi karakter) dengan salah satu entri di daftar roster resmi, atau null bila tidak ada yang cocok.\n"
+            . "2. Jangan mengarang nama baru. Jangan memaksa cocok jika hanya sama kata umum seperti 'Muh.', 'Muhammad', 'Abdul', 'La Ode', atau 'Rahman'.\n"
+            . "3. Jika nama benar-benar personil pengganti/tambahan di luar roster, isi canonical: null.\n"
+            . "4. Balas JSON MURNI tanpa markdown:\n"
+            . '{"matches":[{"input":"...","canonical":"...|null","confidence":"high|medium|low","reason":"ringkas"}]}';
+
+        $userPrompt = "Daftar Roster Resmi:\n" . json_encode(array_slice($candidates, 0, 250), JSON_UNESCAPED_UNICODE)
+            . "\n\nDaftar Nama Input untuk Dicocokkan:\n" . json_encode(array_slice($inputs, 0, 120), JSON_UNESCAPED_UNICODE);
+
+        $aiRes = self::callConfiguredAi($sysPrompt, $userPrompt, $plan);
+        if (!$aiRes || empty($aiRes['text'])) {
+            return [
+                'ai_used' => false,
+                'provider_label' => '',
+                'model' => '',
+                'matches' => [],
+                'notice' => 'Layanan AI tidak merespons; hanya pencocokan lokal yang diterapkan.',
+            ];
+        }
+
+        $clean = (string)preg_replace('/<think>.*?<\/think>\s*/is', '', (string)$aiRes['text']);
+        $clean = trim((string)preg_replace('/^```(?:json)?\s*|\s*```$/im', '', $clean));
+        $decoded = json_decode($clean, true);
+        if (!is_array($decoded) && preg_match('/\{[\s\S]*\}/', $clean, $jm)) {
+            $decoded = json_decode($jm[0], true);
+        }
+        $rows = is_array($decoded['matches'] ?? null) ? $decoded['matches'] : [];
+        $allowedMap = [];
+        foreach ($candidates as $c) {
+            $allowedMap[mb_strtolower($c)] = $c;
+        }
+
+        $matches = [];
+        foreach ($rows as $row) {
+            if (!is_array($row)) continue;
+            $inp = trim((string)($row['input'] ?? ''));
+            if ($inp === '') continue;
+            $rawCanon = $row['canonical'] ?? null;
+            $canon = null;
+            if (is_string($rawCanon)) {
+                $k = mb_strtolower(trim($rawCanon));
+                if ($k !== '' && isset($allowedMap[$k])) {
+                    $canon = $allowedMap[$k];
+                }
+            }
+            $conf = strtolower(trim((string)($row['confidence'] ?? 'low')));
+            if (!in_array($conf, ['high', 'medium', 'low'], true)) {
+                $conf = 'low';
+            }
+            $matches[] = [
+                'input' => $inp,
+                'canonical' => $canon,
+                'confidence' => $conf,
+                'reason' => trim((string)($row['reason'] ?? '')),
+            ];
+        }
+
+        return [
+            'ai_used' => true,
+            'provider_label' => (string)($aiRes['provider_label'] ?? 'AI'),
+            'model' => (string)($aiRes['model'] ?? ''),
+            'matches' => $matches,
             'notice' => !empty($aiRes['used_fallback']) ? 'Menggunakan API Key AI cadangan.' : '',
         ];
     }

@@ -182,14 +182,19 @@ class SiagaKhususWaParserService {
         }
 
         // Parse Personil & Regu (beserta status kehadiran seperti sakit/cuti/izin/dl)
+        $seenPersonil = [];
         foreach ($buckets['personil'] as $ln) {
-            $cleaned = trim(str_replace(['☑️', '✅', '✓', '☑'], '', $ln));
+            $cleaned = (string)(preg_replace('/[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}\x{FE0E}\x{FE0F}\x{FEFF}]/u', '', $ln) ?? $ln);
+            $cleaned = str_replace("\xC2\xA0", ' ', $cleaned);
+            $cleaned = trim(str_replace(['☑️', '✅', '✓', '☑', '✔️'], '', $cleaned));
             if (preg_match('/Jumlah\s+tim\s*\d*\s*:\s*\*?([^*]+)\*?/iu', $cleaned, $m)) {
                 $result['personil_regu'] = trim($m[1]);
                 continue;
             }
-            if (preg_match('/^[-\x{2022}]\s*(.+)$/u', $cleaned, $m)) {
-                $rawNm = trim($m[1]);
+            if (preg_match('/^(?:[\-\x{2022}•▪▫◦●○]+\s*|\d+\s*[\.\)\-:]\s*)(.+)$/u', $cleaned, $m)) {
+                $rawNm = class_exists('SiagaKhususJadwalService')
+                    ? SiagaKhususJadwalService::cleanDisplayName($m[1])
+                    : trim($m[1]);
                 if ($rawNm === '' || preg_match('/^(?:Kepala|Kasi)\b/i', $rawNm)) {
                     continue;
                 }
@@ -197,24 +202,45 @@ class SiagaKhususWaParserService {
                 $ket = '';
                 $nm = $rawNm;
                 if (preg_match('/^(.*?)\s*\(([^)]+)\)\s*$/u', $rawNm, $sm)) {
-                    $nm = trim($sm[1]);
                     $note = strtolower(trim($sm[2]));
-                    $ket = trim($sm[2]);
-                    if (str_contains($note, 'sakit')) $status = 'SAKIT';
-                    elseif (str_contains($note, 'cuti')) $status = 'CUTI';
-                    elseif (str_contains($note, 'izin') || str_contains($note, 'ijin')) $status = 'IZIN';
-                    elseif (str_contains($note, 'dinas') || $note === 'dl') $status = 'DINAS_LUAR';
-                    elseif (str_contains($note, 'tk') || str_contains($note, 'alpha') || str_contains($note, 'tidak hadir')) $status = 'TIDAK_HADIR';
-                    else $status = 'HADIR';
+                    $matchedStatus = null;
+                    if (str_contains($note, 'sakit')) $matchedStatus = 'SAKIT';
+                    elseif (str_contains($note, 'cuti')) $matchedStatus = 'CUTI';
+                    elseif (str_contains($note, 'izin') || str_contains($note, 'ijin')) $matchedStatus = 'IZIN';
+                    elseif (str_contains($note, 'dinas') || $note === 'dl') $matchedStatus = 'DINAS_LUAR';
+                    elseif (str_contains($note, 'tk') || str_contains($note, 'alpha') || str_contains($note, 'tidak hadir')) $matchedStatus = 'TIDAK_HADIR';
+                    if ($matchedStatus !== null) {
+                        $nm = trim($sm[1]);
+                        $ket = trim($sm[2]);
+                        $status = $matchedStatus;
+                    }
                 }
-                if ($nm !== '') {
-                    $result['personil_nama'][] = $status !== 'HADIR' ? "{$nm} ({$ket})" : $nm;
-                    $result['personil_kehadiran'][] = [
-                        'nama' => $nm,
-                        'status' => $status,
-                        'keterangan' => $status !== 'HADIR' ? $ket : '',
-                    ];
+                if ($nm === '') {
+                    continue;
                 }
+                $dedupKey = mb_strtolower($nm);
+                if (class_exists('SiagaKhususJadwalService')) {
+                    $prof = SiagaKhususJadwalService::normalizeNameProfile($nm);
+                    if ($prof['compact'] !== '') {
+                        $dedupKey = $prof['phonetic_compact'] ?: $prof['compact'];
+                    }
+                }
+                if (isset($seenPersonil[$dedupKey])) {
+                    $prevIdx = $seenPersonil[$dedupKey];
+                    if ($result['personil_kehadiran'][$prevIdx]['status'] === 'HADIR' && $status !== 'HADIR') {
+                        $result['personil_kehadiran'][$prevIdx]['status'] = $status;
+                        $result['personil_kehadiran'][$prevIdx]['keterangan'] = $ket;
+                        $result['personil_nama'][$prevIdx] = "{$nm} ({$ket})";
+                    }
+                    continue;
+                }
+                $seenPersonil[$dedupKey] = count($result['personil_kehadiran']);
+                $result['personil_nama'][] = $status !== 'HADIR' ? "{$nm} ({$ket})" : $nm;
+                $result['personil_kehadiran'][] = [
+                    'nama' => $nm,
+                    'status' => $status,
+                    'keterangan' => $status !== 'HADIR' ? $ket : '',
+                ];
             }
         }
 
