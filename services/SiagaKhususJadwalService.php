@@ -3474,12 +3474,26 @@ class SiagaKhususJadwalService {
                 ]);
                 $reguSaved++;
 
-                foreach ((array)($r['jadwal'] ?? []) as $jw) {
-                    $tgl = trim((string)($jw['tanggal'] ?? ''));
-                    $kode = strtoupper(trim((string)($jw['kode_tugas'] ?? 'SK')));
-                    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl)) continue;
-                    $insJadwal->execute([$idPeriode, $idRegu, $tgl, $kode ?: 'SK', self::resolveLokasiKode($kode ?: 'SK')]);
-                    $jadwalSaved++;
+                $rawJadwal = $r['jadwal'] ?? [];
+                if (is_array($rawJadwal)) {
+                    if (array_is_list($rawJadwal)) {
+                        foreach ($rawJadwal as $jw) {
+                            if (!is_array($jw)) continue;
+                            $tgl = trim((string)($jw['tanggal'] ?? ''));
+                            $kode = strtoupper(trim((string)($jw['kode_tugas'] ?? 'SK')));
+                            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl)) continue;
+                            $insJadwal->execute([$idPeriode, $idRegu, $tgl, $kode ?: 'SK', self::resolveLokasiKode($kode ?: 'SK')]);
+                            $jadwalSaved++;
+                        }
+                    } else {
+                        foreach ($rawJadwal as $tglKey => $kodeVal) {
+                            $tgl = trim((string)$tglKey);
+                            $kode = strtoupper(trim((string)$kodeVal));
+                            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl) || in_array($kode, ['', '-', 'OFF', 'LIBUR', 'L'], true)) continue;
+                            $insJadwal->execute([$idPeriode, $idRegu, $tgl, $kode, self::resolveLokasiKode($kode)]);
+                            $jadwalSaved++;
+                        }
+                    }
                 }
             }
             $db->commit();

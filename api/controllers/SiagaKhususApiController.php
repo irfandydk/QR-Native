@@ -103,6 +103,10 @@ class SiagaKhususApiController extends BaseApiController {
             self::importJadwalAi($input);
             return true;
         }
+        if ($path === '/siaga-khusus/jadwal/apply-import' && $method === 'POST') {
+            self::applyImportedJadwal($input);
+            return true;
+        }
         return false;
     }
 
@@ -631,27 +635,40 @@ class SiagaKhususApiController extends BaseApiController {
             if ($idPeriode <= 0) {
                 throw new InvalidArgumentException('Periode tidak valid.');
             }
+            $periode = SiagaKhususModel::getPeriodeById($idPeriode);
+            if (!$periode) {
+                throw new InvalidArgumentException('Periode tidak ditemukan.');
+            }
             $rawText = trim((string)($input['raw_text'] ?? ($_POST['raw_text'] ?? '')));
             $apply = !empty($input['apply'] ?? ($_POST['apply'] ?? false));
             $replace = !empty($input['replace'] ?? ($_POST['replace'] ?? false));
 
             $pdfBytes = null;
-            if (isset($_FILES['file']) && is_array($_FILES['file']) && (int)($_FILES['file']['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
-                $size = (int)($_FILES['file']['size'] ?? 0);
-                if ($size <= 0 || $size > 10 * 1024 * 1024) {
-                    throw new InvalidArgumentException('Ukuran berkas PDF jadwal maksimal 10 MB.');
+            if (isset($_FILES['file']) && is_array($_FILES['file'])) {
+                $errCode = (int)($_FILES['file']['error'] ?? UPLOAD_ERR_NO_FILE);
+                if ($errCode === UPLOAD_ERR_INI_SIZE || $errCode === UPLOAD_ERR_FORM_SIZE) {
+                    throw new InvalidArgumentException('Ukuran berkas PDF melebihi batas unggahan server.');
                 }
-                $tmp = (string)$_FILES['file']['tmp_name'];
-                $finfo = new finfo(FILEINFO_MIME_TYPE);
-                $mime = (string)$finfo->file($tmp);
-                if ($mime !== 'application/pdf') {
-                    throw new InvalidArgumentException('Berkas jadwal harus berformat PDF.');
+                if ($errCode !== UPLOAD_ERR_OK && $errCode !== UPLOAD_ERR_NO_FILE) {
+                    throw new InvalidArgumentException('Berkas PDF gagal diunggah ke server (kode error ' . $errCode . ').');
                 }
-                $pdfBytes = (string)file_get_contents($tmp);
+                if ($errCode === UPLOAD_ERR_OK) {
+                    $size = (int)($_FILES['file']['size'] ?? 0);
+                    if ($size <= 0 || $size > 10 * 1024 * 1024) {
+                        throw new InvalidArgumentException('Ukuran berkas PDF jadwal maksimal 10 MB.');
+                    }
+                    $tmp = (string)$_FILES['file']['tmp_name'];
+                    $finfo = new finfo(FILEINFO_MIME_TYPE);
+                    $mime = (string)$finfo->file($tmp);
+                    if ($mime !== 'application/pdf') {
+                        throw new InvalidArgumentException('Berkas jadwal harus berformat PDF.');
+                    }
+                    $pdfBytes = (string)file_get_contents($tmp);
+                }
             }
 
             $poskos = SiagaKhususModel::getPoskos($idPeriode, false);
-            $aiRes = AiHelper::parseSiagaKhususJadwal($rawText, $pdfBytes, $poskos);
+            $aiRes = AiHelper::parseSiagaKhususJadwal($rawText, $pdfBytes, $poskos, $periode);
             if (empty($aiRes['success'])) {
                 self::error((string)($aiRes['error'] ?? 'Gagal mengekstrak jadwal dengan AI.'), 422);
             }
@@ -669,6 +686,30 @@ class SiagaKhususApiController extends BaseApiController {
             self::error($e->getMessage(), 400);
         } catch (Throwable $e) {
             self::error('Gagal mengimpor jadwal via AI: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private static function applyImportedJadwal(array $input): void {
+        self::requireAuth();
+        try {
+            $idPeriode = (int)($input['id_periode'] ?? 0);
+            if ($idPeriode <= 0) {
+                throw new InvalidArgumentException('Periode tidak valid.');
+            }
+            if (!SiagaKhususModel::getPeriodeById($idPeriode)) {
+                throw new InvalidArgumentException('Periode tidak ditemukan.');
+            }
+            $parsed = is_array($input['parsed'] ?? null) ? $input['parsed'] : [];
+            $replace = !empty($input['replace']);
+            $applied = SiagaKhususJadwalService::applyImportedSchedule($idPeriode, $parsed, $replace);
+            self::json([
+                'applied' => $applied,
+                'matrix' => SiagaKhususJadwalService::getJadwalMatrix($idPeriode),
+            ]);
+        } catch (InvalidArgumentException $e) {
+            self::error($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            self::error('Gagal menerapkan jadwal hasil impor: ' . $e->getMessage(), 500);
         }
     }
 

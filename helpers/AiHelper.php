@@ -628,7 +628,8 @@ INSTRUCTION;
     /**
      * Eksekusi urutan rencana provider (Default terlebih dahulu, lalu fallback otomatis bila diaktifkan).
      */
-    private static function callConfiguredAi(string $systemInstruction, string $userPrompt, array $plan): ?array {
+    private static function callConfiguredAi(string $systemInstruction, string $userPrompt, array $plan, array $options = []): ?array {
+        $timeout = isset($options['timeout']) ? max(5, (int)$options['timeout']) : 20;
         foreach ($plan as $idx => $entry) {
             $provider = strtolower((string)($entry['provider'] ?? ''));
             $apiKey = (string)($entry['api_key'] ?? '');
@@ -637,7 +638,7 @@ INSTRUCTION;
                 continue;
             }
 
-            $res = self::dispatchSingleProvider($provider, $apiKey, $model, $systemInstruction, $userPrompt, 20);
+            $res = self::dispatchSingleProvider($provider, $apiKey, $model, $systemInstruction, $userPrompt, $timeout, $options);
             if (!empty($res['ok']) && !empty($res['text'])) {
                 return [
                     'text' => (string)$res['text'],
@@ -667,13 +668,14 @@ INSTRUCTION;
         string $model,
         string $systemInstruction,
         string $userPrompt,
-        int $timeout
+        int $timeout,
+        array $options = []
     ): array {
         if ($provider === 'deepseek') {
-            return self::callDeepSeekApi($apiKey, $model, $systemInstruction, $userPrompt, $timeout);
+            return self::callDeepSeekApi($apiKey, $model, $systemInstruction, $userPrompt, $timeout, $options);
         }
         if ($provider === 'gemini') {
-            return self::callGeminiApi($apiKey, $model, $systemInstruction, $userPrompt, $timeout);
+            return self::callGeminiApi($apiKey, $model, $systemInstruction, $userPrompt, $timeout, $options);
         }
         return ['ok' => false, 'error' => "Provider '{$provider}' tidak dikenali."];
     }
@@ -686,19 +688,29 @@ INSTRUCTION;
         string $modelName,
         string $systemInstruction,
         string $userPrompt,
-        int $timeout = 20
+        int $timeout = 20,
+        array $options = []
     ): array {
         $modelName = trim($modelName) !== '' ? trim($modelName) : 'gemini-3.8-flash';
         $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($modelName) . ':generateContent';
 
+        $lowerModel = strtolower($modelName);
+        $maxOut = isset($options['max_output_tokens']) ? max(256, (int)$options['max_output_tokens']) : 4096;
+        if (str_starts_with($lowerModel, 'gemini-2.0-') && $maxOut > 8192) {
+            $maxOut = 8192;
+        }
+        $temp = isset($options['temperature']) ? (float)$options['temperature'] : 0.25;
+
         $generationConfig = [
-            'temperature' => 0.25,
+            'temperature' => $temp,
             'topP' => 0.85,
-            'maxOutputTokens' => 4096,
+            'maxOutputTokens' => $maxOut,
         ];
+        if (!empty($options['response_mime_type'])) {
+            $generationConfig['responseMimeType'] = (string)$options['response_mime_type'];
+        }
 
         // Konfigurasi thinking aman per seri Gemini (hindari HTTP 400 pada 2.5-pro, 2.0-*, dan gemma-*)
-        $lowerModel = strtolower($modelName);
         if (str_starts_with($lowerModel, 'gemini-2.5-flash')) {
             $generationConfig['thinkingConfig'] = ['thinkingBudget' => 0];
         } elseif (str_starts_with($lowerModel, 'gemini-3.') || str_starts_with($lowerModel, 'gemini-3-') || str_starts_with($lowerModel, 'gemini-4-')) {
@@ -757,10 +769,15 @@ INSTRUCTION;
         string $modelName,
         string $systemInstruction,
         string $userPrompt,
-        int $timeout = 20
+        int $timeout = 20,
+        array $options = []
     ): array {
         $modelName = trim($modelName) !== '' ? trim($modelName) : 'deepseek-chat';
         $url = 'https://api.deepseek.com/chat/completions';
+
+        $maxTokens = isset($options['deepseek_max_tokens']) ? max(256, (int)$options['deepseek_max_tokens']) : 2048;
+        $temp = isset($options['temperature']) ? (float)$options['temperature'] : 0.25;
+        $isReasoner = str_contains(strtolower($modelName), 'reasoner');
 
         $payload = [
             'model' => $modelName,
@@ -768,14 +785,17 @@ INSTRUCTION;
                 ['role' => 'system', 'content' => $systemInstruction],
                 ['role' => 'user', 'content' => $userPrompt],
             ],
-            'max_tokens' => 2048,
+            'max_tokens' => $maxTokens,
             'stream' => false,
         ];
 
         // Model reasoner (R1) dapat menolak/mengabaikan temperature & top_p
-        if (!str_contains(strtolower($modelName), 'reasoner')) {
-            $payload['temperature'] = 0.25;
+        if (!$isReasoner) {
+            $payload['temperature'] = $temp;
             $payload['top_p'] = 0.85;
+            if (($options['response_mime_type'] ?? '') === 'application/json') {
+                $payload['response_format'] = ['type' => 'json_object'];
+            }
         }
 
         $headers = [
@@ -1112,82 +1132,317 @@ INSTRUCTION;
     }
 
     /**
+     * Ekstrak teks dari PDF memakai pdftotext (jika ada) atau fallback Ghostscript (gs -sDEVICE=txtwrite).
+     */
+    public static function extractPdfText(string $pdfBytes): string {
+        if ($pdfBytes === '') {
+            return '';
+        }
+        $tmpPdf = tempnam(sys_get_temp_dir(), 'sk_jad_');
+        if ($tmpPdf === false) {
+            return '';
+        }
+        try {
+            if (@file_put_contents($tmpPdf, $pdfBytes) === false) {
+                return '';
+            }
+            $text = '';
+            $pdftotext = trim((string)@shell_exec('command -v pdftotext 2>/dev/null'));
+            if ($pdftotext !== '') {
+                $text = trim((string)@shell_exec(escapeshellarg($pdftotext) . ' -layout ' . escapeshellarg($tmpPdf) . ' - 2>/dev/null'));
+            }
+            if ($text === '') {
+                $gs = trim((string)@shell_exec('command -v gs 2>/dev/null'));
+                if ($gs !== '') {
+                    $text = trim((string)@shell_exec(escapeshellarg($gs) . ' -q -dNOPAUSE -dBATCH -sDEVICE=txtwrite -sOutputFile=- ' . escapeshellarg($tmpPdf) . ' 2>/dev/null'));
+                }
+            }
+            return $text;
+        } finally {
+            @unlink($tmpPdf);
+        }
+    }
+
+    /**
+     * Normalkan output JSON impor jadwal (baik format jadwal map ringkas maupun array objek) ke skema standar.
+     */
+    public static function normalizeImportedScheduleData(mixed $parsed): ?array {
+        if (!is_array($parsed)) {
+            return null;
+        }
+        $rawRegus = null;
+        if (isset($parsed['regus']) && is_array($parsed['regus'])) {
+            $rawRegus = $parsed['regus'];
+        } elseif (array_is_list($parsed)) {
+            $rawRegus = $parsed;
+        }
+        if (empty($rawRegus)) {
+            return null;
+        }
+
+        $defaultGroupNames = [
+            0 => 'Pengawas, Humas dan Pilot Drone',
+            1 => 'Kantor SAR Kendari',
+            2 => 'KN SAR Pacitan',
+            3 => 'Pos SAR Kolaka dan ABK RB 307',
+            4 => 'Pos SAR BauBau dan RB 210',
+            5 => 'Pos SAR Wakatobi',
+            6 => 'Pos SAR Konawe Utara',
+            7 => 'Unit Siaga SAR Muna',
+        ];
+        $skipCodes = ['', '-', 'OFF', 'LIBUR', 'L', 'NULL', 'NONE'];
+        $cleanRegus = [];
+
+        foreach ($rawRegus as $r) {
+            if (!is_array($r)) {
+                continue;
+            }
+            $namaRegu = trim((string)($r['nama_regu'] ?? ''));
+            if ($namaRegu === '') {
+                continue;
+            }
+            $grupNo = max(0, min(20, (int)($r['grup_hadir_no'] ?? 1)));
+            $grupNama = trim((string)($r['grup_hadir_nama'] ?? ''));
+            if ($grupNama === '') {
+                $grupNama = $defaultGroupNames[$grupNo] ?? ('Unit #' . $grupNo);
+            }
+            $subSatuan = trim((string)($r['sub_satuan'] ?? ''));
+            if ($subSatuan === '') {
+                $subSatuan = $grupNama;
+            }
+
+            $anggota = [];
+            $seenAng = [];
+            foreach ((array)($r['anggota'] ?? []) as $ang) {
+                $nm = '';
+                $peran = '';
+                if (is_string($ang)) {
+                    $parts = array_map('trim', explode('|', $ang, 2));
+                    $nm = $parts[0];
+                    $peran = $parts[1] ?? '';
+                } elseif (is_array($ang)) {
+                    $nm = trim((string)($ang['nama'] ?? ''));
+                    $peran = trim((string)($ang['peran'] ?? ''));
+                }
+                if ($nm === '') {
+                    continue;
+                }
+                $ak = mb_strtolower($nm);
+                if (isset($seenAng[$ak])) {
+                    continue;
+                }
+                $seenAng[$ak] = true;
+                $anggota[] = ['nama' => $nm, 'peran' => $peran];
+            }
+
+            $jadwalMap = [];
+            $rawJadwal = $r['jadwal'] ?? [];
+            if (is_array($rawJadwal)) {
+                if (array_is_list($rawJadwal)) {
+                    foreach ($rawJadwal as $jw) {
+                        if (!is_array($jw)) {
+                            continue;
+                        }
+                        $tgl = trim((string)($jw['tanggal'] ?? ''));
+                        $kode = strtoupper(trim((string)($jw['kode_tugas'] ?? '')));
+                        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl)) {
+                            continue;
+                        }
+                        if (in_array($kode, $skipCodes, true)) {
+                            if ($kode === '') {
+                                $jadwalMap[$tgl] = 'SK';
+                            }
+                            continue;
+                        }
+                        $jadwalMap[$tgl] = $kode;
+                    }
+                } else {
+                    foreach ($rawJadwal as $tglKey => $kodeVal) {
+                        $tgl = trim((string)$tglKey);
+                        $kode = strtoupper(trim((string)$kodeVal));
+                        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl)) {
+                            continue;
+                        }
+                        if (in_array($kode, $skipCodes, true)) {
+                            continue;
+                        }
+                        $jadwalMap[$tgl] = $kode;
+                    }
+                }
+            }
+
+            ksort($jadwalMap);
+            $jadwalList = [];
+            foreach ($jadwalMap as $tgl => $kode) {
+                $jadwalList[] = ['tanggal' => $tgl, 'kode_tugas' => $kode];
+            }
+
+            $cleanRegus[] = [
+                'grup_hadir_no' => $grupNo,
+                'grup_hadir_nama' => $grupNama,
+                'sub_satuan' => $subSatuan,
+                'nama_regu' => $namaRegu,
+                'anggota' => $anggota,
+                'jadwal' => $jadwalList,
+            ];
+        }
+
+        return !empty($cleanRegus) ? ['regus' => $cleanRegus] : null;
+    }
+
+    /**
      * Impor Jadwal Siaga SAR Khusus (PDF atau teks tabel) memakai AI untuk periode mendatang.
      */
-    public static function parseSiagaKhususJadwal(string $rawText, ?string $pdfBytes = null, array $poskos = []): array {
+    public static function parseSiagaKhususJadwal(string $rawText, ?string $pdfBytes = null, array $poskos = [], array $periodeContext = []): array {
         $plan = self::resolvePlan();
         if (empty($plan)) {
             return ['success' => false, 'error' => 'API Key AI belum dikonfigurasi di menu Pengaturan > AI.'];
         }
 
         $extractedText = trim($rawText);
-        $sysPrompt = "Anda adalah ekstraktor jadwal piket Siaga SAR Khusus Basarnas. "
-            . "Ubah data jadwal (PDF atau teks tabel) menjadi JSON MURNI tanpa markdown:\n"
-            . '{"regus":[{"grup_hadir_no":1,"grup_hadir_nama":"Kantor SAR Kendari","sub_satuan":"KPP Kendari","nama_regu":"ALFA",'
-            . '"anggota":[{"nama":"","peran":""}],"jadwal":[{"tanggal":"YYYY-MM-DD","kode_tugas":"SK1"}]}]}' . "\n"
-            . "Pemetaan grup_hadir_no resmi: 0=Pengawas/Humas/Pilot Drone, 1=Kantor SAR Kendari, 2=KN SAR Pacitan, "
-            . "3=Pos SAR Kolaka dan ABK RB 307, 4=Pos SAR BauBau dan RB 210, 5=Pos SAR Wakatobi, 6=Pos SAR Konawe Utara, 7=Unit Siaga SAR Muna.";
+        $periodeHint = '';
+        if (!empty($periodeContext)) {
+            $pNama = trim((string)($periodeContext['nama_periode'] ?? ''));
+            $pMulai = trim((string)($periodeContext['tanggal_mulai'] ?? ''));
+            $pSelesai = trim((string)($periodeContext['tanggal_selesai'] ?? ''));
+            if ($pMulai !== '' && $pSelesai !== '') {
+                $periodeHint = "\nKonteks periode aktif: {$pNama} ({$pMulai} s.d. {$pSelesai}). Gunakan rentang tanggal ini saat menafsirkan kolom tanggal/bulan/tahun.";
+            }
+        }
+        $poskoHint = '';
+        if (!empty($poskos)) {
+            $pUnits = array_values(array_unique(array_filter(array_map(
+                static fn(array $pk): string => trim((string)($pk['nama_unit_wa'] ?? '')),
+                $poskos
+            ))));
+            if (!empty($pUnits)) {
+                $poskoHint = "\nUnit/Posko terdaftar: " . implode(', ', $pUnits) . '.';
+            }
+        }
 
-        // Jika PDF diunggah dan ada key Gemini, kirim inlineData PDF langsung; jika tidak, fallback ke pdftotext jika ada.
+        $sysPrompt = "Anda adalah ekstraktor jadwal piket Siaga SAR Khusus Basarnas. "
+            . "Ubah data jadwal (PDF atau teks tabel) menjadi JSON MURNI ringkas (tanpa markdown/komentar):\n"
+            . '{"regus":[{"grup_hadir_no":1,"grup_hadir_nama":"Kantor SAR Kendari","sub_satuan":"KPP Kendari","nama_regu":"ALFA",'
+            . '"anggota":["Nama Personil",{"nama":"Nama","peran":"Pengawas"}],'
+            . '"jadwal":{"2026-12-18":"SK1","2026-12-19":"SK2"}}]}' . "\n"
+            . "ATURAN WAJIB:\n"
+            . "1. Hanya sertakan tanggal ketika regu benar-benar bertugas (kode SK/SK1/SK2/SK3/SK4); JANGAN sertakan hari libur/kosong/OFF.\n"
+            . "2. Gunakan peta ringkas {\"YYYY-MM-DD\":\"KODE\"} pada field jadwal dan string nama pada anggota bila tanpa peran khusus agar output ringkas dan tidak terpotong.\n"
+            . "3. Pemetaan grup_hadir_no resmi: 0=Pengawas/Humas/Pilot Drone, 1=Kantor SAR Kendari, 2=KN SAR Pacitan, "
+            . "3=Pos SAR Kolaka dan ABK RB 307, 4=Pos SAR BauBau dan RB 210, 5=Pos SAR Wakatobi, 6=Pos SAR Konawe Utara, 7=Unit Siaga SAR Muna."
+            . $periodeHint
+            . $poskoHint;
+
+        $geminiErrors = [];
+        $hasGemini = false;
+
+        // Jika PDF diunggah dan ada key Gemini, kirim inlineData PDF langsung dengan outputTokenLimit penuh & JSON mode.
         if ($pdfBytes !== null && $pdfBytes !== '') {
             foreach ($plan as $entry) {
-                if (strtolower((string)($entry['provider'] ?? '')) === 'gemini' && !empty($entry['api_key'])) {
-                    $model = trim((string)($entry['model'] ?? '')) ?: 'gemini-2.5-flash';
-                    $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent';
-                    $payload = [
-                        'systemInstruction' => ['parts' => [['text' => $sysPrompt]]],
-                        'contents' => [['role' => 'user', 'parts' => [
-                            ['text' => 'Ekstrak seluruh regu, anggota, dan tanggal tugas (kode SK/SK1/SK2/SK3/SK4) dari PDF jadwal berikut. ' . ($extractedText !== '' ? "\nCatatan operator: {$extractedText}" : '')],
-                            ['inlineData' => ['mimeType' => 'application/pdf', 'data' => base64_encode($pdfBytes)]],
-                        ]]],
-                        'generationConfig' => ['temperature' => 0.1, 'maxOutputTokens' => 8192],
-                    ];
-                    $resp = self::requestJson('POST', $url, ['Content-Type: application/json', 'x-goog-api-key: ' . $entry['api_key']], $payload, 60);
-                    if ($resp['http_code'] === 200 && $resp['body'] !== '') {
-                        $data = json_decode($resp['body'], true);
-                        $txt = '';
-                        foreach (($data['candidates'][0]['content']['parts'] ?? []) as $pt) {
-                            if (is_array($pt) && !empty($pt['text']) && empty($pt['thought'])) {
-                                $txt .= (string)$pt['text'] . "\n";
-                            }
-                        }
-                        $parsed = self::decodeJsonBlock($txt);
-                        if (is_array($parsed) && !empty($parsed['regus'])) {
-                            return ['success' => true, 'data' => $parsed, 'provider_label' => 'Google Gemini (PDF)', 'model' => $model];
+                if (strtolower((string)($entry['provider'] ?? '')) !== 'gemini' || empty($entry['api_key'])) {
+                    continue;
+                }
+                $hasGemini = true;
+                $model = trim((string)($entry['model'] ?? '')) ?: 'gemini-3.8-flash';
+                $lowerModel = strtolower($model);
+                $maxOut = str_starts_with($lowerModel, 'gemini-2.0-') ? 8192 : 65536;
+                $genConfig = [
+                    'temperature' => 0.1,
+                    'maxOutputTokens' => $maxOut,
+                    'responseMimeType' => 'application/json',
+                ];
+                if (str_starts_with($lowerModel, 'gemini-2.5-flash')) {
+                    $genConfig['thinkingConfig'] = ['thinkingBudget' => 0];
+                } elseif (str_starts_with($lowerModel, 'gemini-3.') || str_starts_with($lowerModel, 'gemini-3-') || str_starts_with($lowerModel, 'gemini-4-')) {
+                    $genConfig['thinkingConfig'] = ['thinkingLevel' => 'low'];
+                }
+
+                $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent';
+                $payload = [
+                    'systemInstruction' => ['parts' => [['text' => $sysPrompt]]],
+                    'contents' => [['role' => 'user', 'parts' => [
+                        ['text' => 'Ekstrak SELURUH regu, anggota, dan tanggal tugas (kode SK/SK1/SK2/SK3/SK4) dari PDF jadwal berikut dalam JSON ringkas.' . ($extractedText !== '' ? "\nCatatan operator: {$extractedText}" : '')],
+                        ['inlineData' => ['mimeType' => 'application/pdf', 'data' => base64_encode($pdfBytes)]],
+                    ]]],
+                    'generationConfig' => $genConfig,
+                ];
+                $resp = self::requestJson('POST', $url, ['Content-Type: application/json', 'x-goog-api-key: ' . $entry['api_key']], $payload, 120);
+                if ($resp['http_code'] === 200 && $resp['body'] !== '') {
+                    $data = json_decode($resp['body'], true);
+                    $finishReason = strtoupper((string)($data['candidates'][0]['finishReason'] ?? ''));
+                    $txt = '';
+                    foreach (($data['candidates'][0]['content']['parts'] ?? []) as $pt) {
+                        if (is_array($pt) && !empty($pt['text']) && empty($pt['thought'])) {
+                            $txt .= (string)$pt['text'] . "\n";
                         }
                     }
-                    break;
+                    $decoded = self::decodeJsonBlock($txt);
+                    $normalized = self::normalizeImportedScheduleData($decoded);
+                    if ($normalized !== null) {
+                        return [
+                            'success' => true,
+                            'data' => $normalized,
+                            'provider_label' => 'Google Gemini (PDF)',
+                            'model' => (string)($data['modelVersion'] ?? $model),
+                        ];
+                    }
+                    if ($finishReason === 'MAX_TOKENS') {
+                        $errMsg = "Respons {$model} terpotong (finishReason: MAX_TOKENS). Coba unggah per halaman atau tempel teks sebagian jadwal.";
+                    } elseif (trim($txt) === '') {
+                        $errMsg = "Respons {$model} kosong" . ($finishReason !== '' ? " (finishReason: {$finishReason})" : '') . '.';
+                    } else {
+                        $errMsg = "Respons {$model} bukan JSON jadwal regu yang valid" . ($finishReason !== '' ? " (finishReason: {$finishReason})" : '') . '.';
+                    }
+                } else {
+                    $errMsg = self::extractApiError("Gemini ({$model})", $resp);
                 }
+                $geminiErrors[] = $errMsg;
+                error_log('[QR-SAR AI] Import Jadwal PDF gagal: ' . $errMsg);
             }
 
             if ($extractedText === '') {
-                $tmpPdf = tempnam(sys_get_temp_dir(), 'sk_jad_');
-                if ($tmpPdf !== false) {
-                    @file_put_contents($tmpPdf, $pdfBytes);
-                    $pdftotext = trim((string)@shell_exec('command -v pdftotext 2>/dev/null'));
-                    if ($pdftotext !== '') {
-                        $extractedText = trim((string)@shell_exec(escapeshellarg($pdftotext) . ' ' . escapeshellarg($tmpPdf) . ' - 2>/dev/null'));
+                $hasMaxTokens = false;
+                foreach ($geminiErrors as $gErr) {
+                    if (str_contains($gErr, 'MAX_TOKENS')) {
+                        $hasMaxTokens = true;
+                        break;
                     }
-                    @unlink($tmpPdf);
                 }
+                if ($hasMaxTokens) {
+                    return ['success' => false, 'error' => 'Gemini gagal membaca PDF jadwal: ' . implode(' | ', $geminiErrors)];
+                }
+                $extractedText = self::extractPdfText($pdfBytes);
             }
         }
 
         if ($extractedText === '') {
-            return ['success' => false, 'error' => 'Teks jadwal kosong atau PDF tidak dapat dibaca otomatis (tambahkan API Key Gemini atau tempel teks/tabel jadwal).'];
+            if (!empty($geminiErrors)) {
+                return ['success' => false, 'error' => 'Gemini gagal membaca PDF jadwal: ' . implode(' | ', $geminiErrors)];
+            }
+            if (!$hasGemini) {
+                return ['success' => false, 'error' => 'PDF tidak dapat diekstrak menjadi teks di server ini. Tambahkan API Key Gemini di Pengaturan > AI atau tempel teks/tabel jadwal.'];
+            }
+            return ['success' => false, 'error' => 'Teks jadwal kosong atau PDF tidak dapat dibaca otomatis.'];
         }
 
-        $aiRes = self::callConfiguredAi($sysPrompt, "Teks/Tabel Jadwal:\n" . $extractedText, $plan);
+        $aiRes = self::callConfiguredAi($sysPrompt, "Teks/Tabel Jadwal:\n" . $extractedText, $plan, [
+            'timeout' => 120,
+            'max_output_tokens' => 65536,
+            'deepseek_max_tokens' => 8192,
+            'response_mime_type' => 'application/json',
+            'temperature' => 0.1,
+        ]);
         if (!$aiRes || empty($aiRes['text'])) {
-            return ['success' => false, 'error' => 'Layanan AI gagal memproses jadwal.'];
+            $extra = !empty($geminiErrors) ? ' (' . implode(' | ', $geminiErrors) . ')' : '';
+            return ['success' => false, 'error' => 'Layanan AI gagal memproses jadwal.' . $extra];
         }
-        $parsed = self::decodeJsonBlock((string)$aiRes['text']);
-        if (!is_array($parsed) || empty($parsed['regus'])) {
+        $normalized = self::normalizeImportedScheduleData(self::decodeJsonBlock((string)$aiRes['text']));
+        if ($normalized === null) {
             return ['success' => false, 'error' => 'AI tidak mengembalikan struktur jadwal regu yang valid.'];
         }
         return [
             'success' => true,
-            'data' => $parsed,
+            'data' => $normalized,
             'provider_label' => (string)($aiRes['provider_label'] ?? 'AI'),
             'model' => (string)($aiRes['model'] ?? ''),
         ];

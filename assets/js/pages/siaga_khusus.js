@@ -18,7 +18,14 @@
     const dirtyMatrixCells = new Map();
 
     function apiUrl(path) {
-        return `${BASE}/api/index.php?path=${encodeURIComponent(path)}`;
+        const str = String(path || '');
+        const qIdx = str.indexOf('?');
+        if (qIdx === -1) {
+            return `${BASE}/api/index.php?path=${encodeURIComponent(str)}`;
+        }
+        const route = str.slice(0, qIdx);
+        const qs = str.slice(qIdx + 1);
+        return `${BASE}/api/index.php?path=${encodeURIComponent(route)}${qs ? '&' + qs : ''}`;
     }
 
     async function apiFetch(path, options = {}) {
@@ -1327,8 +1334,7 @@
         const pdf = document.getElementById('skImportPdfFile')?.files?.[0];
         const rawText = document.getElementById('skImportRawText').value.trim();
         if (!pdf && !rawText) return notify('warning', 'Kosong', 'Unggah PDF jadwal atau tempel teks/tabel jadwal terlebih dahulu.');
-        btn.disabled = true;
-        btn.textContent = 'Menganalisis AI...';
+        setButtonLoading(btn, true, 'Menganalisis PDF/Jadwal...');
         try {
             let res;
             if (pdf) {
@@ -1345,50 +1351,42 @@
             }
             pendingImportedSchedule = res.parsed;
             const regus = (res.parsed && res.parsed.regus) || [];
+            const totalPers = regus.reduce((acc, r) => acc + ((r.anggota || []).length), 0);
+            const totalSlots = regus.reduce((acc, r) => acc + ((r.jadwal || []).length), 0);
             box.classList.remove('hidden');
-            box.innerHTML = `<div class="font-bold text-emerald-700 dark:text-emerald-300 mb-2">Ditemukan ${regus.length} regu (${esc(res.provider_label || 'AI')} ${esc(res.model || '')}):</div>` +
+            box.innerHTML = `<div class="font-bold text-emerald-700 dark:text-emerald-300 mb-2">Ditemukan ${regus.length} regu, ${totalPers} personil, ${totalSlots} slot tanggal (${esc(res.provider_label || 'AI')} ${esc(res.model || '')}):</div>` +
                 regus.map((r) => `<div class="py-1 border-b border-slate-200 dark:border-slate-700"><strong>${esc(r.nama_regu)}</strong> (${esc(r.grup_hadir_nama)}) &mdash; ${(r.anggota || []).length} personil, ${(r.jadwal || []).length} tanggal</div>`).join('');
             document.getElementById('btnSkApplyImportAi').disabled = regus.length === 0;
         } catch (err) {
             notify('error', 'Analisis AI Gagal', err.message);
         } finally {
-            btn.disabled = false;
-            btn.textContent = 'Analisis Jadwal (AI)';
+            setButtonLoading(btn, false);
         }
     });
 
     document.getElementById('btnSkApplyImportAi')?.addEventListener('click', async () => {
         if (!pendingImportedSchedule) return;
         const btn = document.getElementById('btnSkApplyImportAi');
-        if (btn) btn.disabled = true;
+        const replace = document.getElementById('skImportReplace').checked;
+        setButtonLoading(btn, true, 'Menyimpan jadwal...');
         try {
-            const replace = document.getElementById('skImportReplace').checked;
-            let saved = 0;
-            if (replace) {
-                for (const r of (currentMatrix.regus || [])) {
-                    await apiFetch(`/siaga-khusus/jadwal/regu/${r.id_regu}`, { method: 'DELETE' });
-                }
+            const res = await apiFetch('/siaga-khusus/jadwal/apply-import', {
+                method: 'POST',
+                json: {
+                    id_periode: BOOT.activePeriode.id_periode,
+                    parsed: pendingImportedSchedule,
+                    replace,
+                },
+            });
+            const ap = res.applied || {};
+            if (res.matrix) {
+                currentMatrix = res.matrix;
             }
-            for (const r of (pendingImportedSchedule.regus || [])) {
-                const res = await apiFetch('/siaga-khusus/jadwal/regu', {
-                    method: 'POST',
-                    json: Object.assign({ id_periode: BOOT.activePeriode.id_periode }, r),
-                });
-                const cells = (r.jadwal || []).map((jw) => ({
-                    id_regu: res.id_regu,
-                    tanggal: jw.tanggal,
-                    kode_tugas: jw.kode_tugas || 'SK',
-                }));
-                if (cells.length) {
-                    await apiFetch('/siaga-khusus/jadwal/cells', { method: 'POST', json: { id_periode: BOOT.activePeriode.id_periode, cells } });
-                }
-                saved++;
-            }
-            notify('success', 'Jadwal Diterapkan', `${saved} regu berhasil disimpan ke periode ini.`);
+            notify('success', 'Jadwal Diterapkan', `${ap.regu_saved || 0} regu dan ${ap.jadwal_saved || 0} slot tanggal berhasil disimpan.`);
             setTimeout(() => window.location.reload(), 900);
         } catch (err) {
             notify('error', 'Gagal menerapkan jadwal', err.message);
-            if (btn) btn.disabled = false;
+            setButtonLoading(btn, false);
         }
     });
 

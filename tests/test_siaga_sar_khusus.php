@@ -1738,6 +1738,138 @@ TXT;
         && $mRizRidwan === null,
         'V12 #7: Header Grup non-1 deduplikasi token regu koma & prefix fonetik cocokkan "Muh. Wira Hadi" <-> "Muh. Wirahadi Putra B" tanpa memicu single-sig-token'
     );
+
+    // 12.8 Perbaikan Impor Jadwal AI (PDF): maxOutputTokens 65536, JSON mode, thinkingLevel low, format map ringkas, error MAX_TOKENS transparan, fallback Ghostscript, apiUrl & apply-import atomik
+    $origAiJson = $db->query("SELECT ai_config_json FROM AppSettings WHERE id = 1")->fetchColumn();
+    $origGeminiKey = $db->query("SELECT gemini_api_key FROM AppSettings WHERE id = 1")->fetchColumn();
+    $sampleStream = "BT /F1 12 Tf 50 700 Td (JADWAL SIAGA: REGU ALFA - Irham Herman - 2026-12-18 SK1) Tj ET";
+    $samplePdf = "%PDF-1.4\n1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>endobj\n4 0 obj<< /Length " . strlen($sampleStream) . " >>stream\n{$sampleStream}\nendstream endobj\n5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj\nxref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000370 00000 n \ntrailer<< /Size 6 /Root 1 0 R >>\nstartxref\n440\n%%EOF";
+    $geminiCfg128 = json_encode([
+        'default_key_id' => 'test_gem',
+        'auto_fallback' => true,
+        'keys' => [[
+            'id' => 'test_gem',
+            'label' => 'Test Gemini',
+            'provider' => 'gemini',
+            'api_key' => 'AIzaTestKey123456',
+            'model' => 'gemini-4-helium',
+            'is_active' => true,
+        ]],
+    ]);
+    $deepseekCfg128 = json_encode([
+        'default_key_id' => 'test_ds',
+        'auto_fallback' => false,
+        'keys' => [[
+            'id' => 'test_ds',
+            'label' => 'Test DeepSeek',
+            'provider' => 'deepseek',
+            'api_key' => 'sk-test-deepseek-123',
+            'model' => 'deepseek-chat',
+            'is_active' => true,
+        ]],
+    ]);
+    $db->prepare("UPDATE AppSettings SET ai_config_json = ?, gemini_api_key = '' WHERE id = 1")->execute([$geminiCfg128]);
+    $capturedPayload128 = null;
+    $capturedTimeout128 = 0;
+    try {
+        AiHelper::setHttpClient(static function (string $url, array $headers, array $payload, int $timeout) use (&$capturedPayload128, &$capturedTimeout128): array {
+            $capturedPayload128 = $payload;
+            $capturedTimeout128 = $timeout;
+            return [
+                'http_code' => 200,
+                'error' => '',
+                'body' => json_encode([
+                    'modelVersion' => 'gemini-helium',
+                    'candidates' => [[
+                        'finishReason' => 'STOP',
+                        'content' => ['parts' => [['text' => json_encode([
+                            'regus' => [[
+                                'grup_hadir_no' => 1,
+                                'grup_hadir_nama' => 'Kantor SAR Kendari',
+                                'sub_satuan' => 'KPP Kendari',
+                                'nama_regu' => 'ALFA',
+                                'anggota' => ['Irham Herman', ['nama' => 'Asmar', 'peran' => 'Pengawas']],
+                                'jadwal' => ['2026-12-18' => 'SK1', '2026-12-19' => 'OFF', '2026-12-20' => 'SK2'],
+                            ]],
+                        ])]]],
+                    ]],
+                ]),
+            ];
+        });
+        $perCtx128 = SiagaKhususModel::getPeriodeById($idPerV126);
+        $impAiOk = AiHelper::parseSiagaKhususJadwal('', $samplePdf, $poskos126, $perCtx128 ?: []);
+        $saved128 = !empty($impAiOk['success'])
+            ? SiagaKhususJadwalService::applyImportedSchedule($idPerV126, $impAiOk['data'], true)
+            : ['regu_saved' => 0, 'jadwal_saved' => 0];
+
+        // Uji MAX_TOKENS: pesan error harus menyebut MAX_TOKENS (bukan menyesatkan "tambahkan API Key Gemini")
+        AiHelper::setHttpClient(static function (string $url): array {
+            return [
+                'http_code' => 200,
+                'error' => '',
+                'body' => json_encode([
+                    'candidates' => [[
+                        'finishReason' => 'MAX_TOKENS',
+                        'content' => ['parts' => [['text' => '{"regus":[{"nama_regu":"ALFA","ang']]],
+                    ]],
+                ]),
+            ];
+        });
+        $impAiTrunc = AiHelper::parseSiagaKhususJadwal('', $samplePdf, $poskos126, $perCtx128 ?: []);
+
+        // Uji fallback Ghostscript (tanpa key Gemini, hanya DeepSeek mock)
+        $db->prepare("UPDATE AppSettings SET ai_config_json = ?, gemini_api_key = '' WHERE id = 1")->execute([$deepseekCfg128]);
+        $dsSawPdfText = false;
+        AiHelper::setHttpClient(static function (string $url, array $headers, array $payload) use (&$dsSawPdfText): array {
+            $userMsg = (string)($payload['messages'][1]['content'] ?? '');
+            if (str_contains($userMsg, 'REGU ALFA') && str_contains($userMsg, 'Irham Herman')) {
+                $dsSawPdfText = true;
+            }
+            return [
+                'http_code' => 200,
+                'error' => '',
+                'body' => json_encode([
+                    'model' => 'deepseek-chat',
+                    'choices' => [['message' => ['content' => json_encode([
+                        'regus' => [[
+                            'grup_hadir_no' => 1,
+                            'nama_regu' => 'ALFA',
+                            'anggota' => ['Irham Herman'],
+                            'jadwal' => ['2026-12-18' => 'SK1'],
+                        ]],
+                    ])]]],
+                ]),
+            ];
+        });
+        $impAiDs = AiHelper::parseSiagaKhususJadwal('', $samplePdf, $poskos126, $perCtx128 ?: []);
+        $apiCtrlSrc = (string)file_get_contents(ROOT_DIR . '/api/controllers/SiagaKhususApiController.php');
+
+        assertSk(
+            !empty($impAiOk['success'])
+            && ($capturedPayload128['generationConfig']['maxOutputTokens'] ?? 0) === 65536
+            && ($capturedPayload128['generationConfig']['responseMimeType'] ?? '') === 'application/json'
+            && ($capturedPayload128['generationConfig']['thinkingConfig']['thinkingLevel'] ?? '') === 'low'
+            && $capturedTimeout128 === 120
+            && str_contains((string)($capturedPayload128['systemInstruction']['parts'][0]['text'] ?? ''), '2026-12-18 s.d. 2027-01-04')
+            && count((array)($impAiOk['data']['regus'][0]['anggota'] ?? [])) === 2
+            && ($impAiOk['data']['regus'][0]['anggota'][1]['peran'] ?? '') === 'Pengawas'
+            && count((array)($impAiOk['data']['regus'][0]['jadwal'] ?? [])) === 2
+            && (int)$saved128['regu_saved'] === 1
+            && (int)$saved128['jadwal_saved'] === 2
+            && empty($impAiTrunc['success'])
+            && str_contains((string)($impAiTrunc['error'] ?? ''), 'MAX_TOKENS')
+            && !str_contains((string)($impAiTrunc['error'] ?? ''), 'tambahkan API Key Gemini')
+            && !empty($impAiDs['success'])
+            && $dsSawPdfText
+            && str_contains($skJs, "str.indexOf('?')")
+            && str_contains($skJs, '/siaga-khusus/jadwal/apply-import')
+            && str_contains($apiCtrlSrc, '/siaga-khusus/jadwal/apply-import'),
+            'V12 #8: Impor PDF AI (maxOutputTokens 65536, JSON mode, thinkingLevel low, map ringkas, error MAX_TOKENS, fallback Ghostscript, fix apiUrl & apply-import atomik)'
+        );
+    } finally {
+        AiHelper::setHttpClient(null);
+        $db->prepare("UPDATE AppSettings SET ai_config_json = ?, gemini_api_key = ? WHERE id = 1")->execute([$origAiJson === false ? null : $origAiJson, (string)($origGeminiKey ?: '')]);
+    }
 } finally {
     if ($initialSqlDump !== '') {
         try {
