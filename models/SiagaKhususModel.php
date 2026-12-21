@@ -208,6 +208,56 @@ class SiagaKhususModel {
         return $row ? self::hydratePeriode($row) : null;
     }
 
+    /**
+     * Cek apakah tanggal YYYY-MM-DD berada dalam rentang [tanggal_mulai, tanggal_selesai] periode.
+     */
+    public static function isDateInPeriode(array $periode, string $tanggal): bool {
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}\z/', $tanggal)) {
+            return false;
+        }
+        $start = trim((string)($periode['tanggal_mulai'] ?? ''));
+        $end = trim((string)($periode['tanggal_selesai'] ?? ''));
+        if ($start === '' || $end === '') {
+            return true;
+        }
+        return $tanggal >= $start && $tanggal <= $end;
+    }
+
+    /**
+     * Batasi (clamp) tanggal ke rentang [tanggal_mulai, tanggal_selesai] periode.
+     */
+    public static function clampDateToPeriode(array $periode, string $tanggal): string {
+        $start = trim((string)($periode['tanggal_mulai'] ?? ''));
+        $end = trim((string)($periode['tanggal_selesai'] ?? ''));
+        if ($start === '' || $end === '') {
+            return $tanggal;
+        }
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}\z/', $tanggal) || $tanggal < $start) {
+            return $start;
+        }
+        if ($tanggal > $end) {
+            return $end;
+        }
+        return $tanggal;
+    }
+
+    /**
+     * Validasi ketat format tanggal & pastikan berada dalam rentang periode aktif.
+     */
+    public static function assertDateWithinPeriode(int $idPeriode, string $tanggal, string $context = 'Tanggal laporan'): array {
+        $tanggal = self::validDate($tanggal, $context);
+        $periode = self::getPeriodeById($idPeriode);
+        if (!$periode) {
+            throw new InvalidArgumentException('Periode Siaga SAR Khusus tidak ditemukan.');
+        }
+        $start = (string)($periode['tanggal_mulai'] ?? '');
+        $end = (string)($periode['tanggal_selesai'] ?? '');
+        if (!self::isDateInPeriode($periode, $tanggal)) {
+            throw new InvalidArgumentException("{$context} ({$tanggal}) di luar rentang periode {$periode['nama_periode']} ({$start} s.d. {$end}).");
+        }
+        return $periode;
+    }
+
     public static function savePeriode(array $data, ?string $userId = null): int {
         $db = getDB();
         $id = (int)($data['id_periode'] ?? 0);
@@ -226,6 +276,9 @@ class SiagaKhususModel {
         }
         $rawPuncak = trim((string)($data['tanggal_puncak'] ?? ''));
         $tglPuncak = $rawPuncak !== '' ? self::validDate($rawPuncak, 'Tanggal puncak (H)') : null;
+        if ($tglPuncak !== null && ($tglPuncak < $tglMulai || $tglPuncak > $tglSelesai)) {
+            throw new InvalidArgumentException("Tanggal puncak / Hari H ({$tglPuncak}) harus berada dalam rentang periode ({$tglMulai} s.d. {$tglSelesai}).");
+        }
 
         $dasarArr = $data['dasar_kegiatan'] ?? self::defaultDasarKegiatan();
         if (is_string($dasarArr)) {
@@ -492,6 +545,7 @@ class SiagaKhususModel {
             throw new InvalidArgumentException('Periode dan Posko wajib dipilih.');
         }
         $tanggal = self::validDate((string)($data['tanggal'] ?? ''), 'Tanggal laporan');
+        self::assertDateWithinPeriode($idPeriode, $tanggal, 'Tanggal laporan');
 
         $shiftKe = (int)($data['shift_ke'] ?? 0);
         if ($shiftKe <= 0) {
@@ -684,6 +738,7 @@ class SiagaKhususModel {
             throw new InvalidArgumentException('Periode dan Tim/Posko wajib valid.');
         }
         $tanggal = self::validDate($tanggal, 'Tanggal laporan');
+        self::assertDateWithinPeriode($idPeriode, $tanggal, 'Tanggal dokumentasi');
         $op = strtolower(trim($op));
         if (!in_array($op, ['attach', 'update', 'remove'], true)) {
             throw new InvalidArgumentException('Aksi dokumentasi tidak valid.');

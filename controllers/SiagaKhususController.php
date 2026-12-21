@@ -39,14 +39,21 @@ class SiagaKhususController extends BaseController {
             $activePeriodeId = (int)$periodes[0]['id_periode'];
         }
 
-        $selectedDate = trim((string)($_GET['tanggal'] ?? date('Y-m-d')));
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $selectedDate)) {
-            $selectedDate = date('Y-m-d');
-        }
+        $hasExplicitDate = isset($_GET['tanggal']) && trim((string)$_GET['tanggal']) !== '';
+        $rawSelectedDate = trim((string)($_GET['tanggal'] ?? date('Y-m-d')));
+        $selectedDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawSelectedDate) ? $rawSelectedDate : date('Y-m-d');
         $tabRaw = strtolower(trim((string)($_GET['tab'] ?? 'laporan')));
         $activeTab = in_array($tabRaw, ['laporan', 'wa', 'kehadiran', 'jadwal', 'dokumentasi', 'ringkasan'], true) ? $tabRaw : 'laporan';
 
         $activePeriode = $activePeriodeId > 0 ? SiagaKhususModel::getPeriodeById($activePeriodeId) : null;
+        $dateClampedNotice = '';
+        if ($activePeriode && !SiagaKhususModel::isDateInPeriode($activePeriode, $selectedDate)) {
+            $origDate = $selectedDate;
+            $selectedDate = SiagaKhususModel::clampDateToPeriode($activePeriode, $selectedDate);
+            if ($hasExplicitDate) {
+                $dateClampedNotice = "Tanggal {$origDate} berada di luar rentang periode {$activePeriode['nama_periode']} ({$activePeriode['tanggal_mulai']} s.d. {$activePeriode['tanggal_selesai']}). Otomatis diarahkan ke {$selectedDate}.";
+            }
+        }
         $poskos = $activePeriode ? SiagaKhususModel::getPoskos($activePeriodeId, true) : [];
         $allLaporan = $activePeriode ? SiagaKhususModel::getLaporanByTanggal($activePeriodeId, $selectedDate) : [];
         $waGabungan = ($activePeriode && !empty($poskos))
@@ -94,6 +101,7 @@ class SiagaKhususController extends BaseController {
             'jadwalMatrix' => $jadwalMatrix,
             'aiStatus' => $aiStatus,
             'activeTab' => $activeTab,
+            'dateClampedNotice' => $dateClampedNotice,
         ], [
             'title' => 'Siaga SAR Khusus',
             'route' => 'siaga_khusus',
@@ -116,6 +124,11 @@ class SiagaKhususController extends BaseController {
         if (!$periode) {
             $this->setFlash('error', 'Periode Siaga SAR Khusus tidak ditemukan.');
             $this->redirect('/siaga_khusus.php');
+        }
+        if (!SiagaKhususModel::isDateInPeriode($periode, $tanggal)) {
+            $clamped = SiagaKhususModel::clampDateToPeriode($periode, $tanggal);
+            $this->setFlash('warning', "Tanggal {$tanggal} di luar rentang periode ({$periode['tanggal_mulai']} s.d. {$periode['tanggal_selesai']}). Dialihkan ke {$clamped}.");
+            $this->redirect('/siaga_khusus.php?id_periode=' . $idPeriode . '&tanggal=' . rawurlencode($clamped));
         }
 
         $doc = SiagaKhususComposerService::resolveDocument($idPeriode, $tanggal);
@@ -162,6 +175,12 @@ class SiagaKhususController extends BaseController {
 
         $versi = SiagaKhususDokumenModel::getLatestTerbit($idPeriode, $tanggal);
         if (!$versi || !empty($_GET['draf'])) {
+            $periode = SiagaKhususModel::getPeriodeById($idPeriode);
+            if ($periode && !SiagaKhususModel::isDateInPeriode($periode, $tanggal)) {
+                $clamped = SiagaKhususModel::clampDateToPeriode($periode, $tanggal);
+                $this->setFlash('warning', "Tanggal {$tanggal} di luar rentang periode ({$periode['tanggal_mulai']} s.d. {$periode['tanggal_selesai']}). Dialihkan ke {$clamped}.");
+                $this->redirect('/siaga_khusus.php?id_periode=' . $idPeriode . '&tanggal=' . rawurlencode($clamped));
+            }
             $doc = SiagaKhususComposerService::resolveDocument($idPeriode, $tanggal);
             if (!$doc) {
                 $this->setFlash('error', 'Data Siaga SAR Khusus tidak ditemukan.');

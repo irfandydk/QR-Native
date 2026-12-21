@@ -14,6 +14,9 @@ class SiagaKhususPublisherService {
     private const FROZEN_EXT = ['png', 'jpg', 'jpeg', 'webp'];
 
     public static function publish(int $idPeriode, string $tanggal, ?string $userId, int $expectedRev): ?array {
+        if (class_exists('SiagaKhususModel')) {
+            SiagaKhususModel::assertDateWithinPeriode($idPeriode, $tanggal, 'Tanggal penerbitan dokumen');
+        }
         $db = getDB();
         $copies = [];
         $db->beginTransaction();

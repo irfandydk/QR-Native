@@ -43,6 +43,11 @@ $dokumenUrl = $activePeriode
 
 $prevDate = date('Y-m-d', strtotime($selectedDate . ' -1 day'));
 $nextDate = date('Y-m-d', strtotime($selectedDate . ' +1 day'));
+$periodeMinDate = (string)($activePeriode['tanggal_mulai'] ?? '');
+$periodeMaxDate = (string)($activePeriode['tanggal_selesai'] ?? '');
+$canPrevDate = ($periodeMinDate === '' || $prevDate >= $periodeMinDate);
+$canNextDate = ($periodeMaxDate === '' || $nextDate <= $periodeMaxDate);
+$dateClampedNotice = isset($dateClampedNotice) ? (string)$dateClampedNotice : '';
 $defaultDasar = SiagaKhususModel::defaultDasarKegiatan();
 $defaultFooter = SiagaKhususModel::defaultFooter();
 
@@ -331,18 +336,34 @@ $bootstrapPayload = [
                 <!-- Tengah: Segmented Date Switcher + Badge Hari H + Status Terbit -->
                 <div class="flex flex-wrap items-center gap-2">
                     <div class="inline-flex items-center rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 overflow-hidden h-9">
-                        <a href="<?= e(BASE_URL . '/siaga_khusus.php?id_periode=' . $activeId . '&tanggal=' . rawurlencode($prevDate) . $tabSuffix) ?>"
-                           class="inline-flex items-center justify-center w-8 h-full text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition border-r border-slate-300 dark:border-slate-600"
-                           title="Hari sebelumnya" aria-label="Hari sebelumnya">
-                            <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m15 18-6-6 6-6"/></svg>
-                        </a>
+                        <?php if ($canPrevDate): ?>
+                            <a href="<?= e(BASE_URL . '/siaga_khusus.php?id_periode=' . $activeId . '&tanggal=' . rawurlencode($prevDate) . $tabSuffix) ?>"
+                               class="inline-flex items-center justify-center w-8 h-full text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition border-r border-slate-300 dark:border-slate-600"
+                               title="Hari sebelumnya" aria-label="Hari sebelumnya">
+                                <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m15 18-6-6 6-6"/></svg>
+                            </a>
+                        <?php else: ?>
+                            <span aria-disabled="true"
+                                  class="inline-flex items-center justify-center w-8 h-full text-slate-400 dark:text-slate-600 opacity-40 cursor-not-allowed select-none border-r border-slate-300 dark:border-slate-600"
+                                  title="Batas awal periode (<?= e($periodeMinDate) ?>)" aria-label="Batas awal periode">
+                                <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m15 18-6-6 6-6"/></svg>
+                            </span>
+                        <?php endif; ?>
                         <label for="skDateInput" class="sr-only">Tanggal Laporan</label>
-                        <input type="date" id="skDateInput" value="<?= e($selectedDate) ?>" class="bg-transparent border-0 px-2.5 h-full text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 focus:ring-0">
-                        <a href="<?= e(BASE_URL . '/siaga_khusus.php?id_periode=' . $activeId . '&tanggal=' . rawurlencode($nextDate) . $tabSuffix) ?>"
-                           class="inline-flex items-center justify-center w-8 h-full text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition border-l border-slate-300 dark:border-slate-600"
-                           title="Hari berikutnya" aria-label="Hari berikutnya">
-                            <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m9 18 6-6-6-6"/></svg>
-                        </a>
+                        <input type="date" id="skDateInput" value="<?= e($selectedDate) ?>" min="<?= e($periodeMinDate) ?>" max="<?= e($periodeMaxDate) ?>" class="bg-transparent border-0 px-2.5 h-full text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 focus:ring-0">
+                        <?php if ($canNextDate): ?>
+                            <a href="<?= e(BASE_URL . '/siaga_khusus.php?id_periode=' . $activeId . '&tanggal=' . rawurlencode($nextDate) . $tabSuffix) ?>"
+                               class="inline-flex items-center justify-center w-8 h-full text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition border-l border-slate-300 dark:border-slate-600"
+                               title="Hari berikutnya" aria-label="Hari berikutnya">
+                                <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m9 18 6-6-6-6"/></svg>
+                            </a>
+                        <?php else: ?>
+                            <span aria-disabled="true"
+                                  class="inline-flex items-center justify-center w-8 h-full text-slate-400 dark:text-slate-600 opacity-40 cursor-not-allowed select-none border-l border-slate-300 dark:border-slate-600"
+                                  title="Batas akhir periode (<?= e($periodeMaxDate) ?>)" aria-label="Batas akhir periode">
+                                <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m9 18 6-6-6-6"/></svg>
+                            </span>
+                        <?php endif; ?>
                     </div>
 
                     <span class="skp-num inline-flex items-center h-9 px-3 rounded-xl bg-orange-600 text-white text-xs font-black tracking-wide">
@@ -390,6 +411,11 @@ $bootstrapPayload = [
                     <span class="font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
                         <?= e(SiagaKhususComposerService::formatTanggalIndo($selectedDate)) ?>
                     </span>
+                    <?php if ($periodeMinDate !== '' && $periodeMaxDate !== ''): ?>
+                        <span class="skp-num inline-flex items-center px-2 py-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 text-[10.5px] font-mono font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                            Rentang: <?= e($periodeMinDate) ?> s.d. <?= e($periodeMaxDate) ?>
+                        </span>
+                    <?php endif; ?>
                     <div class="flex items-center gap-2.5 flex-1 min-w-[160px] max-w-xs">
                         <div class="h-2 flex-1 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden" role="progressbar" aria-valuenow="<?= $pct ?>" aria-valuemin="0" aria-valuemax="100" aria-label="Kelengkapan laporan posko">
                             <div class="h-full rounded-full bg-orange-500 transition-all duration-300" style="width: <?= $pct ?>%;"></div>
@@ -405,6 +431,12 @@ $bootstrapPayload = [
                     <span><strong class="font-mono text-slate-800 dark:text-slate-200"><?= $dokCountTotal ?></strong> dokumentasi</span>
                 </div>
             </div>
+
+            <?php if ($dateClampedNotice !== ''): ?>
+                <div role="status" class="px-4 sm:px-5 py-2 border-t border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs font-medium">
+                    <?= e($dateClampedNotice) ?>
+                </div>
+            <?php endif; ?>
 
             <!-- Baris 3: Integrated Flush Underline Tab Rail -->
             <nav aria-label="Navigasi area kerja Siaga SAR Khusus" role="tablist" class="skp-tabs border-t border-slate-200/80 dark:border-slate-800 px-2 sm:px-3 flex items-center overflow-x-auto">
@@ -503,7 +535,10 @@ $bootstrapPayload = [
                                                     </div>
                                                 </div>
                                                 <div class="flex items-center gap-1 shrink-0">
-                                                    <button type="button" class="sk-btn-copy-unit h-7 px-2 rounded-md bg-emerald-500/15 hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white text-[10px] font-bold transition cursor-pointer" data-id="<?= $lid ?>" title="Salin teks WA Unit">WA</button>
+                                                    <button type="button" class="sk-btn-preview-unit inline-flex items-center gap-1 h-7 px-2 rounded-md bg-emerald-500/15 hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white text-[10px] font-bold transition cursor-pointer" data-id="<?= $lid ?>" title="Pratinjau &amp; Salin WA Unit">
+                                                        <svg class="w-3 h-3 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z"/><circle cx="12" cy="12" r="3"/></svg>
+                                                        <span>WA</span>
+                                                    </button>
                                                     <button type="button" class="sk-btn-edit-shift inline-flex items-center gap-1 h-7 px-2 rounded-md bg-slate-200/80 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 text-[10px] font-bold transition cursor-pointer" data-id="<?= $lid ?>">
                                                         <svg class="w-3 h-3 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 7.125L18 8.625"/></svg>
                                                         <span>Edit</span>
@@ -568,7 +603,7 @@ $bootstrapPayload = [
 
                         <div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden">
                             <div class="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50">
-                                <h3 class="text-xs font-bold text-slate-800 dark:text-slate-100">Salin WA per Unit / Shift</h3>
+                                <h3 class="text-xs font-bold text-slate-800 dark:text-slate-100">WA per Unit / Shift</h3>
                             </div>
                             <?php if (empty($allLaporan)): ?>
                                 <p class="px-3.5 py-4 text-xs italic text-slate-400">Belum ada laporan shift masuk hari ini.</p>
@@ -591,9 +626,14 @@ $bootstrapPayload = [
                                                         <?= e((string)$sh['shift_label']) ?> &bull; <?= e((string)$sh['waktu_mulai']) ?>&ndash;<?= e((string)$sh['waktu_selesai']) ?>
                                                     </div>
                                                 </div>
-                                                <button type="button" class="sk-btn-copy-unit shrink-0 h-7 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white text-[11px] font-bold transition cursor-pointer" data-id="<?= (int)$sh['id_laporan'] ?>">
-                                                    Salin
-                                                </button>
+                                                <div class="flex items-center gap-1.5 shrink-0">
+                                                    <button type="button" class="sk-btn-preview-unit inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-semibold transition cursor-pointer" data-id="<?= (int)$sh['id_laporan'] ?>">
+                                                        Pratinjau
+                                                    </button>
+                                                    <button type="button" class="sk-btn-copy-unit h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition cursor-pointer" data-id="<?= (int)$sh['id_laporan'] ?>">
+                                                        Salin
+                                                    </button>
+                                                </div>
                                             </div>
                                         <?php endforeach; ?>
                                     <?php endforeach; ?>
@@ -1029,7 +1069,10 @@ $bootstrapPayload = [
                 </div>
                 <div>
                     <label class="block font-bold mb-1" for="skLapTanggal">Tanggal *</label>
-                    <input type="date" id="skLapTanggal" required value="<?= e($selectedDate) ?>" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">
+                    <input type="date" id="skLapTanggal" required value="<?= e($selectedDate) ?>" min="<?= e($periodeMinDate) ?>" max="<?= e($periodeMaxDate) ?>" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">
+                    <?php if ($periodeMinDate !== '' && $periodeMaxDate !== ''): ?>
+                        <p class="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">Batas periode: <?= e($periodeMinDate) ?> s.d. <?= e($periodeMaxDate) ?></p>
+                    <?php endif; ?>
                 </div>
                 <div>
                     <label class="block font-bold mb-1" for="skLapShiftKe">Shift Ke</label>
@@ -1245,6 +1288,31 @@ $bootstrapPayload = [
             <button type="button" id="btnSkCopyWaKehadiran" class="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer transition">
                 <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect width="13" height="13" x="9" y="9" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                 <span>Salin WA Kehadiran</span>
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL 6B: PRATINJAU LAPORAN WA PER UNIT / SHIFT -->
+<div id="skModalWaUnit" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="skModalWaUnitTitle">
+    <div class="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
+            <div class="min-w-0">
+                <h3 id="skModalWaUnitTitle" class="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">Laporan WA per Unit</h3>
+                <p id="skWaUnitMeta" class="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    Format standar WA siap impor ulang via Smart Ekstrak
+                </p>
+            </div>
+            <button type="button" data-close-modal="skModalWaUnit" class="text-slate-500 hover:text-slate-900 dark:hover:text-white text-2xl leading-none px-1 cursor-pointer" aria-label="Tutup pratinjau WA Unit">&times;</button>
+        </div>
+        <div class="p-4 sm:p-5 flex-1 overflow-y-auto bg-slate-50/60 dark:bg-slate-950/60">
+            <pre id="skWaUnitPre" class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 p-4 text-xs font-mono whitespace-pre-wrap leading-relaxed"></pre>
+        </div>
+        <div class="px-5 py-3 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2 bg-white dark:bg-slate-900">
+            <button type="button" data-close-modal="skModalWaUnit" class="h-9 px-4 rounded-xl border border-slate-300 dark:border-slate-600 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition">Tutup</button>
+            <button type="button" id="btnSkCopyWaUnitModal" class="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer transition">
+                <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect width="13" height="13" x="9" y="9" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span>Salin WA Unit</span>
             </button>
         </div>
     </div>

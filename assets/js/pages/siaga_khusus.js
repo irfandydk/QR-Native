@@ -78,7 +78,7 @@
     document.querySelectorAll('[data-close-modal]').forEach((btn) => {
         btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
     });
-    const ALL_MODAL_IDS = ['skModalPeriode', 'skModalPosko', 'skModalLaporan', 'skModalImportJadwal', 'skModalWaKehadiran', 'skModalAddPersonil'];
+    const ALL_MODAL_IDS = ['skModalPeriode', 'skModalPosko', 'skModalLaporan', 'skModalImportJadwal', 'skModalWaKehadiran', 'skModalWaUnit', 'skModalAddPersonil'];
     ALL_MODAL_IDS.forEach((id) => {
         const el = document.getElementById(id);
         if (el) {
@@ -124,10 +124,36 @@
         if (VALID_SK_TABS.includes(urlTab)) currentTab = urlTab;
     } catch {}
 
+    function getPeriodeBounds(p) {
+        const src = p || BOOT.activePeriode || null;
+        return {
+            min: String(src?.tanggal_mulai || ''),
+            max: String(src?.tanggal_selesai || ''),
+        };
+    }
+
+    function isDateWithinPeriode(tgl, p) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(tgl || ''))) return false;
+        const { min, max } = getPeriodeBounds(p);
+        if (!min || !max) return true;
+        return tgl >= min && tgl <= max;
+    }
+
+    function clampToPeriodeDate(tgl, p) {
+        const { min, max } = getPeriodeBounds(p);
+        const s = String(tgl || '');
+        if (!min || !max) return s;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || s < min) return min;
+        if (s > max) return max;
+        return s;
+    }
+
     const perSel = document.getElementById('skPeriodeSelect');
     if (perSel) {
         perSel.addEventListener('change', () => {
-            const d = document.getElementById('skDateInput')?.value || BOOT.selectedDate;
+            const targetPeriode = (BOOT.periodes || []).find((pr) => Number(pr.id_periode) === Number(perSel.value)) || null;
+            const rawD = document.getElementById('skDateInput')?.value || BOOT.selectedDate;
+            const d = targetPeriode ? clampToPeriodeDate(rawD, targetPeriode) : rawD;
             const tabQ = currentTab !== 'laporan' ? `&tab=${encodeURIComponent(currentTab)}` : '';
             window.location.href = `${BASE}/siaga_khusus.php?id_periode=${encodeURIComponent(perSel.value)}&tanggal=${encodeURIComponent(d)}${tabQ}`;
         });
@@ -137,6 +163,12 @@
         dateInput.addEventListener('change', () => {
             const pid = BOOT.activePeriode?.id_periode || 0;
             if (!pid) return;
+            if (!isDateWithinPeriode(dateInput.value, BOOT.activePeriode)) {
+                const { min, max } = getPeriodeBounds(BOOT.activePeriode);
+                notify('warning', 'Tanggal di luar periode', `Pilih tanggal antara ${min} s.d. ${max}.`);
+                dateInput.value = BOOT.selectedDate;
+                return;
+            }
             const tabQ = currentTab !== 'laporan' ? `&tab=${encodeURIComponent(currentTab)}` : '';
             window.location.href = `${BASE}/siaga_khusus.php?id_periode=${encodeURIComponent(pid)}&tanggal=${encodeURIComponent(dateInput.value)}${tabQ}`;
         });
@@ -230,6 +262,35 @@
             const txt = (BOOT.waUnits && BOOT.waUnits[btn.dataset.id]) || '';
             copyText(txt, 'WA Unit');
         });
+    });
+
+    let activeWaUnitId = null;
+    function openWaUnitModal(lapId) {
+        const idStr = String(lapId || '');
+        const txt = (BOOT.waUnits && BOOT.waUnits[idStr]) || '';
+        const lap = (BOOT.allLaporan || []).find((l) => String(l.id_laporan) === idStr) || null;
+        const pk = lap ? (BOOT.poskos || []).find((p) => Number(p.id_posko) === Number(lap.id_posko)) : null;
+        const titleEl = document.getElementById('skModalWaUnitTitle');
+        const metaEl = document.getElementById('skWaUnitMeta');
+        const preEl = document.getElementById('skWaUnitPre');
+        activeWaUnitId = idStr;
+        if (titleEl) {
+            const unitName = pk ? `${toRomanLocal(pk.urutan_wa)}. ${pk.nama_unit_wa}` : 'Laporan WA per Unit';
+            titleEl.textContent = unitName;
+        }
+        if (metaEl) {
+            const shiftPart = lap ? `${lap.shift_label || ('Shift ' + (lap.shift_ke || 1))} (${lap.waktu_mulai || '08.00'}–${lap.waktu_selesai || '16.00'})` : '';
+            metaEl.textContent = [shiftPart, BOOT.selectedDate || '', 'Format standar WA siap impor ulang'].filter(Boolean).join(' • ');
+        }
+        if (preEl) preEl.textContent = txt;
+        openModal('skModalWaUnit');
+    }
+    document.querySelectorAll('.sk-btn-preview-unit').forEach((btn) => {
+        btn.addEventListener('click', () => openWaUnitModal(btn.dataset.id));
+    });
+    document.getElementById('btnSkCopyWaUnitModal')?.addEventListener('click', () => {
+        const txt = (activeWaUnitId && BOOT.waUnits && BOOT.waUnits[activeWaUnitId]) || '';
+        copyText(txt, 'WA Unit');
     });
 
     // --- Daftar Hadir Harian ---
@@ -1919,6 +1980,7 @@
         document.getElementById('skPerMulai').value = p ? p.tanggal_mulai : '2026-12-18';
         document.getElementById('skPerSelesai').value = p ? p.tanggal_selesai : '2027-01-04';
         document.getElementById('skPerPuncak').value = p ? (p.tanggal_puncak || '') : '2026-12-25';
+        syncPeriodeDateBounds();
         const dasar = p ? (p.dasar_kegiatan || []) : (BOOT.defaultDasar || []);
         document.getElementById('skPerDasar').value = dasar.join('\n');
 
@@ -1955,8 +2017,33 @@
         });
     }
 
+    function syncPeriodeDateBounds() {
+        const elMulai = document.getElementById('skPerMulai');
+        const elSelesai = document.getElementById('skPerSelesai');
+        const elPuncak = document.getElementById('skPerPuncak');
+        if (!elMulai || !elSelesai) return;
+        const m = elMulai.value || '';
+        const s = elSelesai.value || '';
+        if (m) elSelesai.min = m; else elSelesai.removeAttribute('min');
+        if (elPuncak) {
+            if (m) elPuncak.min = m; else elPuncak.removeAttribute('min');
+            if (s) elPuncak.max = s; else elPuncak.removeAttribute('max');
+        }
+    }
+    document.getElementById('skPerMulai')?.addEventListener('change', syncPeriodeDateBounds);
+    document.getElementById('skPerSelesai')?.addEventListener('change', syncPeriodeDateBounds);
+
     document.getElementById('skFormPeriode')?.addEventListener('submit', async (e) => {
         e.preventDefault();
+        const tglMulai = document.getElementById('skPerMulai').value;
+        const tglSelesai = document.getElementById('skPerSelesai').value;
+        const tglPuncak = document.getElementById('skPerPuncak').value;
+        if (tglMulai && tglSelesai && tglSelesai < tglMulai) {
+            return notify('warning', 'Rentang tanggal tidak valid', 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai.');
+        }
+        if (tglPuncak && ((tglMulai && tglPuncak < tglMulai) || (tglSelesai && tglPuncak > tglSelesai))) {
+            return notify('warning', 'Tanggal puncak di luar periode', `Tanggal puncak (H) harus berada antara ${tglMulai} s.d. ${tglSelesai}.`);
+        }
         try {
             const res = await apiFetch('/siaga-khusus/periode', {
                 method: 'POST',
@@ -1964,9 +2051,9 @@
                     id_periode: Number(document.getElementById('skPerId').value || 0),
                     nama_periode: document.getElementById('skPerNama').value.trim(),
                     judul_dokumen: document.getElementById('skPerJudul').value.trim(),
-                    tanggal_mulai: document.getElementById('skPerMulai').value,
-                    tanggal_selesai: document.getElementById('skPerSelesai').value,
-                    tanggal_puncak: document.getElementById('skPerPuncak').value,
+                    tanggal_mulai: tglMulai,
+                    tanggal_selesai: tglSelesai,
+                    tanggal_puncak: tglPuncak,
                     dasar_kegiatan: document.getElementById('skPerDasar').value,
                     pejabat_nama: document.getElementById('skPerPejNama').value.trim(),
                     pejabat_pangkat: document.getElementById('skPerPejPangkat').value.trim(),
@@ -1975,7 +2062,9 @@
                 },
             });
             const id = res.id_periode || (res.periode && res.periode.id_periode);
-            window.location.href = `${BASE}/siaga_khusus.php?id_periode=${encodeURIComponent(id)}&tanggal=${encodeURIComponent(BOOT.selectedDate || document.getElementById('skPerMulai').value)}`;
+            const savedPer = res.periode || { tanggal_mulai: tglMulai, tanggal_selesai: tglSelesai };
+            const targetDate = clampToPeriodeDate(BOOT.selectedDate || tglMulai, savedPer);
+            window.location.href = `${BASE}/siaga_khusus.php?id_periode=${encodeURIComponent(id)}&tanggal=${encodeURIComponent(targetDate)}`;
         } catch (err) {
             notify('error', 'Gagal menyimpan periode', err.message);
         }
@@ -2197,7 +2286,14 @@
     function applyLaporanToForm(lap, isNewCopy = false) {
         document.getElementById('skLapId').value = isNewCopy ? '0' : (lap.id_laporan || '0');
         if (lap.id_posko) document.getElementById('skLapPosko').value = String(lap.id_posko);
-        if (!isNewCopy && lap.tanggal) document.getElementById('skLapTanggal').value = lap.tanggal;
+        const lapTglEl = document.getElementById('skLapTanggal');
+        if (lapTglEl) {
+            const { min, max } = getPeriodeBounds(BOOT.activePeriode);
+            if (min) lapTglEl.min = min; else lapTglEl.removeAttribute('min');
+            if (max) lapTglEl.max = max; else lapTglEl.removeAttribute('max');
+            if (!isNewCopy && lap.tanggal) lapTglEl.value = clampToPeriodeDate(lap.tanggal, BOOT.activePeriode);
+            else if (lapTglEl.value) lapTglEl.value = clampToPeriodeDate(lapTglEl.value, BOOT.activePeriode);
+        }
         document.getElementById('skLapShiftKe').value = lap.shift_ke || 1;
         document.getElementById('skLapShiftLabel').value = lap.shift_label || `Shift ${lap.shift_ke || 1}`;
         document.getElementById('skLapMulai').value = lap.waktu_mulai || '08.00';
@@ -2374,13 +2470,17 @@
             const keepPosko = document.getElementById('skLapPosko').value;
             const keepShift = document.getElementById('skLapShiftKe').value;
             const keepLabel = document.getElementById('skLapShiftLabel').value;
+            const currentLapDate = clampToPeriodeDate(document.getElementById('skLapTanggal').value || BOOT.selectedDate, BOOT.activePeriode);
+            const parsedDate = p.tanggal || '';
+            const outOfRange = Boolean(res.parsed_date_out_of_range) || (parsedDate !== '' && !isDateWithinPeriode(parsedDate, BOOT.activePeriode));
+            const safeDate = (!outOfRange && parsedDate) ? parsedDate : currentLapDate;
             applyLaporanToForm(Object.assign({
                 id_posko: allowSwitch ? (p.matched_posko_id || keepPosko) : keepPosko,
-                tanggal: p.tanggal || document.getElementById('skLapTanggal').value,
+                tanggal: safeDate,
                 shift_ke: Number(keepShift || 1),
                 shift_label: keepLabel,
                 raw_wa_import: raw,
-            }, p, allowSwitch ? {} : { matched_posko_id: Number(keepPosko), id_posko: Number(keepPosko) }), keepId === '0');
+            }, p, { tanggal: safeDate }, allowSwitch ? {} : { matched_posko_id: Number(keepPosko), id_posko: Number(keepPosko) }), keepId === '0');
             document.getElementById('skLapId').value = keepId;
             if (!allowSwitch) document.getElementById('skLapPosko').value = keepPosko;
 
@@ -2388,11 +2488,14 @@
                 ? `Smart Analis (${res.provider_label}${res.model ? ' / ' + res.model : ''})`
                 : (res.provider_label || 'Ekstrak Cepat Lokal');
             const noteStr = res.notice ? ` — ${res.notice}` : '';
+            const rangeWarnStr = outOfRange && parsedDate
+                ? ` [Peringatan: tanggal WA ${parsedDate} di luar rentang periode (${getPeriodeBounds().min} s.d. ${getPeriodeBounds().max}); tanggal form dipertahankan ${safeDate}]`
+                : '';
             const matchedStr = Number(res.personil_matched_count || 0) > 0 ? `, ${res.personil_matched_count} nama dicocokkan ke jadwal` : '';
             const kapalCount = (p.update_mode === 'pelabuhan' && Array.isArray(p.update?.kapal)) ? p.update.kapal.length : 0;
             const kapalStr = kapalCount > 0 ? `, ${kapalCount} kapal` : '';
             const persStr = `, ${(p.personil_nama || []).length} personil`;
-            document.getElementById('skParseFeedback').textContent = `[${srcInfo}] Berhasil diekstrak: ${(p.timeline || []).length} kegiatan, ${(p.potensi || []).length} potensi${persStr}${kapalStr}, ${(p.alut || []).length} alut, mode: ${p.update_mode || '-'}${matchedStr}${noteStr}`;
+            document.getElementById('skParseFeedback').textContent = `[${srcInfo}] Berhasil diekstrak: ${(p.timeline || []).length} kegiatan, ${(p.potensi || []).length} potensi${persStr}${kapalStr}, ${(p.alut || []).length} alut, mode: ${p.update_mode || '-'}${matchedStr}${noteStr}${rangeWarnStr}`;
             okParse = true;
             setButtonSuccess(btn, mode === 'ai' ? 'Smart Ekstrak Selesai' : 'Ekstrak Selesai');
         } catch (err) {
@@ -2467,6 +2570,11 @@
     // Submit Laporan Shift
     document.getElementById('skFormLaporan')?.addEventListener('submit', async (e) => {
         e.preventDefault();
+        const lapDateVal = document.getElementById('skLapTanggal').value;
+        if (!isDateWithinPeriode(lapDateVal, BOOT.activePeriode)) {
+            const { min, max } = getPeriodeBounds(BOOT.activePeriode);
+            return notify('warning', 'Tanggal di luar periode', `Tanggal laporan (${lapDateVal}) harus berada dalam rentang periode ${min} s.d. ${max}.`);
+        }
         const btn = document.getElementById('btnSkSaveLaporan');
         if (btn) btn.disabled = true;
 
@@ -2892,6 +3000,9 @@
             BOOT.waGabungan = data.wa_gabungan;
             const waPre = document.getElementById('skWaGabunganPre');
             if (waPre) waPre.textContent = data.wa_gabungan;
+        }
+        if (data.wa_units && typeof data.wa_units === 'object') {
+            BOOT.waUnits = data.wa_units;
         }
         syncDokTabShiftSelect();
         renderDokTab();

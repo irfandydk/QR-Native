@@ -1972,6 +1972,7 @@ class SiagaKhususJadwalService {
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal)) {
             throw new InvalidArgumentException('Format tanggal tidak valid.');
         }
+        SiagaKhususModel::assertDateWithinPeriode($idPeriode, $tanggal, 'Tanggal kehadiran');
 
         $roster = self::buildRosterCandidates($idPeriode, $tanggal);
         // Deduplikasi & kanonikalisasi item masuk
@@ -2166,7 +2167,7 @@ class SiagaKhususJadwalService {
         if ($idPeriode <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal)) {
             throw new InvalidArgumentException('Periode dan tanggal wajib valid.');
         }
-        $periode = SiagaKhususModel::getPeriodeById($idPeriode);
+        $periode = SiagaKhususModel::assertDateWithinPeriode($idPeriode, $tanggal, 'Tanggal kehadiran');
         if (!$periode) {
             throw new InvalidArgumentException('Periode tidak ditemukan.');
         }
@@ -2297,7 +2298,7 @@ class SiagaKhususJadwalService {
         if ($idPeriode <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal)) {
             throw new InvalidArgumentException('Periode dan tanggal wajib valid.');
         }
-        $periode = SiagaKhususModel::getPeriodeById($idPeriode);
+        $periode = SiagaKhususModel::assertDateWithinPeriode($idPeriode, $tanggal, 'Tanggal kehadiran');
         if (!$periode) {
             throw new InvalidArgumentException('Periode tidak ditemukan.');
         }
@@ -2751,7 +2752,7 @@ class SiagaKhususJadwalService {
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal)) {
             throw new InvalidArgumentException('Format tanggal tidak valid.');
         }
-        $periode = SiagaKhususModel::getPeriodeById($idPeriode);
+        $periode = SiagaKhususModel::assertDateWithinPeriode($idPeriode, $tanggal, 'Tanggal kehadiran');
         if (!$periode) {
             throw new InvalidArgumentException('Periode tidak ditemukan.');
         }

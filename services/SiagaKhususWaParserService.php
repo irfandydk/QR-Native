@@ -459,7 +459,7 @@ class SiagaKhususWaParserService {
 
         foreach ($lines as $ln) {
             $c = self::stripListPrefix(str_replace('*', '', $ln));
-            if ($c === '') {
+            if ($c === '' || preg_match('/^Jumlah\s+Kapal\b/iu', $c)) {
                 continue;
             }
 
@@ -543,7 +543,7 @@ class SiagaKhususWaParserService {
                 }
             }
             if (preg_match('/^(?:Kendaraan|R2|R4|R6|Motor|Mobil|Truk)\s*[:=]\s*(.+)$/iu', $c, $m)) {
-                $current['kendaraan'] = trim($m[1]);
+                $current['kendaraan'] = trim((string)preg_replace('/\s*(?:unit|buah|bh)\s*$/iu', '', trim($m[1])));
             }
         }
         $flush();

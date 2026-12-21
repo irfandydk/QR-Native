@@ -358,49 +358,37 @@ class SiagaKhususComposerService {
     }
 
     /**
-     * Format teks WhatsApp per Unit / Shift (Dokumen 1).
+     * Format teks WhatsApp per Unit / Shift (format standar ringkas siap impor ulang via Smart Ekstrak).
      */
     public static function formatWaUnit(array $periode, array $posko, array $laporan): string {
         $tglStr = self::formatTanggalIndo((string)$laporan['tanggal']);
+        $namaPeriodeUpper = mb_strtoupper(trim((string)($periode['nama_periode'] ?? 'SIAGA SAR KHUSUS')));
+        $namaUnitUpper = mb_strtoupper(trim((string)($posko['nama_unit_wa'] ?? 'UNIT SIAGA')));
+        $tempat = trim((string)($laporan['tempat'] ?: ($posko['lokasi_default'] ?? '-')));
+        $waktuMulai = trim((string)($laporan['waktu_mulai'] ?? '08.00'));
+        $waktuSelesai = trim((string)($laporan['waktu_selesai'] ?? '16.00'));
+
         $lines = [
-            '--------------------',
-            'WE ARE FAMILY',
-            'PROFESIONAL _ MODERN _ TERUJI',
-            '--------------------',
+            'LAPORAN KEGIATAN ' . $namaPeriodeUpper,
+            '(' . $namaUnitUpper . ')',
             '',
-            'LAP. KEGIATAN ' . mb_strtoupper((string)$periode['nama_periode']),
-            'KANTOR PENCARIAN DAN PERTOLONGAN KELAS A KENDARI',
+            'Hari/Tanggal : ' . $tglStr,
+            'Tempat : ' . $tempat,
+            'Waktu : ' . $waktuMulai . ' - ' . $waktuSelesai . ' WITA',
             '',
-            '(' . mb_strtoupper((string)$posko['nama_unit_wa']) . ')',
-            $tglStr,
-            '',
-            'Yth : Ka. Basarnas',
-            'Cc : Pimti Madya dan Pratama',
-            '',
-            'Mohon izin melaporkan Kegiatan ' . (string)$periode['nama_periode'] . '.',
-            '',
-            '⚖️ Dasar Kegiatan :',
+            'KEGIATAN :',
         ];
 
-        foreach (($periode['dasar_kegiatan'] ?? []) as $idx => $dk) {
-            $lines[] = ($idx + 1) . '. ' . $dk;
-        }
-
-        $lines[] = '';
-        $lines[] = '📝 Pelaksanaan Giat:';
-        $lines[] = 'Hari/Tanggal : ' . $tglStr;
-        $lines[] = 'Tempat : ' . ((string)($laporan['tempat'] ?: ($posko['lokasi_default'] ?? '-')));
-        $lines[] = 'Waktu : ' . ($laporan['waktu_mulai'] ?? '08.00') . ' - ' . ($laporan['waktu_selesai'] ?? '16.00') . ' WITA';
-        $lines[] = '';
-        $lines[] = '📅 Kegiatan :';
         foreach (($laporan['timeline'] ?? []) as $idx => $tl) {
-            $lines[] = ($idx + 1) . '. ' . $tl['jam'] . ': ' . $tl['uraian'];
+            $lines[] = ($idx + 1) . '. ' . $tl['jam'] . ' : ' . $tl['uraian'];
         }
 
-        $lines[] = '';
-        $lines[] = 'Potensi Yang Terlibat :';
-        foreach (($laporan['potensi'] ?? []) as $idx => $pt) {
-            $lines[] = ($idx + 1) . '. ' . $pt['instansi'] . ' : ' . (int)$pt['jumlah'] . ' Org';
+        if (!empty($laporan['potensi'])) {
+            $lines[] = '';
+            $lines[] = 'POTENSI YANG TERLIBAT :';
+            foreach ($laporan['potensi'] as $idx => $pt) {
+                $lines[] = ($idx + 1) . '. ' . $pt['instansi'] . ' : ' . (int)$pt['jumlah'] . ' Org';
+            }
         }
 
         $lines[] = '';
@@ -409,14 +397,14 @@ class SiagaKhususComposerService {
             $lines[] = $ul;
         }
 
-        $lines[] = '';
-        $lines[] = '📋 Penanggung Jawab, Pengawasan & Pelaksanaan Giat :';
-        $lines[] = '1. Kepala Kantor Pencarian dan Pertolongan Kelas A Kendari';
-        $lines[] = '2. Kasi Operasi dan Siaga KPP Kendari';
         $regu = trim((string)($laporan['personil_regu'] ?? ''));
-        $lines[] = '3. Regu / Tim : ' . ($regu !== '' ? "*{$regu}*" : '-');
-        foreach (($laporan['personil_nama'] ?? []) as $nm) {
-            $lines[] = '- ' . $nm . ' ☑️';
+        $lines[] = '';
+        $lines[] = 'REGU / TIM : ' . ($regu !== '' ? $regu : '-');
+        foreach (($laporan['personil_nama'] ?? []) as $idx => $nm) {
+            $nmStr = trim((string)$nm);
+            if ($nmStr === '') continue;
+            $hasStatusNote = (bool)preg_match('/\((?:sakit|cuti|izin|ijin|dinas|dl|tk|alpha|tidak hadir)[^)]*\)\s*$/iu', $nmStr);
+            $lines[] = ($idx + 1) . '. ' . $nmStr . ($hasStatusNote ? '' : ' ✅');
         }
 
         if (!empty($laporan['alut'])) {
@@ -430,19 +418,16 @@ class SiagaKhususComposerService {
         $lines[] = '';
         $lines[] = 'Cuaca : ' . ((string)($laporan['cuaca'] ?? 'Cerah'));
         $lines[] = '';
-        $lines[] = '📝 HASIL KEGIATAN :';
+        $lines[] = 'HASIL KEGIATAN :';
         $hasil = trim((string)($laporan['hasil_kegiatan'] ?? ''));
-        $lines[] = '• ' . ($hasil !== '' ? $hasil : 'Kegiatan pemantauan berjalan aman, lancar, dan terkendali.');
+        $hasilLines = array_values(array_filter(array_map('trim', preg_split('/\r?\n/', $hasil !== '' ? $hasil : 'Kegiatan pemantauan berjalan aman, lancar, dan terkendali.') ?: [])));
+        foreach ($hasilLines as $hl) {
+            $lines[] = '• ' . $hl;
+        }
         $lines[] = '';
-        $lines[] = 'Kondisi Kesehatan';
-        $lines[] = '• ' . ((string)($laporan['kondisi_kesehatan'] ?? 'Personil PAM dalam keadaan baik dan sehat.'));
-        $lines[] = '';
-        $lines[] = 'Demikian Sebagai Laporan, Terima kasih.';
-        $lines[] = '';
-        $lines[] = 'TTD';
-        $lines[] = 'Ka. KPP KDI';
-        $lines[] = '';
-        $lines = array_merge($lines, self::formatFooterLines((array)($periode['footer'] ?? [])));
+        $lines[] = 'Kondisi Kesehatan :';
+        $kes = trim((string)($laporan['kondisi_kesehatan'] ?? 'Personil PAM dalam keadaan baik dan sehat.'));
+        $lines[] = '• ' . ($kes !== '' ? $kes : 'Personil PAM dalam keadaan baik dan sehat.');
 
         return implode("\n", $lines);
     }

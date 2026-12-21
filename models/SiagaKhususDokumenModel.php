@@ -230,6 +230,9 @@ class SiagaKhususDokumenModel {
      * Mengembalikan rev baru, atau null bila terjadi bentrok rev.
      */
     public static function saveDraft(int $idPeriode, string $tanggal, array $patch, int $expectedRev): ?int {
+        if (class_exists('SiagaKhususModel')) {
+            SiagaKhususModel::assertDateWithinPeriode($idPeriode, $tanggal, 'Tanggal draf dokumen');
+        }
         $db = getDB();
         $ownTx = !$db->inTransaction();
         if ($ownTx) {

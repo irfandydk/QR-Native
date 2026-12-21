@@ -219,7 +219,12 @@ TXT;
     $periode = SiagaKhususModel::getPeriodeById($idPeriode);
     $waUnit = SiagaKhususComposerService::formatWaUnit($periode, $kpp, SiagaKhususModel::getLaporanById($lapKpp1));
     $waGab = SiagaKhususComposerService::formatWaGabungan($periode, $tgl, $poskos, $allLap);
-    assertSk(stripos($waUnit, 'BANDARA') !== false && str_contains($waUnit, 'WE ARE FAMILY'), 'WA Unit mengandung header resmi & unit');
+    assertSk(
+        str_contains($waUnit, 'LAPORAN KEGIATAN')
+        && stripos($waUnit, 'BANDARA') !== false
+        && !str_contains($waUnit, 'Yth : Ka. Basarnas'),
+        'WA Unit memakai format standar siap impor tanpa header formal Ka. Basarnas'
+    );
     assertSk(
         str_contains($waGab, '*H-7*') && str_contains($waGab, '*I. ') && str_contains($waGab, '*VII. '),
         'WA Gabungan memuat label *H-7* dan blok Romawi I sampai VII'
@@ -2284,6 +2289,156 @@ TXT;
         && count($aiMerged1213['update']['kapal'] ?? []) === 2
         && (int)($aiMerged1213['alut'][0]['jumlah'] ?? 0) === 1,
         'V12 #13: Smart Ekstrak tangguh terhadap U+2007/U+2060 WA, json_encode valid, UPDATE kapal multi-baris, regu baris bawah, alut nomor lambung 102=1 Unit, JSON mode AI & non-destructive merge'
+    );
+
+    // V12 #14: Pembatasan ketat rentang tanggal periode [tanggal_mulai, tanggal_selesai] (mis. 2026-07-01 s.d. 2026-07-05)
+    $puncakRejected1214 = false;
+    try {
+        SiagaKhususModel::savePeriode([
+            'nama_periode' => 'Test Invalid Puncak',
+            'judul_dokumen' => 'TEST INVALID PUNCAK',
+            'tanggal_mulai' => '2026-07-01',
+            'tanggal_selesai' => '2026-07-05',
+            'tanggal_puncak' => '2026-07-10',
+            'is_active' => 0,
+        ], 'test');
+    } catch (InvalidArgumentException) {
+        $puncakRejected1214 = true;
+    }
+
+    $idPer1214 = SiagaKhususModel::savePeriode([
+        'nama_periode' => 'Test V1214 Juli 2026',
+        'judul_dokumen' => 'SIAGA SAR KHUSUS JULI 2026',
+        'tanggal_mulai' => '2026-07-01',
+        'tanggal_selesai' => '2026-07-05',
+        'tanggal_puncak' => '2026-07-03',
+        'is_active' => 0,
+    ], 'test');
+    $per1214 = SiagaKhususModel::getPeriodeById($idPer1214);
+    $poskos1214 = SiagaKhususModel::getPoskos($idPer1214, true);
+    $pid1214 = (int)$poskos1214[0]['id_posko'];
+
+    $assertRejected = static function (callable $fn): bool {
+        try {
+            $fn();
+            return false;
+        } catch (InvalidArgumentException) {
+            return true;
+        }
+    };
+
+    $dummyPath1214 = 'uploads/siaga_khusus/sk_test_1214.jpg';
+    $outDates1214 = ['2026-06-30', '2026-07-06'];
+    $allOutRejected1214 = true;
+    foreach ($outDates1214 as $badDate) {
+        $allOutRejected1214 = $allOutRejected1214
+            && $assertRejected(static fn() => SiagaKhususModel::saveLaporan(['id_periode' => $idPer1214, 'id_posko' => $pid1214, 'tanggal' => $badDate, 'shift_ke' => 1], 'test'))
+            && $assertRejected(static fn() => SiagaKhususModel::manageLaporanDokumentasi($idPer1214, $badDate, $pid1214, null, 'attach', ['path' => $dummyPath1214], 'test'))
+            && $assertRejected(static fn() => SiagaKhususDokumenModel::saveDraft($idPer1214, $badDate, ['sections' => []], 0))
+            && $assertRejected(static fn() => SiagaKhususPublisherService::publish($idPer1214, $badDate, 'test', 0))
+            && $assertRejected(static fn() => SiagaKhususJadwalService::saveAttendanceBulk($idPer1214, $badDate, []))
+            && $assertRejected(static fn() => SiagaKhususJadwalService::addManualAttendancePerson($idPer1214, $badDate, ['nama' => 'Budi', 'grup_hadir_no' => 1]));
+    }
+
+    $okLapStart = SiagaKhususModel::saveLaporan(['id_periode' => $idPer1214, 'id_posko' => $pid1214, 'tanggal' => '2026-07-01', 'shift_ke' => 1], 'test');
+    $okLapEnd = SiagaKhususModel::saveLaporan(['id_periode' => $idPer1214, 'id_posko' => $pid1214, 'tanggal' => '2026-07-05', 'shift_ke' => 1], 'test');
+    $labelStart1214 = SiagaKhususComposerService::hitungLabelHari('2026-07-01', '2026-07-03', '2026-07-01');
+    $labelEnd1214 = SiagaKhususComposerService::hitungLabelHari('2026-07-05', '2026-07-03', '2026-07-01');
+
+    $skIndex1214 = (string)file_get_contents(ROOT_DIR . '/views/siaga_khusus/index.php');
+    $skJs1214 = (string)file_get_contents(ROOT_DIR . '/assets/js/pages/siaga_khusus.js');
+
+    assertSk(
+        $puncakRejected1214
+        && SiagaKhususModel::clampDateToPeriode($per1214, '2026-06-20') === '2026-07-01'
+        && SiagaKhususModel::clampDateToPeriode($per1214, '2026-07-20') === '2026-07-05'
+        && SiagaKhususModel::clampDateToPeriode($per1214, '2026-07-03') === '2026-07-03'
+        && $allOutRejected1214
+        && $okLapStart > 0 && $okLapEnd > 0
+        && $labelStart1214 === 'H-2' && $labelEnd1214 === 'H+2'
+        && str_contains($skIndex1214, 'id="skDateInput" value="<?= e($selectedDate) ?>" min="<?= e($periodeMinDate) ?>" max="<?= e($periodeMaxDate) ?>"')
+        && str_contains($skIndex1214, 'id="skLapTanggal" required value="<?= e($selectedDate) ?>" min="<?= e($periodeMinDate) ?>" max="<?= e($periodeMaxDate) ?>"')
+        && str_contains($skIndex1214, '$canPrevDate')
+        && str_contains($skIndex1214, '$canNextDate')
+        && str_contains($skJs1214, 'function isDateWithinPeriode(')
+        && str_contains($skJs1214, 'function clampToPeriodeDate('),
+        'V12 #14: Pembatasan rentang tanggal periode [mulai..selesai] memblokir tanggal di luar rentang pada laporan/dok/draf/terbit/kehadiran, clamp & UI guard aktif'
+    );
+
+    // V12 #15: Pratinjau WA per Unit & format standar siap impor (tanpa tujuan Ka. Basarnas) + round-trip bersih
+    $pacitanPosko1215 = null;
+    foreach ($poskos1214 as $pk15) {
+        if (stripos((string)$pk15['nama_unit_wa'], 'PACITAN') !== false) {
+            $pacitanPosko1215 = $pk15;
+            break;
+        }
+    }
+    $lap1215 = [
+        'tanggal' => '2026-07-02',
+        'tempat' => 'Pelabuhan ASDP Amolengo - Labuan',
+        'waktu_mulai' => '06.45',
+        'waktu_selesai' => '14.30',
+        'timeline' => [
+            ['jam' => '06.45', 'uraian' => 'Briefing Persiapan Siaga'],
+            ['jam' => '14.30', 'uraian' => 'Sandar di Dermaga Kendari'],
+        ],
+        'potensi' => [
+            ['instansi' => 'TNI AD', 'jumlah' => 2],
+            ['instansi' => 'ASDP', 'jumlah' => 4],
+        ],
+        'update_mode' => 'pelabuhan',
+        'update' => [
+            'kapal' => [
+                ['nama' => 'KMP. Rajawali Nusantara', 'status' => 'Berangkat', 'jam' => '09.28', 'rute' => 'Amolengo - Labuan', 'naik' => '129', 'turun' => '', 'lanjut' => '', 'kendaraan' => '5'],
+            ],
+            'catatan' => '',
+        ],
+        'personil_regu' => 'CHARLIE, DELTA, ECHO',
+        'personil_nama' => ['Ruslan, S.T', 'Ince Hasan (Cuti)'],
+        'alut' => [
+            ['nama' => 'KN. SAR PACITAN 102', 'jumlah' => 1, 'satuan' => 'Unit'],
+        ],
+        'cuaca' => 'Cerah Berawan',
+        'hasil_kegiatan' => 'Pelaksanaan Siaga SAR Khusus berjalan lancar.',
+        'kondisi_kesehatan' => 'Seluruh personil sehat.',
+    ];
+    $waUnit1215 = SiagaKhususComposerService::formatWaUnit($per1214, $pacitanPosko1215, $lap1215);
+    $rt1215 = SiagaKhususWaParserService::parse($waUnit1215, $poskos1214);
+    $skView1215 = (string)file_get_contents(ROOT_DIR . '/views/siaga_khusus/index.php');
+    $skJs1215 = (string)file_get_contents(ROOT_DIR . '/assets/js/pages/siaga_khusus.js');
+
+    assertSk(
+        !str_contains($waUnit1215, 'Yth : Ka. Basarnas')
+        && !str_contains($waUnit1215, 'Cc : Pimti')
+        && !str_contains($waUnit1215, 'Dasar Kegiatan')
+        && !str_contains($waUnit1215, 'TTD')
+        && !str_contains($waUnit1215, 'Ka. KPP KDI')
+        && (int)($rt1215['matched_posko_id'] ?? 0) === (int)$pacitanPosko1215['id_posko']
+        && ($rt1215['tanggal'] ?? '') === '2026-07-02'
+        && ($rt1215['tempat'] ?? '') === 'Pelabuhan ASDP Amolengo - Labuan'
+        && ($rt1215['waktu_mulai'] ?? '') === '06.45'
+        && ($rt1215['waktu_selesai'] ?? '') === '14.30'
+        && count($rt1215['timeline'] ?? []) === 2
+        && count($rt1215['potensi'] ?? []) === 2
+        && ($rt1215['personil_regu'] ?? '') === 'CHARLIE, DELTA, ECHO'
+        && count($rt1215['personil_nama'] ?? []) === 2
+        && ($rt1215['personil_kehadiran'][1]['status'] ?? '') === 'CUTI'
+        && ($rt1215['update_mode'] ?? '') === 'pelabuhan'
+        && count($rt1215['update']['kapal'] ?? []) === 1
+        && ($rt1215['update']['kapal'][0]['kendaraan'] ?? '') === '5'
+        && ($rt1215['update']['catatan'] ?? '') === ''
+        && ($rt1215['alut'][0]['nama'] ?? '') === 'KN. SAR PACITAN 102'
+        && (int)($rt1215['alut'][0]['jumlah'] ?? 0) === 1
+        && ($rt1215['cuaca'] ?? '') === 'Cerah Berawan'
+        && ($rt1215['hasil_kegiatan'] ?? '') === 'Pelaksanaan Siaga SAR Khusus berjalan lancar.'
+        && ($rt1215['kondisi_kesehatan'] ?? '') === 'Seluruh personil sehat.'
+        && str_contains($skView1215, 'id="skModalWaUnit"')
+        && str_contains($skView1215, 'id="skWaUnitPre"')
+        && str_contains($skView1215, 'id="btnSkCopyWaUnitModal"')
+        && str_contains($skView1215, 'sk-btn-preview-unit')
+        && str_contains($skJs1215, 'function openWaUnitModal(')
+        && str_contains($skJs1215, "'skModalWaUnit'"),
+        'V12 #15: Format WA per Unit standar siap impor (tanpa Ka. Basarnas), round-trip parser bersih, & modal pratinjau WA Unit tersedia'
     );
 } finally {
     if ($initialSqlDump !== '') {

@@ -113,10 +113,16 @@ class SiagaKhususApiController extends BaseApiController {
     private static function dashboard(): void {
         self::requireAuth();
         $idPeriode = (int)($_GET['id_periode'] ?? 0);
-        $tanggal = trim((string)($_GET['tanggal'] ?? date('Y-m-d')));
+        $rawTanggal = trim((string)($_GET['tanggal'] ?? date('Y-m-d')));
+        $tanggal = preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawTanggal) ? $rawTanggal : date('Y-m-d');
         $periode = SiagaKhususModel::getPeriodeById($idPeriode);
         if (!$periode) {
             self::error('Periode tidak ditemukan.', 404);
+        }
+        $dateClamped = false;
+        if (!SiagaKhususModel::isDateInPeriode($periode, $tanggal)) {
+            $tanggal = SiagaKhususModel::clampDateToPeriode($periode, $tanggal);
+            $dateClamped = true;
         }
         $poskos = SiagaKhususModel::getPoskos($idPeriode, true);
         $allLaporan = SiagaKhususModel::getLaporanByTanggal($idPeriode, $tanggal);
@@ -137,6 +143,7 @@ class SiagaKhususApiController extends BaseApiController {
         self::json([
             'periode' => $periode,
             'tanggal' => $tanggal,
+            'date_clamped' => $dateClamped,
             'label_hari' => SiagaKhususComposerService::hitungLabelHari($tanggal, $periode['tanggal_puncak'] ?? null, (string)$periode['tanggal_mulai']),
             'poskos' => $poskos,
             'laporan' => $allLaporan,
@@ -262,6 +269,21 @@ class SiagaKhususApiController extends BaseApiController {
             return $parsed;
         };
 
+        $periodeObj = $idPeriode > 0 ? SiagaKhususModel::getPeriodeById($idPeriode) : null;
+        $annotateParsedRange = static function (array $payload) use ($periodeObj): array {
+            if ($periodeObj) {
+                $pTgl = trim((string)($payload['parsed']['tanggal'] ?? ''));
+                $payload['periode_range'] = [
+                    'min' => (string)($periodeObj['tanggal_mulai'] ?? ''),
+                    'max' => (string)($periodeObj['tanggal_selesai'] ?? ''),
+                ];
+                if ($pTgl !== '' && !SiagaKhususModel::isDateInPeriode($periodeObj, $pTgl)) {
+                    $payload['parsed_date_out_of_range'] = true;
+                }
+            }
+            return $payload;
+        };
+
         if ($mode === 'ai') {
             self::checkAiRateLimit();
             if (session_status() === PHP_SESSION_ACTIVE) {
@@ -270,7 +292,7 @@ class SiagaKhususApiController extends BaseApiController {
             $aiRes = AiHelper::parseSiagaKhususWa($rawText, $poskos, $lockedPoskoId, $rosterHints);
             $aiRes['parsed'] = $canonicalizeParsedPersonil((array)($aiRes['parsed'] ?? []));
             $aiRes['personil_matched_count'] = (int)($aiRes['parsed']['personil_matched_count'] ?? 0);
-            self::json($aiRes);
+            self::json($annotateParsedRange($aiRes));
             return;
         }
 
@@ -279,14 +301,14 @@ class SiagaKhususApiController extends BaseApiController {
             $parsed['matched_posko_id'] = $lockedPoskoId;
         }
         $parsed = $canonicalizeParsedPersonil($parsed);
-        self::json([
+        self::json($annotateParsedRange([
             'parsed' => $parsed,
             'engine' => 'regex',
             'provider_label' => 'Parser Lokal (Regex)',
             'model' => '',
             'personil_matched_count' => (int)($parsed['personil_matched_count'] ?? 0),
             'notice' => '',
-        ]);
+        ]));
     }
 
     private static function saveLaporan(array $input): void {
@@ -479,10 +501,14 @@ class SiagaKhususApiController extends BaseApiController {
     private static function getKehadiran(): void {
         self::requireAuth();
         $idPeriode = (int)($_GET['id_periode'] ?? 0);
-        $tanggal = trim((string)($_GET['tanggal'] ?? date('Y-m-d')));
+        $rawTanggal = trim((string)($_GET['tanggal'] ?? date('Y-m-d')));
+        $tanggal = preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawTanggal) ? $rawTanggal : date('Y-m-d');
         $periode = SiagaKhususModel::getPeriodeById($idPeriode);
         if (!$periode) {
             self::error('Periode tidak ditemukan.', 404);
+        }
+        if (!SiagaKhususModel::isDateInPeriode($periode, $tanggal)) {
+            $tanggal = SiagaKhususModel::clampDateToPeriode($periode, $tanggal);
         }
         $daily = SiagaKhususJadwalService::getDailyAttendance($idPeriode, $tanggal);
         $wa = SiagaKhususJadwalService::formatWaKehadiran($periode, $tanggal, $daily);
