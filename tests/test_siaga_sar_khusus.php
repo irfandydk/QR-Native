@@ -1870,6 +1870,61 @@ TXT;
         AiHelper::setHttpClient(null);
         $db->prepare("UPDATE AppSettings SET ai_config_json = ?, gemini_api_key = ? WHERE id = 1")->execute([$origAiJson === false ? null : $origAiJson, (string)($origGeminiKey ?: '')]);
     }
+
+    // === V12 #9: Perbaikan Unduh PDF (.sk-sheet), Favicon Tab, & Redesign Halaman Cetak ===
+    $pdfExpSrc = (string)file_get_contents(ROOT_DIR . '/assets/js/pdf_document_exporter.js');
+    $skPrintSrc = (string)file_get_contents(ROOT_DIR . '/views/siaga_khusus/print.php');
+    $renopsPrintSrc = (string)file_get_contents(ROOT_DIR . '/views/operasi/renops_smeac_print.php');
+    $braPrintSrc = (string)file_get_contents(ROOT_DIR . '/views/bra/public_print.php');
+    $chromeSvcSrc = (string)file_get_contents(ROOT_DIR . '/services/ChromePdfService.php');
+
+    assertSk(
+        str_contains($pdfExpSrc, 'window.downloadOfficialPdf = function')
+        && str_contains($pdfExpSrc, ".sk-sheet")
+        && !str_contains($pdfExpSrc, '⏳')
+        && str_contains($pdfExpSrc, 'aria-busy')
+        && str_contains($pdfExpSrc, 'data-pdf-status')
+        && str_contains($chromeSvcSrc, 'runWithTimeout($cmd, 30)')
+        && str_contains($skPrintSrc, "assetUrl('favicon.png')")
+        && str_contains($skPrintSrc, "assetUrl('favicon.ico')")
+        && !str_contains($skPrintSrc, 'rel="icon" type="image/svg+xml"')
+        && str_contains($skPrintSrc, 'getAppLogoUrl()')
+        && str_contains($skPrintSrc, 'role="toolbar"')
+        && !str_contains($skPrintSrc, "pdf_document_exporter.js') ?>\" defer fetchpriority=\"low\"")
+        && str_contains($renopsPrintSrc, "assetUrl('favicon.png')")
+        && str_contains($renopsPrintSrc, "assetUrl('favicon.ico')")
+        && !str_contains($renopsPrintSrc, 'rel="icon" type="image/svg+xml"')
+        && str_contains($renopsPrintSrc, 'getAppLogoUrl()')
+        && str_contains($renopsPrintSrc, 'role="toolbar"')
+        && !str_contains($renopsPrintSrc, "pdf_document_exporter.js') ?>\" defer fetchpriority=\"low\"")
+        && str_contains($braPrintSrc, "assetUrl('favicon.png')")
+        && str_contains($braPrintSrc, "assetUrl('favicon.ico')")
+        && !str_contains($braPrintSrc, 'rel="icon" type="image/svg+xml"')
+        && str_contains($braPrintSrc, 'src="<?= e($customLogo) ?>"')
+        && str_contains($braPrintSrc, 'role="toolbar"'),
+        'V12 #9: Exporter mendukung .sk-sheet (tanpa emoji), timeout 30s, & 3 halaman cetak memakai favicon.png/ico + logo aplikasi + toolbar'
+    );
+
+    $docPdf129 = SiagaKhususComposerService::resolveDocument($idPeriode, $tglV10);
+    if ($docPdf129 !== null && ChromePdfService::findChromeBinary() !== null) {
+        $doc = $docPdf129;
+        $mode = 'pratinjau';
+        $qrUrl = null;
+        $versiLabel = 'DRAF';
+        $isPublic = false;
+        $backUrl = BASE_URL . '/siaga_khusus.php?view=dokumen&id_periode=' . $idPeriode . '&tanggal=' . $tglV10;
+        $digantikanOleh = null;
+        ob_start();
+        include ROOT_DIR . '/views/siaga_khusus/print.php';
+        $htmlPdf129 = (string)ob_get_clean();
+        $pdfBytes129 = SiagaKhususPublisherService::renderHtmlToPdf($htmlPdf129);
+        assertSk(
+            is_string($pdfBytes129) && str_starts_with($pdfBytes129, '%PDF-') && strlen($pdfBytes129) > 10000,
+            'V12 #10: Render PDF vektor dari views/siaga_khusus/print.php hasil redesign menghasilkan %PDF- valid (>10KB)'
+        );
+    } else {
+        assertSk(false, 'V12 #10: Dokumen uji atau biner Chrome Headless tidak tersedia');
+    }
 } finally {
     if ($initialSqlDump !== '') {
         try {

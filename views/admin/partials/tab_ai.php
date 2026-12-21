@@ -193,7 +193,7 @@ $envFallbacks = is_array($aiConfig['env_fallbacks'] ?? null) ? $aiConfig['env_fa
                 Edit
               </button>
 
-              <form action="<?= BASE_URL ?>/admin.php?tab=ai&action=delete_ai_key" method="POST" class="inline form-delete-ai-key" data-delete-label="<?= e((string)$k['label']) ?>">
+              <form action="<?= BASE_URL ?>/admin.php?tab=ai&action=delete_ai_key" method="POST" class="inline form-delete-ai-key" data-delete-label="<?= e((string)$k['label']) ?>" data-confirm="Apakah Anda yakin ingin menghapus profil API Key &quot;<?= e((string)$k['label']) ?>&quot;? Tindakan ini tidak dapat dibatalkan." data-confirm-title="Hapus Profil API Key" data-confirm-btn="Ya, Hapus" data-confirm-danger="true">
                 <?= csrfInput() ?>
                 <input type="hidden" name="ai_key_id" value="<?= e((string)$k['id']) ?>" />
                 <button type="submit" class="h-8 px-2.5 rounded-lg border border-rose-300/90 dark:border-rose-800/90 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-[11px] font-semibold transition cursor-pointer">
@@ -607,14 +607,6 @@ $envFallbacks = is_array($aiConfig['env_fallbacks'] ?? null) ? $aiConfig['env_fa
     });
   });
 
-  document.querySelectorAll('.form-delete-ai-key').forEach(function(frm) {
-    frm.addEventListener('submit', function(ev) {
-      const lbl = frm.getAttribute('data-delete-label') || 'ini';
-      if (!window.confirm('Hapus profil API Key "' + lbl + '"?')) {
-        ev.preventDefault();
-      }
-    });
-  });
 
   async function runConnectionTest(payload) {
     const resp = await fetch(TEST_ENDPOINT, {

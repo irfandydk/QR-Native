@@ -895,7 +895,9 @@
                     showCancelButton: true,
                     confirmButtonText: 'Ya, Hapus',
                     cancelButtonText: 'Batal',
-                    confirmButtonColor: '#e11d48',
+                    confirmButtonColor: '#EF4444',
+                    reverseButtons: true,
+                    allowOutsideClick: false,
                 });
                 confirmed = Boolean(res.isConfirmed);
             } else {
@@ -1114,7 +1116,22 @@
             btn.addEventListener('click', async () => {
                 const row = btn.closest('[data-dok-row-path]');
                 if (!row) return;
-                if (!confirm('Lepas dokumentasi ini dari dokumen & laporan shift? Berkas asli di Studio tetap aman.')) return;
+                const ok = typeof window.confirmAction === 'function'
+                    ? await window.confirmAction('Lepas Dokumentasi?', 'Lepas dokumentasi ini dari dokumen & laporan shift? Berkas asli di Studio tetap aman.', 'Ya, Lepas', true)
+                    : (typeof Swal !== 'undefined'
+                        ? Boolean((await Swal.fire({
+                            icon: 'warning',
+                            title: 'Lepas Dokumentasi?',
+                            text: 'Lepas dokumentasi ini dari dokumen & laporan shift? Berkas asli di Studio tetap aman.',
+                            showCancelButton: true,
+                            confirmButtonText: 'Ya, Lepas',
+                            cancelButtonText: 'Batal',
+                            confirmButtonColor: '#EF4444',
+                            reverseButtons: true,
+                            allowOutsideClick: false,
+                        })).isConfirmed)
+                        : false);
+                if (!ok) return;
                 try {
                     await mutateDokumentasi({
                         id_posko: Number(row.dataset.dokRowPosko),
@@ -1152,6 +1169,8 @@
                 confirmButtonText: 'Ya, Terbitkan',
                 cancelButtonText: 'Batal',
                 confirmButtonColor: '#ea580c',
+                reverseButtons: true,
+                allowOutsideClick: false,
             });
             if (!ok.isConfirmed) return;
         } else if (!confirm('Terbitkan Dokumen & Buat QR Code resmi?')) {

@@ -3329,8 +3329,10 @@
           : `Kolase resolusi ${outW}x${outH} px telah tersimpan rapi di arsip.`,
         icon: 'success',
         showCancelButton: true,
+        confirmButtonColor: '#ea580c',
         confirmButtonText: cfg.allowOperasiSelect ? 'Lihat Pusat Dokumentasi' : 'Lihat Arsip Operasi',
         cancelButtonText: isEdit ? 'Lanjut Edit' : 'Buat Kolase Lagi',
+        reverseButtons: true,
       });
       if (go.isConfirmed && cfg.backDetailUrl) {
         window.location.href = cfg.backDetailUrl;
@@ -4138,7 +4140,9 @@
         showCancelButton: true,
         confirmButtonText: 'Buang Perubahan & Kembali',
         cancelButtonText: 'Lanjut Edit',
-        confirmButtonColor: '#e11d48',
+        confirmButtonColor: '#EF4444',
+        reverseButtons: true,
+        allowOutsideClick: false,
       });
       if (!res.isConfirmed) return;
     } else if (state.isDirty) {
@@ -4172,8 +4176,10 @@
         confirmButtonText: 'Buang Perubahan & Kembali',
         denyButtonText: 'Simpan Draf & Kembali',
         cancelButtonText: 'Tetap di Studio',
-        confirmButtonColor: '#e11d48',
+        confirmButtonColor: '#EF4444',
         denyButtonColor: '#0284c7',
+        reverseButtons: true,
+        allowOutsideClick: false,
       });
       if (res.isConfirmed) {
         hideUndoBar();
@@ -4603,6 +4609,8 @@
           confirmButtonText: 'Gunakan Arsip Asli',
           cancelButtonText: 'Pulihkan Draf Terakhir',
           confirmButtonColor: '#ea580c',
+          reverseButtons: true,
+          allowOutsideClick: false,
         });
         if (choice.dismiss === Swal.DismissReason.cancel) {
           await hydrateFromDraft(savedDraft);

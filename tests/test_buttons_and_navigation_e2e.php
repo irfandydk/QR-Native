@@ -163,6 +163,41 @@ assertCondition(
     str_contains($appJsContent, "window.addEventListener('pageshow'")
 );
 
+// Audit penyelarasan tema SweetAlert2 global & penghapusan window.confirm di Admin + Siaga
+$tabAiContent = (string)file_get_contents(ROOT_DIR . '/views/admin/partials/tab_ai.php');
+$tabAdminContent = (string)file_get_contents(ROOT_DIR . '/views/admin/partials/tab_admin.php');
+$styleCssContent = (string)file_get_contents(ROOT_DIR . '/assets/css/style.css');
+$skJsContent = (string)file_get_contents(ROOT_DIR . '/assets/js/pages/siaga_khusus.js');
+$skDokJsContent = (string)file_get_contents(ROOT_DIR . '/assets/js/pages/siaga_khusus_dokumen.js');
+
+assertCondition(
+    "tab_ai.php dan tab_admin.php bebas window.confirm dan menggunakan data-confirm SweetAlert2",
+    !str_contains($tabAiContent, 'window.confirm(')
+        && str_contains($tabAiContent, 'data-confirm=')
+        && !str_contains($tabAdminContent, 'window.confirm(')
+        && str_contains($tabAdminContent, 'data-confirm=')
+);
+assertCondition(
+    "assets/js/app.js membungkus Swal.fire secara global via installUnifiedSwalTheme dan getSwalTheme",
+    str_contains($appJsContent, 'function installUnifiedSwalTheme()')
+        && str_contains($appJsContent, 'function getSwalTheme()')
+        && str_contains($appJsContent, 'rootSwal.fire = function')
+);
+assertCondition(
+    "assets/css/style.css memuat aturan SweetAlert2 global (radius 22px, tombol 12px, blur 6px)",
+    str_contains($styleCssContent, '.swal2-popup:not(.swal2-toast)')
+        && str_contains($styleCssContent, 'border-radius: 22px')
+        && str_contains($styleCssContent, 'border-radius: 12px')
+        && str_contains($styleCssContent, 'blur(6px)')
+);
+assertCondition(
+    "siaga_khusus.js dan siaga_khusus_dokumen.js bebas native confirm() langsung pada aksi hapus regu/posko/shift/dokumentasi",
+    !str_contains($skJsContent, "if (!confirm('Hapus regu")
+        && !str_contains($skJsContent, "if (!confirm('Hapus posko")
+        && !str_contains($skJsContent, "if (!confirm('Hapus laporan shift")
+        && !str_contains($skDokJsContent, "if (!confirm('Lepas dokumentasi")
+);
+
 // -------------------------------------------------------------
 // SEKSI 5: AUDIT CSRF FORM PROTECTION PADA SELURUH VIEWS
 // -------------------------------------------------------------

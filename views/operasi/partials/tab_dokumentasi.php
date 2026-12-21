@@ -199,21 +199,14 @@ window.closeDokPreviewModal = function() {
 };
 
 window.deleteOperasiDokumentasi = async function(idOperasi, docId, btnEl) {
-  let confirmed = false;
-  if (typeof Swal !== 'undefined') {
-    const res = await Swal.fire({
-      title: 'Hapus Arsip Dokumentasi?',
-      text: 'Berkas kolase foto/video ini akan dihapus permanen dari operasi.',
-      icon: 'warning',
-      showCancelButton: true,
-      confirmButtonColor: '#e11d48',
-      confirmButtonText: 'Ya, Hapus',
-      cancelButtonText: 'Batal'
-    });
-    confirmed = !!res.isConfirmed;
-  } else {
-    confirmed = window.confirm('Hapus arsip dokumentasi ini secara permanen?');
-  }
+  const confirmed = typeof window.confirmAction === 'function'
+    ? await window.confirmAction(
+        'Hapus Arsip Dokumentasi?',
+        'Berkas kolase foto/video ini akan dihapus permanen dari operasi.',
+        'Ya, Hapus',
+        true
+      )
+    : false;
   if (!confirmed) return;
 
   const csrfMeta = document.querySelector('meta[name="csrf-token"]');

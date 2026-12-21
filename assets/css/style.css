@@ -1849,3 +1849,52 @@ select.field-input {
   background-size: 1.1rem;
   text-overflow: ellipsis;
 }
+
+/* Unified QR-SAR SweetAlert2 Design System */
+body:not(.swal2-toast-shown) .swal2-container.swal2-backdrop-show {
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.swal2-popup:not(.swal2-toast) {
+  border-radius: 22px !important;
+  font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif !important;
+}
+.swal2-popup.swal2-toast {
+  border-radius: 16px !important;
+  font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif !important;
+}
+.swal2-title {
+  font-size: 1.05rem !important;
+  font-weight: 700 !important;
+  line-height: 1.35 !important;
+}
+.swal2-html-container {
+  font-size: 0.8125rem !important;
+  line-height: 1.5 !important;
+}
+.swal2-actions {
+  gap: 0.5rem !important;
+}
+.swal2-styled {
+  border-radius: 12px !important;
+  font-size: 0.78rem !important;
+  font-weight: 700 !important;
+  padding: 0.55rem 1.15rem !important;
+  margin: 0 !important;
+}
+.swal2-styled.swal2-confirm {
+  box-shadow: 0 6px 14px -4px rgba(15, 23, 42, 0.25) !important;
+}
+.swal2-input,
+.swal2-textarea,
+.swal2-select {
+  border-radius: 10px !important;
+  font-size: 0.8125rem !important;
+}
+html.dark .swal2-input,
+html.dark .swal2-textarea,
+html.dark .swal2-select {
+  background-color: #1e293b;
+  border-color: #334155;
+  color: #f8fafc;
+}

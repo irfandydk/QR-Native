@@ -18,14 +18,24 @@
 
     function showPdfAlert(title, text, icon) {
         if (typeof window.Swal !== 'undefined' && typeof window.Swal.fire === 'function') {
+            var dark = document.documentElement.classList.contains('dark')
+                || document.documentElement.getAttribute('data-theme') === 'dark'
+                || (document.body && document.body.classList.contains('dark'));
+            var alertIcon = icon || 'error';
             window.Swal.fire({
-                icon: icon || 'error',
+                icon: alertIcon,
                 title: title || 'Informasi PDF',
                 text: text || '',
                 confirmButtonText: 'Tutup',
-                confirmButtonColor: '#ea580c',
-                background: '#0f172a',
-                color: '#f8fafc'
+                confirmButtonColor: alertIcon === 'error' ? '#EF4444' : '#ea580c',
+                background: dark ? '#0f172a' : '#ffffff',
+                color: dark ? '#f8fafc' : '#0f172a',
+                customClass: {
+                    popup: 'rounded-2xl border ' + (dark ? 'border-slate-800' : 'border-slate-200') + ' shadow-2xl font-sans',
+                    title: 'text-base font-bold ' + (dark ? 'text-white' : 'text-slate-900'),
+                    htmlContainer: 'text-xs ' + (dark ? 'text-slate-400' : 'text-slate-600'),
+                    confirmButton: 'px-4 py-2 rounded-xl text-xs font-bold shadow-md cursor-pointer'
+                }
             });
         }
     }
@@ -273,14 +283,39 @@
         }
     }
 
+    function setPdfStatus(message) {
+        const el = document.querySelector('[data-pdf-status]');
+        if (el) {
+            el.textContent = message;
+        }
+    }
+
+    function normalizeSameHostHttps(urlStr) {
+        try {
+            const parsed = new URL(urlStr, window.location.href);
+            if (window.location.protocol === 'https:' && parsed.host === window.location.host && parsed.protocol === 'http:') {
+                parsed.protocol = 'https:';
+            }
+            return parsed.href;
+        } catch (e) {
+            return urlStr;
+        }
+    }
+
+    const PDF_SPINNER_SVG = '<svg class="w-4 h-4 animate-spin shrink-0" aria-hidden="true" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path></svg>';
+
     window.downloadOfficialPdf = function (customFilename, buttonEl) {
-        const sheet = document.querySelector('.page-sheet') || document.querySelector('#official-bra-document') || document.querySelector('.bra-official-paper');
-        if (!sheet) {
-            showPdfAlert('Dokumen Tidak Ditemukan', 'Elemen lembar dokumen (.page-sheet) tidak ditemukan.', 'error');
+        const btn = buttonEl || document.getElementById('btnDownloadPdf');
+        const vectorPdfUrl = btn ? (btn.getAttribute('data-pdf-url') || '') : '';
+        const sheet = document.querySelector('.page-sheet')
+            || document.querySelector('.sk-sheet')
+            || document.querySelector('#official-bra-document')
+            || document.querySelector('.bra-official-paper');
+        if (!sheet && !vectorPdfUrl) {
+            showPdfAlert('Dokumen Tidak Ditemukan', 'Elemen lembar dokumen (.page-sheet / .sk-sheet) tidak ditemukan.', 'error');
             return;
         }
 
-        const btn = buttonEl || document.getElementById('btnDownloadPdf');
         const originalBtnHtml = btn ? btn.innerHTML : '';
         const rawName = customFilename
             || (btn && btn.getAttribute('data-pdf-filename'))
@@ -290,13 +325,15 @@
 
         // Prioritaskan Engine PDF Vektor Sisi Server (Chrome Headless --print-to-pdf) agar teks dapat dicari (find)
         // dan tampilan 100% identik dengan Cetak PDF (window.print).
-        const vectorPdfUrl = btn ? btn.getAttribute('data-pdf-url') : '';
         if (vectorPdfUrl) {
+            const resolvedUrl = normalizeSameHostHttps(vectorPdfUrl);
             if (btn) {
                 btn.disabled = true;
-                btn.innerHTML = '<span class="inline-flex items-center gap-1.5">⏳ <span>Menyiapkan PDF...</span></span>';
+                btn.setAttribute('aria-busy', 'true');
+                btn.innerHTML = '<span class="inline-flex items-center gap-1.5">' + PDF_SPINNER_SVG + '<span>Menyiapkan PDF...</span></span>';
             }
-            fetch(vectorPdfUrl, { credentials: 'same-origin' })
+            setPdfStatus('Menyiapkan berkas PDF resmi...');
+            fetch(resolvedUrl, { credentials: 'same-origin' })
                 .then(function (res) {
                     const ct = (res.headers.get('content-type') || '').toLowerCase();
                     if (res.ok && ct.indexOf('application/pdf') !== -1) {
@@ -312,15 +349,19 @@
                     document.body.appendChild(a);
                     a.click();
                     document.body.removeChild(a);
-                    setTimeout(function () { URL.revokeObjectURL(blobUrl); }, 5000);
+                    setTimeout(function () { URL.revokeObjectURL(blobUrl); }, 15000);
+                    setPdfStatus('Berkas PDF siap diunduh.');
                     if (btn) {
                         btn.disabled = false;
+                        btn.removeAttribute('aria-busy');
                         btn.innerHTML = originalBtnHtml;
                     }
                 })
                 .catch(function () {
+                    setPdfStatus('PDF otomatis tidak tersedia. Membuka dialog cetak browser...');
                     if (btn) {
                         btn.disabled = false;
+                        btn.removeAttribute('aria-busy');
                         btn.innerHTML = originalBtnHtml;
                     }
                     // Fallback ke engine cetak vektor bawaan browser agar teks tetap dapat dicari (find)
@@ -342,8 +383,10 @@
 
         if (btn) {
             btn.disabled = true;
-            btn.innerHTML = '<span class="inline-flex items-center gap-1.5">⏳ <span>Memproses PDF...</span></span>';
+            btn.setAttribute('aria-busy', 'true');
+            btn.innerHTML = '<span class="inline-flex items-center gap-1.5">' + PDF_SPINNER_SVG + '<span>Memproses PDF...</span></span>';
         }
+        setPdfStatus('Memproses berkas PDF...');
 
         // Deteksi koordinat vertikal elemen blok tanda tangan agar dilarang dipotong di tengah
         const sigSelector = '.signature-block';
@@ -360,8 +403,9 @@
         };
 
         // Beberapa lembar, tiap lembar orientasinya sendiri (isi portrait, struktur organisasi landscape), satu PDF.
-        window.__pdfRunningHeader = sheet.dataset.pdfHeader || '';
-        const sheets = Array.prototype.slice.call(document.querySelectorAll('.page-sheet'));
+        window.__pdfRunningHeader = sheet ? (sheet.dataset.pdfHeader || '') : '';
+        const matchedSheets = Array.prototype.slice.call(document.querySelectorAll('.page-sheet, .sk-sheet'));
+        const sheets = matchedSheets.length ? matchedSheets : (sheet ? [sheet] : []);
         const isLandscape = function (el) { return el.dataset.pdfOrientation === 'landscape'; };
 
         const printFontFamily = "'Times New Roman', Times, serif";
@@ -380,16 +424,23 @@
         const restores = sheets.map(function (el) {
             const prev = {};
             STYLE_KEYS.forEach(function (k) { prev[k] = el.style[k]; });
-            Object.assign(el.style, {
+            const isSkSheet = el.classList.contains('sk-sheet');
+            const nextStyle = {
                 width: '100%', maxWidth: '100%', boxSizing: 'border-box', transform: 'none', border: 'none',
-                boxShadow: 'none', margin: '0', minHeight: 'auto', padding: '0 24px 25mm 6px', overflow: 'visible',
-                overflowX: 'visible', fontFamily: printFontFamily, fontSize: printFontSize, lineHeight: printLineHeight,
-                // Zoom muat-pas-lebar layar (RENOPS) tidak boleh ikut ke kanvas html2pdf.
+                boxShadow: 'none', margin: '0', minHeight: 'auto', padding: isSkSheet ? '0' : '0 24px 25mm 6px', overflow: 'visible',
+                overflowX: 'visible',
+                // Zoom muat-pas-lebar layar (RENOPS/Siaga Khusus) tidak boleh ikut ke kanvas html2pdf.
                 zoom: '1',
                 // Ganti halaman antarlembar diatur exporter; break-before cetak tidak boleh jadi spasi kosong html2pdf.
                 breakBefore: 'auto',
                 pageBreakBefore: 'auto'
-            });
+            };
+            if (!isSkSheet) {
+                nextStyle.fontFamily = printFontFamily;
+                nextStyle.fontSize = printFontSize;
+                nextStyle.lineHeight = printLineHeight;
+            }
+            Object.assign(el.style, nextStyle);
             return function () { STYLE_KEYS.forEach(function (k) { el.style[k] = prev[k]; }); };
         });
 
@@ -513,8 +564,8 @@
                             console.warn('Gagal menyuntikkan style print:', styleErr);
                         }
 
-                        // Salinan html2pdf = .page-sheet terakhir di dokumen kloning.
-                        const cSheets = clonedDoc.querySelectorAll('.page-sheet');
+                        // Salinan html2pdf = .page-sheet / .sk-sheet terakhir di dokumen kloning.
+                        const cSheets = clonedDoc.querySelectorAll('.page-sheet, .sk-sheet');
                         const cSheet = cSheets[cSheets.length - 1];
 
                         // Ukur ulang zona tanda tangan pada tata letak ekspor, karena lembar mengalir ulang
@@ -586,8 +637,10 @@
 
             if (btn) {
                 btn.disabled = false;
+                btn.removeAttribute('aria-busy');
                 btn.innerHTML = originalBtnHtml;
             }
+            setPdfStatus('');
         };
 
         window.__pdfAppend = false;

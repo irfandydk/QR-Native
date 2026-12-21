@@ -486,21 +486,14 @@ document.addEventListener('keydown', function(ev) {
 
 <?php if ($canDelete): ?>
 window.deleteDokumentasiArsip = async function(docId, btnEl) {
-  let confirmed = false;
-  if (typeof Swal !== 'undefined') {
-    const res = await Swal.fire({
-      title: 'Hapus Arsip Dokumentasi?',
-      text: 'Berkas kolase foto/video beserta aset proyeknya akan dihapus permanen dari sistem.',
-      icon: 'warning',
-      showCancelButton: true,
-      confirmButtonColor: '#e11d48',
-      confirmButtonText: 'Ya, Hapus Permanen',
-      cancelButtonText: 'Batal'
-    });
-    confirmed = !!res.isConfirmed;
-  } else {
-    confirmed = window.confirm('Hapus arsip dokumentasi ini secara permanen?');
-  }
+  const confirmed = typeof window.confirmAction === 'function'
+    ? await window.confirmAction(
+        'Hapus Arsip Dokumentasi?',
+        'Berkas kolase foto/video beserta aset proyeknya akan dihapus permanen dari sistem.',
+        'Ya, Hapus Permanen',
+        true
+      )
+    : false;
   if (!confirmed) return;
 
   const csrfMeta = document.querySelector('meta[name="csrf-token"]');

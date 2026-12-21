@@ -154,7 +154,7 @@ class SiagaKhususPublisherService {
     private static function printOverrideStyle(): string {
         return '<style>'
             . '@page { size: A4 portrait; margin: 10mm 10mm; }'
-            . 'html, body { background: #ffffff !important; }'
+            . 'html, body { background: #ffffff !important; background-image: none !important; }'
             . '.no-print, .no-print * { display: none !important; }'
             . '.doc-scroll { overflow: visible !important; padding: 0 !important; }'
             . '.sk-sheet { zoom: 1 !important; box-shadow: none !important; margin: 0 auto !important; }'

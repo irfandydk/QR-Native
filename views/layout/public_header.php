@@ -78,7 +78,12 @@ $pageTitle = isset($pageTitle) ? "{$pageTitle} - Verifikasi Resmi Basarnas" : "V
                     titleText: message,
                     showConfirmButton: false,
                     timer: 3000,
-                    timerProgressBar: true
+                    timerProgressBar: true,
+                    background: '#ffffff',
+                    color: '#0f172a',
+                    customClass: {
+                        popup: 'rounded-2xl border border-slate-200 shadow-2xl font-sans text-xs'
+                    }
                 });
             } else {
                 alert(message);

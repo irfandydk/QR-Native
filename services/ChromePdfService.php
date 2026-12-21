@@ -117,7 +117,7 @@ class ChromePdfService {
                 . ' ' . escapeshellarg($fileUrl)
                 . ' 2>/dev/null';
 
-            self::runWithTimeout($cmd, 15);
+            self::runWithTimeout($cmd, 30);
 
             if (!is_file($tmpPdf) || filesize($tmpPdf) < 500) {
                 return null;
@@ -141,7 +141,7 @@ class ChromePdfService {
         }
     }
 
-    private static function runWithTimeout(string $cmd, int $timeoutSeconds = 15): void {
+    private static function runWithTimeout(string $cmd, int $timeoutSeconds = 30): void {
         if (!function_exists('proc_open')) {
             $out = [];
             $exitCode = 1;

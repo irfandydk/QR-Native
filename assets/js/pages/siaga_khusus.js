@@ -343,9 +343,14 @@
                 showCancelButton: true,
                 confirmButtonText: confirmLabel,
                 cancelButtonText: 'Batal',
-                confirmButtonColor: '#e11d48',
+                confirmButtonColor: '#EF4444',
+                reverseButtons: true,
+                allowOutsideClick: false,
             });
             return Boolean(res.isConfirmed);
+        }
+        if (typeof window.confirmAction === 'function') {
+            return Boolean(await window.confirmAction(title, String(htmlText || '').replace(/<[^>]+>/g, ''), confirmLabel, true));
         }
         return confirm(title + '\n' + String(htmlText || '').replace(/<[^>]+>/g, ''));
     }
@@ -1256,7 +1261,7 @@
         });
         wrap.querySelectorAll('.sk-regu-del').forEach((b) => {
             b.addEventListener('click', async () => {
-                if (!confirm('Hapus regu ini beserta seluruh jadwalnya?')) return;
+                if (!(await confirmAction('Hapus Regu?', 'Apakah Anda yakin ingin menghapus regu ini beserta seluruh jadwal piketnya?', 'Ya, Hapus'))) return;
                 try {
                     await apiFetch(`/siaga-khusus/jadwal/regu/${b.dataset.id}`, { method: 'DELETE' });
                     window.location.reload();
@@ -1499,7 +1504,7 @@
         });
         tbody.querySelectorAll('.sk-posko-del').forEach((b) => {
             b.addEventListener('click', async () => {
-                if (!confirm('Hapus posko ini? Laporan yang sudah ada tidak terhapus otomatis.')) return;
+                if (!(await confirmAction('Hapus Posko?', 'Apakah Anda yakin ingin menghapus posko ini? Laporan yang sudah ada tidak terhapus otomatis.', 'Ya, Hapus'))) return;
                 try {
                     await apiFetch(`/siaga-khusus/posko/${b.dataset.id}`, { method: 'DELETE' });
                     window.location.reload();
@@ -1809,7 +1814,7 @@
     });
     document.querySelectorAll('.sk-btn-del-shift').forEach((b) => {
         b.addEventListener('click', async () => {
-            if (!confirm('Hapus laporan shift ini?')) return;
+            if (!(await confirmAction('Hapus Laporan Shift?', 'Apakah Anda yakin ingin menghapus laporan shift ini?', 'Ya, Hapus'))) return;
             try {
                 await apiFetch(`/siaga-khusus/laporan/${b.dataset.id}`, { method: 'DELETE' });
                 window.location.reload();
@@ -2035,7 +2040,9 @@
                 showCancelButton: true,
                 confirmButtonText: 'Ya, Hapus',
                 cancelButtonText: 'Batal',
-                confirmButtonColor: '#e11d48',
+                confirmButtonColor: '#EF4444',
+                reverseButtons: true,
+                allowOutsideClick: false,
             });
             confirmed = Boolean(res.isConfirmed);
         } else {
@@ -2223,6 +2230,8 @@
                         confirmButtonText: 'Simpan',
                         cancelButtonText: 'Batal',
                         confirmButtonColor: '#ea580c',
+                        reverseButtons: true,
+                        allowOutsideClick: false,
                         preConfirm: () => ({
                             lokasi: document.getElementById('swalDokLok')?.value.trim() || '',
                             judul: document.getElementById('swalDokJdl')?.value.trim() || '',
@@ -2274,7 +2283,9 @@
                         showCancelButton: true,
                         confirmButtonText: 'Ya, Lepas',
                         cancelButtonText: 'Batal',
-                        confirmButtonColor: '#e11d48',
+                        confirmButtonColor: '#EF4444',
+                        reverseButtons: true,
+                        allowOutsideClick: false,
                     });
                     ok = Boolean(res.isConfirmed);
                 } else {

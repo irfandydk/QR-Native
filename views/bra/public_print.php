@@ -36,15 +36,26 @@ $braTitleDisplay = trim((string)($bra['nama_operasi'] ?? '')) !== ''
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
     <title>BRA SAR <?= e((string)($bra['no_bra'] ?? '')) ?> - <?= e($braTitleDisplay) ?></title>
-    <link rel="icon" type="image/svg+xml" href="<?= assetUrl('assets/images/logo_basarnas.svg') ?>">
+    <link rel="icon" type="image/png" href="<?= assetUrl('favicon.png') ?>">
+    <link rel="shortcut icon" href="<?= assetUrl('favicon.ico') ?>">
+    <link rel="apple-touch-icon" href="<?= e($customLogo) ?>">
     <link rel="stylesheet" href="<?= assetUrl('assets/css/tailwind.css') ?>">
     <link rel="stylesheet" href="<?= assetUrl('assets/vendor/sweetalert2/sweetalert2.min.css') ?>">
     <style>
-        body { background-color: #0f172a; }
+        body {
+            background-color: #f1f5f9;
+            background-image: radial-gradient(circle at 50% 0%, rgba(249, 115, 22, 0.06), transparent 45%);
+        }
         .doc-scroll { overflow-x: auto; }
         @page { size: A4 portrait; margin: 5mm 15mm 15mm 15mm; }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+        }
+        body:not(.swal2-toast-shown) .swal2-container.swal2-backdrop-show { -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+        .swal2-popup:not(.swal2-toast) { border-radius: 22px !important; font-family: 'Inter', ui-sans-serif, system-ui, sans-serif !important; }
+        .swal2-styled { border-radius: 12px !important; font-size: 0.78rem !important; font-weight: 700 !important; }
         @media print {
-            html, body { background: #ffffff !important; margin: 0 !important; padding: 0 !important; }
+            html, body { background: #ffffff !important; background-image: none !important; margin: 0 !important; padding: 0 !important; }
             .no-print, .no-print * { display: none !important; }
             .doc-scroll { overflow: visible !important; padding: 0 !important; }
             .bra-paper-shell { padding: 0 !important; border: none !important; box-shadow: none !important; border-radius: 0 !important; max-width: 100% !important; }
@@ -52,35 +63,44 @@ $braTitleDisplay = trim((string)($bra['nama_operasi'] ?? '')) !== ''
         }
     </style>
 </head>
-<body class="antialiased min-h-screen">
+<body class="antialiased min-h-screen text-slate-900">
 
-    <header class="no-print sticky top-0 z-50 bg-slate-900/95 backdrop-blur border-b border-slate-800 text-white px-4 py-3 shadow-md">
-        <div class="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
-            <div class="flex items-center gap-2.5 min-w-0">
-                <span class="text-xs font-mono font-bold text-orange-400 shrink-0">BRA SAR<?= !empty($bra['no_bra']) ? ' &bull; ' . e((string)$bra['no_bra']) : '' ?></span>
-                <span class="text-xs text-slate-300 font-semibold truncate max-w-[200px] sm:max-w-md"><?= e($braTitleDisplay) ?></span>
+    <header class="no-print sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b border-slate-200 text-slate-900 shadow-sm">
+        <div class="max-w-4xl mx-auto px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                <div class="w-9 h-9 rounded-xl bg-white p-1 shadow-sm ring-1 ring-slate-200 flex items-center justify-center shrink-0">
+                    <img src="<?= e($customLogo) ?>" alt="Logo Basarnas" class="w-full h-full object-contain" onerror="this.onerror=null;this.src='<?= assetUrl('assets/images/logo_basarnas.svg') ?>';">
+                </div>
+                <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <h1 class="text-sm font-bold tracking-tight text-slate-900 truncate">Berita Radio SAR</h1>
+                        <span class="inline-flex items-center px-2 py-0.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 font-mono tabular-nums text-[11px] font-bold shrink-0">BRA SAR<?= !empty($bra['no_bra']) ? ' &bull; ' . e((string)$bra['no_bra']) : '' ?></span>
+                    </div>
+                    <p class="text-xs text-slate-500 truncate mt-0.5"><?= e($braTitleDisplay) ?></p>
+                </div>
             </div>
-            <div class="flex items-center gap-2 shrink-0">
+            <div class="flex flex-wrap items-center gap-2 shrink-0" role="toolbar" aria-label="Aksi Dokumen">
                 <button type="button" id="btnDownloadPdf"
                         data-pdf-filename="<?= e($pdfFilename) ?>"
                         data-pdf-url="<?= e($pdfDownloadUrl) ?>"
                         onclick="window.downloadBraDocumentPdf(this)"
-                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-xs font-bold transition shadow-sm cursor-pointer"
+                        class="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 border border-blue-700/20 text-white text-xs font-bold transition shadow-sm cursor-pointer disabled:opacity-60 disabled:cursor-wait focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
                         title="Unduh berkas PDF resmi">
-                    <svg class="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>
+                    <svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>
                     <span>Unduh PDF</span>
                 </button>
-                <button type="button" onclick="window.print()" class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-orange-700 hover:bg-orange-800 text-white text-xs font-bold transition shadow-sm cursor-pointer" title="Naskah resmi: pilih &quot;Simpan sebagai PDF&quot; pada dialog cetak.">
+                <button type="button" onclick="window.print()" class="min-h-[36px] inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 border border-orange-700/20 text-white text-xs font-bold transition shadow-sm cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500" title="Naskah resmi: pilih &quot;Simpan sebagai PDF&quot; pada dialog cetak.">
                     <svg class="w-4 h-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/></svg>
                     <span>Cetak / Simpan PDF</span>
                 </button>
             </div>
         </div>
     </header>
+    <span class="sr-only no-print" role="status" aria-live="polite" data-pdf-status></span>
 
     <main class="doc-scroll py-6 px-3 sm:px-4 print:p-0">
         <div class="flex justify-center w-full">
-            <div class="bra-paper-shell w-full max-w-4xl bg-white rounded-2xl border border-slate-800/40 shadow-2xl p-4 sm:p-7 print:p-0 print:border-0 print:shadow-none print:rounded-none">
+            <div class="bra-paper-shell w-full max-w-4xl bg-white rounded-2xl border border-slate-200 shadow-xl p-4 sm:p-7 print:p-0 print:border-0 print:shadow-none print:rounded-none">
                 <div id="official-bra-document" class="page-sheet bra-official-paper w-full bg-white text-black p-0 border-0 shadow-none font-sans print:p-0">
 
                     <!-- Header Kop -->

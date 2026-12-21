@@ -250,7 +250,7 @@ $totalAccounts = count($usersList);
                     </button>
 
                     <?php if ($canDelete): ?>
-                      <form action="<?= BASE_URL ?>/admin.php?tab=admin&action=delete_account" method="POST" class="inline form-delete-account" data-delete-name="<?= e($uNama . ' (@' . $uUsername . ')') ?>">
+                      <form action="<?= BASE_URL ?>/admin.php?tab=admin&action=delete_account" method="POST" class="inline form-delete-account" data-delete-name="<?= e($uNama . ' (@' . $uUsername . ')') ?>" data-confirm="Apakah Anda yakin ingin menghapus akun <?= e($uNama . ' (@' . $uUsername . ')') ?> secara permanen? Tindakan ini tidak dapat dibatalkan." data-confirm-title="Hapus Akun Pengguna" data-confirm-btn="Ya, Hapus" data-confirm-danger="true">
                         <?= csrfInput() ?>
                         <input type="hidden" name="account_id" value="<?= e($uid) ?>" />
                         <button type="submit" class="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-rose-300/90 dark:border-rose-800/90 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-[11px] font-semibold transition cursor-pointer">
@@ -769,14 +769,6 @@ $totalAccounts = count($usersList);
     });
   });
 
-  document.querySelectorAll('.form-delete-account').forEach(function(frm) {
-    frm.addEventListener('submit', function(ev) {
-      const nm = frm.getAttribute('data-delete-name') || 'akun ini';
-      if (!window.confirm('Hapus ' + nm + ' secara permanen?')) {
-        ev.preventDefault();
-      }
-    });
-  });
 
   document.querySelectorAll('.acc-filter-btn').forEach(function(btn) {
     btn.addEventListener('click', function() {

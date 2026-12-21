@@ -2769,6 +2769,8 @@
         confirmButtonText: 'Simpan Nama',
         cancelButtonText: 'Batal',
         confirmButtonColor: '#ea580c',
+        reverseButtons: true,
+        allowOutsideClick: false,
         inputValidator: (value) => {
           const v = String(value || '').trim();
           if (!v) return 'Nama kategori tidak boleh kosong!';

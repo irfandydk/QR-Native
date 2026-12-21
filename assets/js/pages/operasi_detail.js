@@ -574,7 +574,7 @@ async function deleteRenops(id) {
         showToast('Operasi SAR ini telah DITUTUP. Data tidak dapat dihapus.', 'error');
         return;
     }
-    if (await confirmAction('Hapus RENOPS?', 'Apakah Anda yakin ingin menghapus lembar Rencana Operasi ini?')) {
+    if (await confirmAction('Hapus RENOPS?', 'Apakah Anda yakin ingin menghapus lembar Rencana Operasi ini?', 'Ya, Hapus', true)) {
         try {
             const res = await fetch((window.BASE_URL || '') + '/api/renops/' + encodeURIComponent(id), { 
                 method: 'DELETE',
@@ -606,7 +606,7 @@ async function deleteLaporan(id) {
         showToast('Operasi SAR ini telah DITUTUP. Data tidak dapat dihapus.', 'error');
         return;
     }
-    if (await confirmAction('Hapus SITREP?', 'Apakah Anda yakin ingin menghapus laporan perkembangan ini?')) {
+    if (await confirmAction('Hapus SITREP?', 'Apakah Anda yakin ingin menghapus laporan perkembangan ini?', 'Ya, Hapus', true)) {
         try {
             const res = await fetch((window.BASE_URL || '') + '/api/laporan/' + encodeURIComponent(id), { 
                 method: 'DELETE',
@@ -656,11 +656,11 @@ async function confirmAndRollbackOperasi(idOperasi) {
             </div>`,
             icon: 'question',
             showCancelButton: true,
-            confirmButtonColor: '#f97316',
-            cancelButtonColor: '#64748b',
+            confirmButtonColor: '#ea580c',
             confirmButtonText: 'Ya, Buka & Mulai Hari Baru',
             cancelButtonText: 'Batal',
             reverseButtons: true,
+            allowOutsideClick: false,
             preConfirm: () => {
                 const val = document.getElementById('swal_waktu_reopen')?.value;
                 return val || nowDefault;
@@ -700,7 +700,7 @@ async function confirmAndRollbackOperasi(idOperasi) {
                     icon: 'success',
                     title: 'Operasi SAR Berhasil Dibuka!',
                     text: data.message || 'Status operasi kini kembali OPEN. Perhitungan hari operasional dimulai lagi sejak tanggal pembukaan.',
-                    confirmButtonColor: '#f97316',
+                    confirmButtonColor: '#ea580c',
                     confirmButtonText: 'Lanjutkan'
                 });
                 window.location.reload();
@@ -709,7 +709,7 @@ async function confirmAndRollbackOperasi(idOperasi) {
                     icon: 'error',
                     title: 'Gagal Membuka Kembali Operasi',
                     text: data.message || ('Terjadi kesalahan sistem saat memperbarui status (' + resp.status + ').'),
-                    confirmButtonColor: '#ef4444'
+                    confirmButtonColor: '#EF4444'
                 });
             }
         } catch (err) {
@@ -724,7 +724,7 @@ async function confirmAndRollbackOperasi(idOperasi) {
                     icon: 'error',
                     title: 'Koneksi Gagal',
                     text: 'Gagal menghubungi server: ' + err.message,
-                    confirmButtonColor: '#ef4444'
+                    confirmButtonColor: '#EF4444'
                 });
             }
         }

@@ -231,10 +231,105 @@ function getSwalTheme() {
             title: 'text-base font-bold ' + (dark ? 'text-white' : 'text-slate-900'),
             htmlContainer: 'text-xs ' + (dark ? 'text-slate-400' : 'text-slate-600'),
             confirmButton: 'px-4 py-2 rounded-xl text-xs font-bold shadow-md cursor-pointer',
-            cancelButton: 'px-4 py-2 rounded-xl text-xs font-bold cursor-pointer'
+            cancelButton: 'px-4 py-2 rounded-xl text-xs font-bold cursor-pointer',
+            denyButton: 'px-4 py-2 rounded-xl text-xs font-bold cursor-pointer'
         }
     };
 }
+
+function mergeSwalClasses(baseClass, extraClass) {
+    const out = [];
+    const seen = new Set();
+    [baseClass, extraClass].forEach((val) => {
+        if (!val) return;
+        String(val).split(/\s+/).filter(Boolean).forEach((cls) => {
+            if (!seen.has(cls)) {
+                seen.add(cls);
+                out.push(cls);
+            }
+        });
+    });
+    return out.join(' ');
+}
+
+function installUnifiedSwalTheme() {
+    const rootSwal = window.Swal;
+    if (!rootSwal || typeof rootSwal.fire !== 'function' || rootSwal.__qrsarUnified) return;
+
+    const rawFire = rootSwal.fire;
+    const rawMixin = typeof rootSwal.mixin === 'function' ? rootSwal.mixin : null;
+
+    if (rawMixin) {
+        rootSwal.mixin = function (mixinParams) {
+            const Sub = rawMixin.call(this, mixinParams);
+            if (Sub && mixinParams && mixinParams.toast) {
+                Sub.__qrsarMixinToast = true;
+            }
+            return Sub;
+        };
+    }
+
+    rootSwal.fire = function (...args) {
+        const theme = getSwalTheme();
+        let opts;
+        if (args.length === 1 && args[0] && typeof args[0] === 'object' && !Array.isArray(args[0])) {
+            opts = Object.assign({}, args[0]);
+        } else {
+            opts = {};
+            if (args[0] !== undefined) opts.title = args[0];
+            if (args[1] !== undefined) opts.html = args[1];
+            if (args[2] !== undefined) opts.icon = args[2];
+        }
+
+        const isToast = Boolean(opts.toast || (this && this !== rootSwal && this.__qrsarMixinToast));
+        const dark = isAppDarkMode();
+
+        if (isToast) {
+            if (opts.background === undefined) opts.background = theme.background;
+            if (opts.color === undefined) opts.color = theme.color;
+            const callerCc = (opts.customClass && typeof opts.customClass === 'object') ? opts.customClass : {};
+            opts.customClass = Object.assign({}, callerCc, {
+                popup: mergeSwalClasses(
+                    'rounded-2xl border ' + (dark ? 'border-slate-800' : 'border-slate-200') + ' shadow-2xl font-sans text-xs',
+                    callerCc.popup
+                )
+            });
+            return rawFire.call(this, opts);
+        }
+
+        if (opts.background === undefined) opts.background = theme.background;
+        if (opts.color === undefined) opts.color = theme.color;
+
+        const callerCc = (opts.customClass && typeof opts.customClass === 'object') ? opts.customClass : {};
+        const mergedCc = Object.assign({}, callerCc);
+        ['popup', 'title', 'htmlContainer', 'confirmButton', 'cancelButton', 'denyButton'].forEach((key) => {
+            mergedCc[key] = mergeSwalClasses(theme.customClass[key], callerCc[key]);
+        });
+        opts.customClass = mergedCc;
+
+        if ((opts.showCancelButton || opts.showDenyButton) && opts.reverseButtons === undefined) {
+            opts.reverseButtons = true;
+        }
+        if (opts.cancelButtonColor === undefined) {
+            opts.cancelButtonColor = theme.cancelButtonColor;
+        }
+        if (opts.showCancelButton && opts.cancelButtonText === undefined) {
+            opts.cancelButtonText = 'Batal';
+        }
+        if (opts.confirmButtonColor === undefined) {
+            const isDangerModal = opts.icon === 'error' || (opts.icon === 'warning' && opts.showCancelButton);
+            opts.confirmButtonColor = isDangerModal ? '#EF4444' : theme.confirmButtonColor;
+        }
+
+        return rawFire.call(this, opts);
+    };
+
+    rootSwal.__qrsarUnified = true;
+}
+
+installUnifiedSwalTheme();
+window.getSwalTheme = getSwalTheme;
+window.installUnifiedSwalTheme = installUnifiedSwalTheme;
 
 // Global Toast Manager (Powered by SweetAlert2 with fallback)
 function showToast(message, type = 'info') {
@@ -417,6 +512,7 @@ async function confirmAction(title, message, confirmBtnText = 'Ya, Lanjutkan', i
     }
     return confirm(message || title);
 }
+window.confirmAction = confirmAction;
 
 function showErrorAlert(title, text = '') {
     if (window.Swal) {
@@ -426,7 +522,7 @@ function showErrorAlert(title, text = '') {
             title,
             text,
             confirmButtonText: 'Tutup',
-            confirmButtonColor: '#ef4444',
+            confirmButtonColor: '#EF4444',
             background: theme.background,
             color: theme.color,
             customClass: theme.customClass
@@ -434,6 +530,8 @@ function showErrorAlert(title, text = '') {
     }
     showToast(title, 'error');
 }
+window.showErrorAlert = showErrorAlert;
+window.showToast = showToast;
 
 // Global click delegation for [data-confirm] elements (links & buttons)
 document.addEventListener('click', async (e) => {
