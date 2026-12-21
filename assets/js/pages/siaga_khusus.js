@@ -2389,7 +2389,10 @@
                 : (res.provider_label || 'Ekstrak Cepat Lokal');
             const noteStr = res.notice ? ` — ${res.notice}` : '';
             const matchedStr = Number(res.personil_matched_count || 0) > 0 ? `, ${res.personil_matched_count} nama dicocokkan ke jadwal` : '';
-            document.getElementById('skParseFeedback').textContent = `[${srcInfo}] Berhasil diekstrak: ${(p.timeline || []).length} kegiatan, ${(p.potensi || []).length} potensi, ${(p.alut || []).length} alut, mode: ${p.update_mode || '-'}${matchedStr}${noteStr}`;
+            const kapalCount = (p.update_mode === 'pelabuhan' && Array.isArray(p.update?.kapal)) ? p.update.kapal.length : 0;
+            const kapalStr = kapalCount > 0 ? `, ${kapalCount} kapal` : '';
+            const persStr = `, ${(p.personil_nama || []).length} personil`;
+            document.getElementById('skParseFeedback').textContent = `[${srcInfo}] Berhasil diekstrak: ${(p.timeline || []).length} kegiatan, ${(p.potensi || []).length} potensi${persStr}${kapalStr}, ${(p.alut || []).length} alut, mode: ${p.update_mode || '-'}${matchedStr}${noteStr}`;
             okParse = true;
             setButtonSuccess(btn, mode === 'ai' ? 'Smart Ekstrak Selesai' : 'Ekstrak Selesai');
         } catch (err) {

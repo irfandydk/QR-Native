@@ -23,13 +23,38 @@ class SiagaKhususWaParserService {
         'desember' => 12, 'des' => 12,
     ];
 
-    public static function parse(string $rawText, array $poskos = []): array {
+    /**
+     * Normalisasi karakter tak terlihat WhatsApp (U+2060, ZWSP, dll.) & spasi Unicode (U+2007, NBSP).
+     */
+    public static function sanitizeRawText(string $rawText): string {
         $text = str_replace(["\r\n", "\r"], "\n", $rawText);
-        // Bersihkan emoji/karakter variasi agar regex stabil
+        // Hapus zero-width, directional markers, word joiner (U+2060..U+206F), BOM, variation selectors
+        $text = preg_replace('/[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{FE0E}\x{FE0F}\x{FEFF}]/u', '', $text) ?? $text;
+        // Normalisasi seluruh spasi horizontal Unicode (NBSP, figure space U+2007, thin/narrow/ideographic space) ke ASCII space
+        $text = preg_replace('/[\x{00A0}\x{1680}\x{2000}-\x{200A}\x{202F}\x{205F}\x{3000}]/u', ' ', $text) ?? $text;
+        return $text;
+    }
+
+    /**
+     * Hapus bullet/awalan daftar secara aman UTF-8 (tanpa byte-level ltrim).
+     */
+    private static function stripLeadingBullet(string $s): string {
+        return trim((string)(preg_replace('/^[\s•▪▫◦●○‣⁃\-\*–—>]+/u', '', $s) ?? $s));
+    }
+
+    /**
+     * Hapus penomoran atau bullet daftar di awal baris secara aman UTF-8.
+     */
+    private static function stripListPrefix(string $s): string {
+        // Wajib ada spasi setelah titik pada nomor daftar agar jam seperti "08.00" tidak ikut terpotong
+        return trim((string)(preg_replace('/^(?:[\s•▪▫◦●○‣⁃\-\*–—>]+|\d+\)\s*|\d+\.\s+)/u', '', $s) ?? $s));
+    }
+
+    public static function parse(string $rawText, array $poskos = []): array {
+        $text = self::sanitizeRawText($rawText);
         $cleanLines = [];
         foreach (explode("\n", $text) as $line) {
-            $cleaned = preg_replace('/[\x{200B}-\x{200D}\x{FE0E}\x{FE0F}]/u', '', $line) ?? $line;
-            $cleaned = trim($cleaned);
+            $cleaned = preg_replace('/[ \t]+/u', ' ', trim($line)) ?? trim($line);
             $cleanLines[] = $cleaned;
         }
 
@@ -52,6 +77,7 @@ class SiagaKhususWaParserService {
             'kondisi_kesehatan' => 'Personil PAM dalam keadaan baik dan sehat.',
         ];
 
+        $hasExplicitWaktu = false;
         $section = 'header';
         $buckets = [
             'kegiatan' => [],
@@ -64,19 +90,26 @@ class SiagaKhususWaParserService {
         ];
 
         foreach ($cleanLines as $rawLine) {
-            if ($rawLine === '' || preg_match('/^[-=_]{4,}$/', $rawLine)) {
+            if ($rawLine === '' || preg_match('/^[\-=_─━═~*·•\s]{3,}$/u', $rawLine)) {
                 continue;
             }
             $plain = trim(str_replace('*', '', $rawLine));
             $plainNoIcon = trim((string)(preg_replace('/^[^\p{L}\p{N}#(]+/u', '', $plain) ?? $plain));
 
             // Ekstraksi langsung metadata satu baris
-            if (preg_match('/^#?\s*Tempat\s*:\s*(.+)$/iu', $plainNoIcon, $m)) {
-                $result['tempat'] = trim(ltrim($m[1], '- '), " \t.");
+            if (preg_match('/^#?\s*(?:Tempat(?:\s*\/\s*Lokasi)?|Lokasi)\s*:\s*(.+)$/iu', $plainNoIcon, $m)) {
+                $valTempat = self::stripLeadingBullet($m[1]);
+                $result['tempat'] = trim($valTempat, " \t.");
                 continue;
             }
             if (preg_match('/^(?:A\.\s*)?POSKO\s*:\s*(.+)$/iu', $plainNoIcon, $m) && $section === 'header') {
                 $result['tempat'] = trim($m[1]);
+                continue;
+            }
+            if (preg_match('/^#?\s*Waktu\s*:\s*(\d{1,2})\s*[:\.]\s*(\d{2})\s*(?:[-\x{2013}\x{2014}]|s\.?d\.?)\s*(\d{1,2})\s*[:\.]\s*(\d{2})/iu', $plainNoIcon, $m)) {
+                $result['waktu_mulai'] = sprintf('%02d.%02d', (int)$m[1], (int)$m[2]);
+                $result['waktu_selesai'] = sprintf('%02d.%02d', (int)$m[3], (int)$m[4]);
+                $hasExplicitWaktu = true;
                 continue;
             }
             if (preg_match('/^Cuaca\s*:\s*(.*)$/iu', $plainNoIcon, $m)) {
@@ -90,14 +123,14 @@ class SiagaKhususWaParserService {
                 continue;
             }
             if ($section === 'cuaca') {
-                $cuacaLine = trim(ltrim($plainNoIcon, "-•* "));
-                if ($cuacaLine !== '' && !preg_match('/^(?:HASIL|Kondisi|TTD|Demikian|ALUT|UPDATE|POTENSI|KEGIATAN)/iu', $cuacaLine)) {
+                $cuacaLine = self::stripLeadingBullet($plainNoIcon);
+                if ($cuacaLine !== '' && !preg_match('/^(?:HASIL|Kondisi|TTD|Demikian|ALUT|PALSAR|UPDATE|POTENSI|UNSUR|KEGIATAN|GIAT)/iu', $cuacaLine)) {
                     $result['cuaca'] = $cuacaLine;
                     $section = 'header';
                     continue;
                 }
             }
-            if (preg_match('/^#?\s*Hari\s*\/?\s*Tanggal\s*:\s*(.+)$/iu', $plainNoIcon, $m)) {
+            if (preg_match('/^#?\s*(?:Hari\s*\/?\s*(?:Tanggal|Tgl)|Tanggal|Tgl)\s*:\s*(.+)$/iu', $plainNoIcon, $m)) {
                 $d = self::detectTanggal($m[1]);
                 if ($d !== null) {
                     $result['tanggal'] = $d;
@@ -105,42 +138,47 @@ class SiagaKhususWaParserService {
                 continue;
             }
 
-            // Deteksi pergantian section
-            if (preg_match('/^KEGIATAN\b\s*:?$/iu', $plainNoIcon)) {
+            // Deteksi pergantian section (toleran variasi & typo lapangan)
+            if (preg_match('/^(?:URAIAN\s+)?(?:KEGIATAN|GIAT)\b\s*:?$/iu', $plainNoIcon)) {
                 $section = 'kegiatan';
                 continue;
             }
-            if (preg_match('/^(?:POTENSI|UNSUR)\s*YANG\s*TERLIBAT\b\s*:?$/iu', $plainNoIcon)) {
+            if (preg_match('/^(?:POTENSI|UNSUR)\s*(?:YANG\s*)?TERLIBAT\b\s*:?$/iu', $plainNoIcon) || preg_match('/^POTENSI\s+SAR\b\s*:?$/iu', $plainNoIcon)) {
                 $section = 'potensi';
                 continue;
             }
-            if (preg_match('/^Penanggung\s+Jawab\b/iu', $plainNoIcon)) {
+            if (preg_match('/^Penanggung\s+Jawab\b/iu', $plainNoIcon)
+                || preg_match('/^Pelaksana\s+Giat\b/iu', $plainNoIcon)
+                || preg_match('/^(?:Daftar\s+)?(?:Personil|Petugas)(?:\s+Siaga)?\s*:?$/iu', $plainNoIcon)) {
                 $section = 'personil';
                 continue;
             }
-            if (preg_match('/^(?:\d+\.\s*)?Regu\s*\/\s*Tim\s*:\s*(.*)$/iu', $plainNoIcon, $m)) {
+            if (preg_match('/^(?:\d+\.\s*)?(?:Regu\s*\/\s*Tim|Regu|Shift)\s*:\s*(.*)$/iu', $plainNoIcon, $m)) {
                 $section = 'personil';
-                if (trim($m[1]) !== '' && trim($m[1]) !== '-') {
-                    $result['personil_regu'] = trim($m[1]);
+                $reguInline = trim($m[1], " \t:*-");
+                if ($reguInline !== '') {
+                    $result['personil_regu'] = $reguInline;
+                } else {
+                    $buckets['personil'][] = '__EXPECT_REGU__';
                 }
                 continue;
             }
-            if (preg_match('/^UPDATE\s*:\s*(.*)$/iu', $plainNoIcon, $m)) {
+            if (preg_match('/^UPDATE\b[^:\n]*:\s*(.*)$/iu', $plainNoIcon, $m)) {
                 $section = 'update';
                 if (trim($m[1]) !== '' && trim($m[1]) !== '-') {
                     $buckets['update'][] = trim($m[1]);
                 }
                 continue;
             }
-            if (preg_match('/^ALUT\s+DAN\s+PALSAR\b/iu', $plainNoIcon)) {
+            if (preg_match('/^(?:ALUT\s*(?:DAN|&|\/)\s*PALSAR|PALSAR\s*(?:DAN|&|\/)\s*ALUT)\b/iu', $plainNoIcon) || preg_match('/^ALUT\s*:$/iu', $plainNoIcon)) {
                 $section = 'alut';
                 continue;
             }
-            if (preg_match('/^HASIL\s+(?:KEGIATAN|MONITORING)\b/iu', $plainNoIcon)) {
+            if (preg_match('/^HASIL\s+(?:KEGIATAN|MONITORING|GIAT)\b/iu', $plainNoIcon)) {
                 $section = 'hasil';
                 continue;
             }
-            if (preg_match('/^Kondisi\s+Kesehatan\b/iu', $plainNoIcon)) {
+            if (preg_match('/^(?:Kondisi\s+Kesehatan|Kesehatan\s+Personil)\b/iu', $plainNoIcon)) {
                 $section = 'kesehatan';
                 continue;
             }
@@ -156,8 +194,8 @@ class SiagaKhususWaParserService {
 
         // Parse Timeline Kegiatan
         foreach ($buckets['kegiatan'] as $ln) {
-            $cleaned = trim(str_replace('*', '', $ln));
-            if (preg_match('/^(?:\d+[\.\)\s]+)*(\d{1,2})\s*[:\.]\s*(\d{2})(?:\s*wita)?\s*[:\.\-]?\s*(.+)$/iu', $cleaned, $m)) {
+            $cleaned = self::stripListPrefix(str_replace('*', '', $ln));
+            if (preg_match('/^(\d{1,2})\s*[:\.]\s*(\d{2})(?:\s*(?:[-\x{2013}\x{2014}]|s\.?d\.?)\s*\d{1,2}\s*[:\.]\s*\d{2})?(?:\s*(?:wita|wib|wit))?\s*[:\.\-\x{2013}\x{2014}]?\s*(.+)$/iu', $cleaned, $m)) {
                 $jam = sprintf('%02d.%02d', (int)$m[1], (int)$m[2]);
                 $uraian = trim($m[3]);
                 if ($uraian !== '') {
@@ -165,16 +203,17 @@ class SiagaKhususWaParserService {
                 }
             }
         }
-        if (!empty($result['timeline'])) {
+        if (!$hasExplicitWaktu && !empty($result['timeline'])) {
             $result['waktu_mulai'] = $result['timeline'][0]['jam'];
             $result['waktu_selesai'] = $result['timeline'][count($result['timeline']) - 1]['jam'];
         }
 
         // Parse Potensi / Unsur Terlibat
         foreach ($buckets['potensi'] as $ln) {
-            $cleaned = trim(preg_replace('/^\d+[\.\)]\s*/', '', str_replace('*', '', $ln)) ?? $ln);
-            if (preg_match('/^(.+?)\s*[:\-]?\s*(\d+)\s*(?:org|orang|pers|personil)?$/iu', $cleaned, $m)) {
-                $instansi = trim($m[1], " \t:-.");
+            $cleaned = self::stripListPrefix(str_replace('*', '', $ln));
+            if (preg_match('/^(.+?)\s*[:\-\x{2013}\x{2014}]?\s*(\d+)\s*(?:org|orang|pers|personil)?$/iu', $cleaned, $m)) {
+                $instansi = trim($m[1], " \t:-.\xE2\x80\x93");
+                $instansi = trim((string)(preg_replace('/[\s:\-\x{2013}\x{2014}\.]+$/u', '', $instansi) ?? $instansi));
                 if ($instansi !== '') {
                     $result['potensi'][] = ['instansi' => $instansi, 'jumlah' => (int)$m[2]];
                 }
@@ -183,19 +222,41 @@ class SiagaKhususWaParserService {
 
         // Parse Personil & Regu (beserta status kehadiran seperti sakit/cuti/izin/dl)
         $seenPersonil = [];
+        $expectReguNext = false;
+        $reguWordPattern = '(?:ALFA|ALPHA|BRAVO|CHARLIE|DELTA|ECHO|FOXTROT|GOLF|HOTEL)';
         foreach ($buckets['personil'] as $ln) {
-            $cleaned = (string)(preg_replace('/[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}\x{FE0E}\x{FE0F}\x{FEFF}]/u', '', $ln) ?? $ln);
-            $cleaned = str_replace("\xC2\xA0", ' ', $cleaned);
-            $cleaned = trim(str_replace(['☑️', '✅', '✓', '☑', '✔️'], '', $cleaned));
-            if (preg_match('/Jumlah\s+tim\s*\d*\s*:\s*\*?([^*]+)\*?/iu', $cleaned, $m)) {
-                $result['personil_regu'] = trim($m[1]);
+            if ($ln === '__EXPECT_REGU__') {
+                $expectReguNext = true;
                 continue;
+            }
+            $cleaned = trim(str_replace(['☑️', '✅', '✓', '☑', '✔️', '*'], '', $ln));
+            if ($cleaned === '') {
+                continue;
+            }
+            if (preg_match('/(?:Jumlah\s+tim|Regu\s*\/\s*Tim|Tim)\s*\d*\s*:\s*(.*)$/iu', $cleaned, $m)) {
+                $reguVal = trim($m[1], " \t:*-");
+                if ($reguVal !== '') {
+                    $result['personil_regu'] = $reguVal;
+                    $expectReguNext = false;
+                } else {
+                    $expectReguNext = true;
+                }
+                continue;
+            }
+            $isStandaloneRegu = (bool)preg_match('/^(?:' . $reguWordPattern . '(?:\s*[,&\/]\s*|\s+))*' . $reguWordPattern . '\s*:?$/iu', $cleaned);
+            if ($isStandaloneRegu || ($expectReguNext && !preg_match('/^\d+\s*[\.\)]/', $cleaned))) {
+                if ($isStandaloneRegu || str_ends_with($cleaned, ':') || preg_match('/\b' . $reguWordPattern . '\b/iu', $cleaned)) {
+                    $result['personil_regu'] = trim($cleaned, " \t:*-");
+                    $expectReguNext = false;
+                    continue;
+                }
+                $expectReguNext = false;
             }
             if (preg_match('/^(?:[\-\x{2022}•▪▫◦●○]+\s*|\d+\s*[\.\)\-:]\s*)(.+)$/u', $cleaned, $m)) {
                 $rawNm = class_exists('SiagaKhususJadwalService')
                     ? SiagaKhususJadwalService::cleanDisplayName($m[1])
                     : trim($m[1]);
-                if ($rawNm === '' || preg_match('/^(?:Kepala|Kasi)\b/i', $rawNm)) {
+                if ($rawNm === '' || preg_match('/^(?:Kepala|Kasi|Jumlah\s+Personil|Total|Penanggung\s+Jawab|Pengawas)\b/iu', $rawNm)) {
                     continue;
                 }
                 $status = 'HADIR';
@@ -244,22 +305,36 @@ class SiagaKhususWaParserService {
             }
         }
 
-        // Parse Alut & Palsar (abaikan baris cuaca yang mungkin terselip)
+        // Parse Alut & Palsar (abaikan baris cuaca & lindungi nomor lambung kapal/alat seperti 102/307/210)
+        $alutCodePattern = '/\b(?:KN|PACITAN|RB|RIB|RESCUE\s*BOAT|SEARIDER|SEA\s*RIDER|KM|KMP|DRONE|DJI|HT|ICOM|MOTOROLA|RIG|GPS|TRUCK|TRUK|LCR|MOPEL|PK|HP|CC|NO)\b/iu';
         foreach ($buckets['alut'] as $ln) {
-            $cleaned = trim(preg_replace('/^\d+[\.\)]\s*/', '', str_replace('*', '', $ln)) ?? $ln);
+            $cleaned = self::stripListPrefix(str_replace('*', '', $ln));
             if ($cleaned === '' || preg_match('/^Cuaca\s*:?/iu', $cleaned)) {
                 continue;
             }
             if (stripos($cleaned, 'Alat pendukung') !== false && !preg_match('/\d/', $cleaned)) {
-                if ($cleaned !== '') {
-                    $result['alut'][] = ['nama' => $cleaned, 'jumlah' => 1, 'satuan' => 'Set'];
-                }
+                $result['alut'][] = ['nama' => $cleaned, 'jumlah' => 1, 'satuan' => 'Set'];
                 continue;
             }
-            if (preg_match('/^(.+?)\s*[:\-]?\s*(\d+)\s*(unit|set|buah|bh|pcs|paket)?$/iu', $cleaned, $m)) {
-                $nama = trim($m[1], " \t:-.");
-                $satuan = isset($m[3]) && $m[3] !== '' ? ucfirst(strtolower($m[3])) : 'Unit';
+            // Prioritas 1: ada satuan eksplisit (Unit, Set, Buah, dll.)
+            if (preg_match('/^(.+?)\s*[:\-\x{2013}\x{2014}=]?\s*(\d+)\s*(unit|set|buah|bh|pcs|paket|pasang|ekor|tabung|roll|lembar)$/iu', $cleaned, $m)) {
+                $nama = trim((string)(preg_replace('/[\s:=\-\x{2013}\x{2014}\.]+$/u', '', $m[1]) ?? $m[1]));
+                $satuan = ucfirst(strtolower($m[3]));
                 $result['alut'][] = ['nama' => $nama, 'jumlah' => (int)$m[2], 'satuan' => $satuan];
+            // Prioritas 2: ada pemisah jumlah eksplisit (:, =, atau " x ")
+            } elseif (preg_match('/^(.+?)\s*(?:[:=]|(?:\s+x\s+))\s*(\d+)$/iu', $cleaned, $m)) {
+                $nama = trim((string)(preg_replace('/[\s:=\-\x{2013}\x{2014}\.]+$/u', '', $m[1]) ?? $m[1]));
+                $result['alut'][] = ['nama' => $nama, 'jumlah' => (int)$m[2], 'satuan' => 'Unit'];
+            // Prioritas 3: angka di akhir tanpa satuan/pemisah
+            } elseif (preg_match('/^(.+?)\s+(\d+)$/u', $cleaned, $m)) {
+                $candNama = trim($m[1]);
+                $numRaw = $m[2];
+                $numInt = (int)$numRaw;
+                if (preg_match($alutCodePattern, $candNama) || $numInt >= 100 || str_starts_with($numRaw, '0') || $numInt > 50 || $numInt <= 0) {
+                    $result['alut'][] = ['nama' => $cleaned, 'jumlah' => 1, 'satuan' => 'Unit'];
+                } else {
+                    $result['alut'][] = ['nama' => $candNama, 'jumlah' => $numInt, 'satuan' => 'Unit'];
+                }
             } else {
                 $result['alut'][] = ['nama' => $cleaned, 'jumlah' => 1, 'satuan' => 'Unit'];
             }
@@ -270,22 +345,23 @@ class SiagaKhususWaParserService {
         if (preg_match('/KEDATANGAN|KEBERANGKATAN|EXTRA\s*FLIGHT|Pesawat/iu', $updateText)) {
             $result['update_mode'] = 'bandara';
             $result['update'] = self::parseUpdateBandara($buckets['update']);
-        } elseif (preg_match('/\b(?:KM|KMP|EXPRES|EXPRESS|CANTIKA|BAHARI|PRICILIA|PRISCILIA|BATAM|Kapal|Naik|Turun)\b/iu', $updateText)) {
+        } elseif (preg_match('/\b(?:KM|KMP|EXPRES|EXPRESS|CANTIKA|BAHARI|PRICILIA|PRISCILIA|BATAM|Kapal|Nama\s*Kapal|Kapal\s+Berangkat|Kapal\s+Tiba|Sandar|PNP|Rute|Naik|Turun)\b/iu', $updateText)) {
             $result['update_mode'] = 'pelabuhan';
             $result['update'] = self::parseUpdatePelabuhan($buckets['update']);
         } else {
             $result['update_mode'] = 'terminal';
-            $narasi = trim(preg_replace('/^[<\-•\s]+/mu', '', $updateText) ?? $updateText);
-            $result['update'] = ['narasi' => $narasi];
+            $narasiLines = array_values(array_filter(array_map(static fn(string $s): string => self::stripLeadingBullet($s), $buckets['update']), static fn(string $s): bool => $s !== ''));
+            $result['update'] = ['narasi' => implode("\n", $narasiLines)];
         }
 
         // Parse Hasil Kegiatan & Kesehatan
         if (!empty($buckets['hasil'])) {
-            $hasilClean = array_map(static fn(string $s): string => trim(ltrim($s, "•-* ")), $buckets['hasil']);
-            $result['hasil_kegiatan'] = implode("\n", array_values(array_filter($hasilClean)));
+            $hasilClean = array_map(static fn(string $s): string => self::stripLeadingBullet(str_replace('*', '', $s)), $buckets['hasil']);
+            $result['hasil_kegiatan'] = implode("\n", array_values(array_filter($hasilClean, static fn(string $s): bool => $s !== '')));
         }
         if (!empty($buckets['kesehatan'])) {
-            $kesClean = trim(ltrim(str_replace('Demikian Sebagai Laporan, Terima kasih.', '', implode(' ', $buckets['kesehatan'])), "•-* "));
+            $kesParts = array_map(static fn(string $s): string => self::stripLeadingBullet(str_replace('*', '', $s)), $buckets['kesehatan']);
+            $kesClean = trim(str_replace('Demikian Sebagai Laporan, Terima kasih.', '', implode(' ', array_filter($kesParts))));
             if ($kesClean !== '') {
                 $result['kondisi_kesehatan'] = rtrim($kesClean, '.') . '.';
             }
@@ -298,8 +374,9 @@ class SiagaKhususWaParserService {
      * Mem-parse ulang blok teks UPDATE (dipakai juga saat sinkronisasi 2 arah dari editor kertas A4).
      */
     public static function parseUpdateBlock(string $mode, string $text): array {
+        $text = self::sanitizeRawText($text);
         $lines = array_values(array_filter(
-            array_map(static fn(string $s): string => trim($s), preg_split('/\r?\n/', str_replace(["\r\n", "\r"], "\n", $text)) ?: []),
+            array_map(static fn(string $s): string => trim($s), preg_split('/\r?\n/', $text) ?: []),
             static fn(string $s): bool => $s !== '' && !preg_match('/^UPDATE(?:\s+Kapal)?\s*:?$/iu', $s)
                 && !preg_match('/^>\s*Jumlah\s+Kapal/iu', $s)
                 && !preg_match('/^Kegiatan\s+PAM\s+Khusus/iu', $s)
@@ -350,6 +427,28 @@ class SiagaKhususWaParserService {
         $kapal = [];
         $current = null;
         $notes = [];
+        $sectionStatus = 'Berangkat';
+
+        $cleanQtyNum = static fn(string $v): string => (string)preg_replace('/[.,](?=\d{3}\b)/', '', trim($v));
+
+        $makeShip = static function (string $rawName, string $defaultStatus): array {
+            $rawName = trim((string)(preg_replace('/[\s:\-\x{2013}\x{2014}]+$/u', '', $rawName) ?? $rawName));
+            $rute = '';
+            if (preg_match('/^(.+?)\s*\(([^)]+)\)$/', $rawName, $rm)) {
+                $rawName = trim($rm[1]);
+                $rute = trim($rm[2]);
+            }
+            return [
+                'nama' => $rawName,
+                'status' => $defaultStatus,
+                'jam' => '',
+                'rute' => $rute,
+                'naik' => '',
+                'turun' => '',
+                'lanjut' => '',
+                'kendaraan' => '',
+            ];
+        };
 
         $flush = static function () use (&$kapal, &$current): void {
             if ($current !== null && $current['nama'] !== '') {
@@ -359,29 +458,45 @@ class SiagaKhususWaParserService {
         };
 
         foreach ($lines as $ln) {
-            $c = trim(str_replace('*', '', $ln));
-            if ($c === '' || preg_match('/^Kapal\s+Berangkat\s*:?$/i', $c)) {
+            $c = self::stripListPrefix(str_replace('*', '', $ln));
+            if ($c === '') {
                 continue;
             }
 
-            if (preg_match('/^-?\s*(?:Kapal\s+)?((?:KMP|KM|EXPRESS|EXPRES|BAHARI|CANTIKA|BATAM)[^:\n]*)$/iu', $c, $m)) {
+            // Sub-header Berangkat / Tiba (mendukung nama kapal inline atau pada baris berikutnya)
+            if (preg_match('/^(?:Kapal\s+Berangkat|Keberangkatan\s+Kapal|Kapal\s+Keluar)\s*:?\s*(.*)$/iu', $c, $m)) {
                 $flush();
-                $rawName = trim($m[1]);
-                $rute = '';
-                if (preg_match('/^(.+?)\s*\(([^)]+)\)$/', $rawName, $rm)) {
-                    $rawName = trim($rm[1]);
-                    $rute = trim($rm[2]);
+                $sectionStatus = 'Berangkat';
+                $rest = trim($m[1]);
+                if ($rest !== '' && !preg_match('/^(?:NIHIL|-)$/iu', $rest)) {
+                    $current = $makeShip($rest, 'Berangkat');
                 }
-                $current = [
-                    'nama' => $rawName,
-                    'status' => 'Berangkat',
-                    'jam' => '',
-                    'rute' => $rute,
-                    'naik' => '',
-                    'turun' => '',
-                    'lanjut' => '',
-                    'kendaraan' => '',
-                ];
+                continue;
+            }
+            if (preg_match('/^(?:Kapal\s+Tiba|Kedatangan\s+Kapal|Kapal\s+Sandar|Kapal\s+Masuk)\s*:?\s*(.*)$/iu', $c, $m)) {
+                $flush();
+                $sectionStatus = 'Tiba';
+                $rest = trim($m[1]);
+                if ($rest !== '' && !preg_match('/^(?:NIHIL|-)$/iu', $rest)) {
+                    $current = $makeShip($rest, 'Tiba');
+                }
+                continue;
+            }
+
+            // Format bullet key-value: "Nama Kapal: KMP. Rajawali Nusantara"
+            if (preg_match('/^(?:Nama\s+Kapal|Kapal)\s*[:=]\s*(.+)$/iu', $c, $m)) {
+                $flush();
+                $nm = trim($m[1]);
+                if ($nm !== '' && !preg_match('/^(?:NIHIL|-)$/iu', $nm)) {
+                    $current = $makeShip($nm, $sectionStatus);
+                }
+                continue;
+            }
+
+            // Baris nama kapal langsung: "KMP. ..." / "KM. ..." / dll.
+            if (preg_match('/^(?:Kapal\s+)?((?:KMP|KM|EXPRESS|EXPRES|BAHARI|CANTIKA|BATAM|JETLINER|SABUK\s+NUSANTARA|TILONGKABILA|DHARMA|FERRY|SPEEDBOAT|TB)\b[^:\n]*)$/iu', $c, $m)) {
+                $flush();
+                $current = $makeShip($m[1], $sectionStatus);
                 continue;
             }
 
@@ -390,35 +505,45 @@ class SiagaKhususWaParserService {
                 continue;
             }
 
-            if (preg_match('/^(Berangkat|Tiba)\b(.*)$/iu', $c, $m)) {
-                $current['status'] = ucfirst(strtolower($m[1]));
+            if (preg_match('/^(?:Rute|Tujuan|Jurusan|Lintasan|Asal\s*\/\s*Tujuan)\s*[:=]\s*(.+)$/iu', $c, $m)) {
+                $current['rute'] = trim($m[1], " \t\"'");
+                continue;
+            }
+            if (preg_match('/^(?:Jam|Waktu|Pukul|ETD|ETA)\s*[:=]?\s*(\d{1,2}\s*[:\.]\s*\d{2})/iu', $c, $m)) {
+                $current['jam'] = (string)preg_replace('/\s*[:\.]\s*/', '.', $m[1]);
+                continue;
+            }
+            if (preg_match('/^(Berangkat|Tiba|Sandar)\b(.*)$/iu', $c, $m)) {
+                $stWord = strtolower($m[1]);
+                $current['status'] = $stWord === 'berangkat' ? 'Berangkat' : 'Tiba';
                 if (preg_match('/(\d{1,2}\s*[:\.]\s*\d{2})/u', $m[2], $tm)) {
                     $current['jam'] = (string)preg_replace('/\s*[:\.]\s*/', '.', $tm[1]);
                 }
                 continue;
             }
-            if (preg_match('/^Tujuan\s*:\s*(.+)$/iu', $c, $m)) {
-                $current['rute'] = trim($m[1], " \t\"'");
-                continue;
-            }
             if (preg_match('/^(\d{1,2}\s*[:\.]\s*\d{2})\s*:\s*(.+)$/u', $c, $m)) {
-                $current['jam'] = preg_replace('/\s*[:\.]\s*/', '.', $m[1]);
+                $current['jam'] = (string)preg_replace('/\s*[:\.]\s*/', '.', $m[1]);
                 $c = $m[2];
             }
-            if (preg_match('/Penumpang\s+naik\s*[:=]?\s*(\d+)/iu', $c, $m) || preg_match('/^Naik\s*[:=]\s*(\d+)/iu', $c, $m)) {
-                $current['naik'] = $m[1];
+            if (preg_match('/(?:PNP|Penumpang)\s+naik\s*[:=]?\s*([0-9\.,]+)/iu', $c, $m) || preg_match('/^Naik\s*[:=]\s*([0-9\.,]+)/iu', $c, $m)) {
+                $current['naik'] = $cleanQtyNum($m[1]);
             }
-            if (preg_match('/Penumpang\s+turun\s*[:=]?\s*(\d+)/iu', $c, $m) || preg_match('/^Turun\s*[:=]\s*(\d+)/iu', $c, $m)) {
-                $current['turun'] = $m[1];
+            if (preg_match('/(?:PNP|Penumpang)\s+turun\s*[:=]?\s*([0-9\.,]+)/iu', $c, $m) || preg_match('/^Turun\s*[:=]\s*([0-9\.,]+)/iu', $c, $m)) {
+                $current['turun'] = $cleanQtyNum($m[1]);
             }
-            if (preg_match('/(?:Penumpang\s+)?lanjut\s*[:=]\s*(\d+)/iu', $c, $m)) {
-                $current['lanjut'] = $m[1];
+            if (preg_match('/(?:(?:PNP|Penumpang)\s+)?lanjut\s*[:=]\s*([0-9\.,]+)/iu', $c, $m)) {
+                $current['lanjut'] = $cleanQtyNum($m[1]);
             }
-            if (preg_match('/^Penumpang\s*[:=]\s*(\d+)/iu', $c, $m) && $current['naik'] === '') {
-                $current['naik'] = $m[1];
+            if (preg_match('/^(?:PNP|Penumpang|Jml\s*PNP|Jumlah\s+Penumpang)\s*[:=]\s*([0-9\.,]+)/iu', $c, $m)
+                && !preg_match('/\b(?:naik|turun|lanjut)\b/iu', $c)) {
+                if ($current['status'] === 'Tiba' && $current['turun'] === '') {
+                    $current['turun'] = $cleanQtyNum($m[1]);
+                } elseif ($current['naik'] === '') {
+                    $current['naik'] = $cleanQtyNum($m[1]);
+                }
             }
-            if (preg_match('/^Kendaraan\s*[:=]\s*(\d+)/iu', $c, $m)) {
-                $current['kendaraan'] = $m[1];
+            if (preg_match('/^(?:Kendaraan|R2|R4|R6|Motor|Mobil|Truk)\s*[:=]\s*(.+)$/iu', $c, $m)) {
+                $current['kendaraan'] = trim($m[1]);
             }
         }
         $flush();
@@ -449,14 +574,15 @@ class SiagaKhususWaParserService {
         if (empty($poskos)) {
             return null;
         }
+        $text = self::sanitizeRawText($text);
         // Ekstrak HANYA area header + baris eksplisit Tempat/POSKO (JANGAN memindai isi UPDATE tempat rute kapal seperti "Tujuan: Raha-Bau" berada!)
         $headerLines = [];
         $parenCandidates = [];
         $explicitPlaceLines = [];
 
         foreach (preg_split('/\r?\n/', $text) ?: [] as $rawLn) {
-            $ln = trim((string)(preg_replace('/[\x{200B}-\x{200D}\x{FE0E}\x{FE0F}]/u', '', $rawLn) ?? $rawLn));
-            if ($ln === '' || preg_match('/^[-=_]{4,}$/', $ln)) {
+            $ln = trim($rawLn);
+            if ($ln === '' || preg_match('/^[\-=_─━═~*·•\s]{3,}$/u', $ln)) {
                 continue;
             }
             $plain = trim(str_replace('*', '', $ln));

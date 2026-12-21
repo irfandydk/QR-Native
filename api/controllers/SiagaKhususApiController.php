@@ -210,6 +210,17 @@ class SiagaKhususApiController extends BaseApiController {
                 return $parsed;
             }
             $prefGrup = null;
+            $targetPoskoId = ($lockedPoskoId !== null && $lockedPoskoId > 0)
+                ? $lockedPoskoId
+                : (int)($parsed['matched_posko_id'] ?? 0);
+            if ($targetPoskoId > 0) {
+                foreach ($rosterCandidates as $rc) {
+                    if ((int)($rc['id_posko'] ?? 0) === $targetPoskoId && isset($rc['grup_hadir_no'])) {
+                        $prefGrup = (int)$rc['grup_hadir_no'];
+                        break;
+                    }
+                }
+            }
             $seen = [];
             $cleanNama = [];
             $cleanKehadiran = [];

@@ -920,6 +920,7 @@ INSTRUCTION;
      * Smart Parse AI untuk laporan WA Siaga SAR Khusus (Gemini/DeepSeek + fallback regex otomatis).
      */
     public static function parseSiagaKhususWa(string $rawText, array $poskos = [], ?int $lockedPoskoId = null, array $rosterHints = []): array {
+        $rawText = SiagaKhususWaParserService::sanitizeRawText($rawText);
         $regexParsed = SiagaKhususWaParserService::parse($rawText, $poskos);
         if ($lockedPoskoId !== null && $lockedPoskoId > 0) {
             $regexParsed['matched_posko_id'] = $lockedPoskoId;
@@ -951,7 +952,12 @@ INSTRUCTION;
             . "2. Jika locked_posko_id diberikan (>0), gunakan tepat nilai itu untuk matched_posko_id.\n"
             . "3. update_mode salah satu dari: bandara, pelabuhan, terminal.\n"
             . "4. Deteksi status kehadiran pada nama personil seperti (sakit), (cuti), (izin), (dl) ke field personil_kehadiran dengan status HURUF BESAR: HADIR, SAKIT, CUTI, IZIN, DINAS_LUAR, TIDAK_HADIR.\n"
-            . "5. Format keluaran JSON wajib persis seperti skema:\n"
+            . "5. Blok UPDATE pelabuhan multi-baris ('Kapal Berangkat :', 'Kapal Tiba :', 'Nama Kapal:', 'PNP naik : 129 Orang', 'Rute : Amolengo - Labuan') WAJIB diekstrak ke update.kapal[] dengan status 'Berangkat' atau 'Tiba' dan angka bersih tanpa kata 'Orang'.\n"
+            . "6. Nama regu kadang berada di baris bawah 'Jumlah Tim :' (misal 'CHARLIE, DELTA, ECHO :') — ekstrak ke personil_regu.\n"
+            . "7. Nomor lambung/seri alut (seperti 'KN. SAR PACITAN 102', 'SEARIDER KN. SAR PACITAN 102', 'RB 307', 'RB 210') WAJIB tetap di alut[].nama dengan jumlah: 1, BUKAN dijadikan nilai jumlah.\n"
+            . "8. Jika waktu mulai/selesai tidak tertulis eksplisit, simpulkan waktu_mulai dari jam kegiatan pertama dan waktu_selesai dari jam kegiatan terakhir (format HH.MM).\n"
+            . "9. DILARANG menggabungkan 'Amiruddin AS' / 'Amiruddin, A.S., S.Sos' (Kepala Kantor / Pengawas) dengan 'Amiruddin' / 'Amirudin' (personil USS Muna) — keduanya dua orang berbeda.\n"
+            . "10. Format keluaran JSON wajib persis seperti skema:\n"
             . '{"matched_posko_id":int|null,"tanggal":"YYYY-MM-DD"|null,"tempat":"","waktu_mulai":"08.00","waktu_selesai":"16.00",'
             . '"timeline":[{"jam":"08.00","uraian":""}],"potensi":[{"instansi":"","jumlah":0}],'
             . '"personil_regu":"","personil_nama":[""],"personil_kehadiran":[{"nama":"","status":"HADIR","keterangan":""}],'
@@ -963,7 +969,7 @@ INSTRUCTION;
             $rosterHints
         ))));
         if (!empty($rosterHintsClean)) {
-            $sysPrompt .= "\n6. Gunakan daftar referensi nama personil jadwal siaga (roster) untuk mencocokkan nama yang kurang lengkap, disingkat, bernomor, atau typo ke ejaan kanonik paling tepat di roster, dan JANGAN ada nama personil dobel.";
+            $sysPrompt .= "\n11. Gunakan daftar referensi nama personil jadwal siaga (roster) untuk mencocokkan nama yang kurang lengkap, disingkat, bernomor, atau typo ke ejaan kanonik paling tepat di roster, dan JANGAN ada nama personil dobel.";
         }
 
         $userPrompt = "Daftar Posko Resmi:\n" . json_encode($poskoCatalog, JSON_UNESCAPED_UNICODE)
@@ -971,7 +977,13 @@ INSTRUCTION;
             . (!empty($rosterHintsClean) ? "\nReferensi Nama Personil Roster:\n" . json_encode(array_slice($rosterHintsClean, 0, 200), JSON_UNESCAPED_UNICODE) : '')
             . "\n\nTeks WA:\n" . $rawText;
 
-        $aiRes = self::callConfiguredAi($sysPrompt, $userPrompt, $plan);
+        $aiRes = self::callConfiguredAi($sysPrompt, $userPrompt, $plan, [
+            'timeout' => 35,
+            'temperature' => 0.1,
+            'max_output_tokens' => 8192,
+            'deepseek_max_tokens' => 4096,
+            'response_mime_type' => 'application/json',
+        ]);
         if (!$aiRes || empty($aiRes['text'])) {
             return [
                 'parsed' => $regexParsed,
@@ -1000,19 +1012,86 @@ INSTRUCTION;
             ];
         }
 
-        $merged = array_merge($regexParsed, array_intersect_key($decoded, $regexParsed));
+        // Non-destructive smart merge: jangan timpa ekstraksi regex yang valid dengan nilai kosong dari AI
+        $merged = $regexParsed;
+        $aiFiltered = array_intersect_key($decoded, $regexParsed);
+        foreach (['matched_posko_id', 'tanggal', 'tempat', 'waktu_mulai', 'waktu_selesai', 'personil_regu', 'cuaca', 'hasil_kegiatan', 'kondisi_kesehatan'] as $strKey) {
+            if (!array_key_exists($strKey, $aiFiltered)) {
+                continue;
+            }
+            $aiVal = $aiFiltered[$strKey];
+            if ($aiVal !== null && trim((string)$aiVal) !== '') {
+                $merged[$strKey] = $aiVal;
+            } elseif (empty($regexParsed[$strKey]) && $aiVal !== null) {
+                $merged[$strKey] = $aiVal;
+            }
+        }
+        foreach (['timeline', 'potensi', 'personil_nama', 'personil_kehadiran'] as $arrKey) {
+            if (!empty($aiFiltered[$arrKey]) && is_array($aiFiltered[$arrKey])) {
+                $merged[$arrKey] = $aiFiltered[$arrKey];
+            }
+        }
+        // Sanitasi alut: jangan terima hasil AI yang salah memecah nomor lambung kapal/alut menjadi jumlah >= 100
+        if (!empty($aiFiltered['alut']) && is_array($aiFiltered['alut'])) {
+            $hasHullMisparse = false;
+            foreach ($aiFiltered['alut'] as $al) {
+                if (!is_array($al)) continue;
+                $alNm = (string)($al['nama'] ?? '');
+                $alQty = (int)($al['jumlah'] ?? 1);
+                if ($alQty >= 100 && preg_match('/\b(?:KN|PACITAN|RB|RIB|RESCUE\s*BOAT|SEARIDER|SEA\s*RIDER|KM|KMP)\b/iu', $alNm)) {
+                    $hasHullMisparse = true;
+                    break;
+                }
+            }
+            $regexLooksClean = !empty($regexParsed['alut']);
+            if ($regexLooksClean) {
+                foreach ($regexParsed['alut'] as $rl) {
+                    if ((int)($rl['jumlah'] ?? 1) > 5) {
+                        $regexLooksClean = false;
+                        break;
+                    }
+                }
+            }
+            $merged['alut'] = ($hasHullMisparse && $regexLooksClean)
+                ? $regexParsed['alut']
+                : $aiFiltered['alut'];
+        }
+
         if ($lockedPoskoId !== null && $lockedPoskoId > 0) {
             $merged['matched_posko_id'] = $lockedPoskoId;
         }
-        $merged['update_mode'] = in_array($merged['update_mode'] ?? '', ['bandara', 'pelabuhan', 'terminal'], true)
-            ? $merged['update_mode']
+        $aiMode = (string)($aiFiltered['update_mode'] ?? '');
+        $merged['update_mode'] = in_array($aiMode, ['bandara', 'pelabuhan', 'terminal'], true)
+            ? $aiMode
             : ($regexParsed['update_mode'] ?? 'pelabuhan');
-        $merged['update'] = is_array($merged['update'] ?? null) ? $merged['update'] : $regexParsed['update'];
-        $merged['timeline'] = is_array($merged['timeline'] ?? null) ? $merged['timeline'] : $regexParsed['timeline'];
-        $merged['potensi'] = is_array($merged['potensi'] ?? null) ? $merged['potensi'] : $regexParsed['potensi'];
-        $merged['alut'] = is_array($merged['alut'] ?? null) ? $merged['alut'] : $regexParsed['alut'];
-        $merged['personil_nama'] = is_array($merged['personil_nama'] ?? null) ? $merged['personil_nama'] : $regexParsed['personil_nama'];
-        $merged['personil_kehadiran'] = is_array($merged['personil_kehadiran'] ?? null) ? $merged['personil_kehadiran'] : $regexParsed['personil_kehadiran'];
+        $aiUpdate = is_array($aiFiltered['update'] ?? null) ? $aiFiltered['update'] : null;
+        if ($aiUpdate !== null) {
+            if ($merged['update_mode'] === 'pelabuhan') {
+                $aiKapal = is_array($aiUpdate['kapal'] ?? null) ? $aiUpdate['kapal'] : [];
+                $rxKapal = is_array($regexParsed['update']['kapal'] ?? null) ? $regexParsed['update']['kapal'] : [];
+                if (empty($aiKapal) && !empty($rxKapal) && ($regexParsed['update_mode'] ?? '') === 'pelabuhan') {
+                    $merged['update'] = $regexParsed['update'];
+                } else {
+                    $merged['update'] = $aiUpdate;
+                }
+            } elseif ($merged['update_mode'] === 'terminal') {
+                $aiNarasi = trim((string)($aiUpdate['narasi'] ?? ''));
+                $rxNarasi = trim((string)($regexParsed['update']['narasi'] ?? ''));
+                $merged['update'] = ($aiNarasi === '' && $rxNarasi !== '') ? $regexParsed['update'] : $aiUpdate;
+            } else {
+                $merged['update'] = $aiUpdate;
+            }
+        } else {
+            $merged['update'] = $regexParsed['update'];
+        }
+        // Pastikan bila regex sudah mendeteksi kapal pelabuhan sementara AI mengembalikan mode terminal kosong, pakai hasil regex
+        if ($merged['update_mode'] === 'terminal'
+            && trim((string)($merged['update']['narasi'] ?? '')) === ''
+            && ($regexParsed['update_mode'] ?? '') === 'pelabuhan'
+            && !empty($regexParsed['update']['kapal'])) {
+            $merged['update_mode'] = 'pelabuhan';
+            $merged['update'] = $regexParsed['update'];
+        }
 
         return [
             'parsed' => $merged,

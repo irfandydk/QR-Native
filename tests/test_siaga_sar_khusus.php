@@ -2040,7 +2040,7 @@ TXT;
     $tgl1212 = '2026-12-21';
     $tgl1212Str = SiagaKhususComposerService::formatTanggalIndo($tgl1212);
     $waGab1212 = SiagaKhususComposerService::formatWaGabungan($per1212, $tgl1212, $poskos1212Dirty, []);
-    $expectedHeader1212 = $tgl1212Str . "\n=============\nYth : Ka. Basarnas\nCc : Pimti Madya & Pratama\n=============";
+    $expectedHeader1212 = $tgl1212Str . "\n\n=============\nYth : Ka. Basarnas\nCc : Pimti Madya & Pratama\n=============";
 
     $studioDummyPath = 'uploads/operasi_dokumentasi/dok_0_test_v1212.png';
     $studioDummyAbs = ROOT_DIR . '/' . $studioDummyPath;
@@ -2098,6 +2098,192 @@ TXT;
         && str_contains($dokCtrlSrc, 'siagaKhususContext')
         && str_contains($studioJsSrc, 'create:sk:'),
         'V12 #12: Format WA Gabungan (garis =============, hapus header/sub-posko lama) & auto-attach kolase Studio ke Tab Dokumentasi + Bagian D (idempoten, draft terisolasi)'
+    );
+
+    // V12 #13: Smart Ekstrak tangguh terhadap karakter tersembunyi WA (U+2007, U+2060), UPDATE kapal multi-baris, regu baris bawah, & nomor lambung Alut
+    $fs = "\u{2007}";
+    $wj = "\u{2060}";
+    $rawPacitan1213 = implode("\n", [
+        'WE ARE FAMILY',
+        'PROFESIONAL _ MODERN _ TERUJI',
+        '',
+        '───',
+        '',
+        'LAP. KEGIATAN SIAGA SAR KHUSUS NATAL 2026 DAN TAHUN BARU 2027',
+        'KANTOR PENCARIAN DAN PERTOLONGAN KELAS A KENDARI',
+        '(KN. SAR Pacitan 102)',
+        'Senin, 21 Desember 2026',
+        '',
+        'Yth : Ka. Basarnas',
+        'Cc : Pimti Madya dan Pratama',
+        '',
+        '📝 Pelaksanaan Giat :',
+        'Hari/Tanggal : Senin, 21 Desember 2026.',
+        'Tempat : Perairan selat buton Pel. ASDP Amolengo - Labuan. ',
+        '',
+        '🗓️ Kegiatan :',
+        "{$fs}1.{$wj} {$wj}06:45 Wita : Briefing Persiapan Siaga SAR KHUSUS",
+        "{$fs}2.{$wj} {$wj}07:00 Wita : Pergeseran Menuju pelabuhan Amolengo",
+        "{$fs}3.{$wj} {$wj}07:20 Wita: Tiba di Pelabuhan Amolengo",
+        "{$fs}4.{$wj} {$wj}07:30 Wita : Melaksanakan Pemantauan Di Pelabuhan Amolengo",
+        "{$fs}5.{$wj} {$wj}09:28 Wita : Keberangkatan Kapal KMP. Rajawali",
+        "{$fs}6.{$wj} {$wj}09:40 Wita : KMP. Semumu sandar di Pel. Amolengo",
+        "{$fs}7.{$wj} {$wj}10:00 Wita :  Searider menuju KN. SAR PACITAN 102.",
+        "{$fs}8.{$wj} {$wj}10:30 Wita :  KN. SAR PACITAN 102 Bertolak menuju Dermaga Basarnas Kawasan Timur Kendari",
+        "{$fs}9.{$wj} {$wj}11:00 Wita : Tim Siaga melakukan Pemantauan Alur Pelayaran Pelabuhan Amolengo - Kendari",
+        "10.{$wj} {$wj}14:30 Wita : KN. SAR PACITAN 102 Sandar Kanan Di Dermaga Basarnas Kawasan Timur Kendari",
+        '',
+        'Potensi YangTerlibat :',
+        "{$fs}1.{$wj} {$wj}TNI AD 1 Orang",
+        '   2.  ASDP 4 Orang',
+        '   3.  KPLP 6 Orang',
+        "{$fs}4.{$wj} {$wj}Dishub 4 Orang",
+        '',
+        'UPDATE :',
+        'Kapal Berangkat :',
+        "•{$wj}  {$wj}Nama Kapal: KMP. Rajawali Nusantara",
+        "•{$wj}  {$wj}{$wj}PNP naik : 129 Orang",
+        "•{$wj}  {$wj}{$wj}Rute : Amolengo - Labuan",
+        '',
+        'Kapal Tiba:',
+        "•{$wj}  {$wj}Nama Kapal: KMP. Semumu",
+        "•{$wj}  {$wj}{$wj}PNP Naik : 95 Orang",
+        "•{$wj}  {$wj}{$wj}Rute : Labuan - Amolengo",
+        '',
+        '🗂️ Penanggung Jawab, Pengawasan & Pelaksanan Giat :',
+        "{$fs}1.{$wj} {$wj}Kepala Kantor Pencarian dan Pertolongan Kelas A Kendari",
+        "{$fs}2.{$wj} {$wj}Kasi Operasi dan Siaga KPP Kendari",
+        "{$fs}3.{$wj} {$wj}Jumlah Tim : ",
+        'CHARLIE, DELTA, ECHO :',
+        "{$fs}1.{$wj} {$wj}Ruslan, S. T ✅",
+        "{$fs}2.{$wj} {$wj}Ince Hasan ✅",
+        "{$fs}3.{$wj} {$wj}M. Ariefsyah ✅",
+        "{$fs}4.{$wj} {$wj}Makmur ✅",
+        "{$fs}5.{$wj} {$wj}Mika Sanda Salempa ✅",
+        "{$fs}6.{$wj} {$wj}Ismail Hamsah ✅",
+        "{$fs}7.{$wj} {$wj}Aswar Anas ✅",
+        "{$fs}8.{$wj} {$wj}{$wj}Abdul Rahman ✅",
+        "{$fs}9.{$wj} {$wj}{$wj}Man Arva F ✅",
+        "10.{$wj} {$wj}Irsan Rahman ✅",
+        "11.{$wj} {$wj}Hilmawan ✅",
+        "12.{$wj} {$wj}Muh. Ridwan ✅",
+        "13.{$wj} {$wj}Rehan ✅",
+        "14.{$wj} {$wj}Rudianto ✅",
+        '',
+        'ALUT DAN PALSAR YANG DIGUNAKAN',
+        "{$fs}1.{$wj} {$wj}KN.SAR PACITAN 102",
+        "{$fs}2.{$wj} {$wj}SEARIDER KN. SAR PACITAN 102",
+        '',
+        'Cuaca :',
+        'Cerah ',
+        '',
+        '📋 HASIL KEGIATAN :',
+        "•{$wj}  {$wj}Pelaksanaan Siaga SAR KHUSUS Berjalan Dengan Aman Dan Lancar",
+        '',
+        '🩺 Kondisi Kesehatan',
+        "•{$wj}  {$wj}Personil PAM dalam keadaan baik dan Sehat.",
+        'Demikian Sebagai Laporan, Terima kasih.',
+    ]);
+
+    $p1213 = SiagaKhususWaParserService::parse($rawPacitan1213, $poskos1212);
+    $p1213Json = json_encode($p1213, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $pacitanPosko1213 = 0;
+    foreach ($poskos1212 as $pk13) {
+        if (stripos((string)$pk13['nama_unit_wa'], 'PACITAN') !== false) {
+            $pacitanPosko1213 = (int)$pk13['id_posko'];
+            break;
+        }
+    }
+    $kapal1213 = $p1213['update']['kapal'] ?? [];
+    $pot1213 = $p1213['potensi'] ?? [];
+    $alut1213 = $p1213['alut'] ?? [];
+
+    $capturedAiPayload1213 = null;
+    $origAiJson1213 = $db->query("SELECT ai_config_json FROM AppSettings WHERE id = 1")->fetchColumn();
+    $geminiCfg1213 = json_encode([
+        'default_key_id' => 'test_gem_1213',
+        'auto_fallback' => true,
+        'keys' => [[
+            'id' => 'test_gem_1213',
+            'label' => 'Test Gemini',
+            'provider' => 'gemini',
+            'api_key' => 'AIzaTestMockKey1213',
+            'model' => 'gemini-4-helium',
+            'is_active' => true,
+        ]],
+    ], JSON_UNESCAPED_UNICODE);
+    try {
+        $db->prepare("UPDATE AppSettings SET ai_config_json = ? WHERE id = 1")->execute([$geminiCfg1213]);
+        AiHelper::setHttpClient(static function (string $url, array $headers, array $payload) use (&$capturedAiPayload1213): array {
+            $capturedAiPayload1213 = $payload;
+            $badAiJson = json_encode([
+                'matched_posko_id' => 0,
+                'tanggal' => '',
+                'tempat' => '',
+                'timeline' => [],
+                'potensi' => [],
+                'personil_regu' => '',
+                'personil_nama' => [],
+                'personil_kehadiran' => [],
+                'update_mode' => 'terminal',
+                'update' => ['narasi' => ''],
+                'alut' => [['nama' => 'KN.SAR PACITAN', 'jumlah' => 102, 'satuan' => 'Unit']],
+                'cuaca' => 'Cerah',
+            ], JSON_UNESCAPED_UNICODE);
+            return [
+                'http_code' => 200,
+                'error' => '',
+                'body' => json_encode([
+                    'candidates' => [['content' => ['parts' => [['text' => $badAiJson]]]]],
+                    'choices' => [['message' => ['content' => $badAiJson]]],
+                ]),
+            ];
+        });
+        $aiRes1213 = AiHelper::parseSiagaKhususWa($rawPacitan1213, $poskos1212);
+    } finally {
+        AiHelper::setHttpClient(null);
+        $db->prepare("UPDATE AppSettings SET ai_config_json = ? WHERE id = 1")->execute([$origAiJson1213 === false ? null : $origAiJson1213]);
+    }
+    $aiPromptDump1213 = json_encode($capturedAiPayload1213 ?? [], JSON_UNESCAPED_UNICODE);
+    $aiHasJsonMode1213 = isset($capturedAiPayload1213['generationConfig']['responseMimeType'])
+        || (($capturedAiPayload1213['response_format']['type'] ?? '') === 'json_object');
+    $aiMerged1213 = $aiRes1213['parsed'] ?? [];
+
+    assertSk(
+        $p1213Json !== false
+        && !str_contains($p1213Json, "\u{FFFD}")
+        && (int)($p1213['matched_posko_id'] ?? 0) === $pacitanPosko1213
+        && ($p1213['tanggal'] ?? '') === '2026-12-21'
+        && ($p1213['waktu_mulai'] ?? '') === '06.45'
+        && ($p1213['waktu_selesai'] ?? '') === '14.30'
+        && count($p1213['timeline'] ?? []) === 10
+        && count($pot1213) === 4
+        && ($pot1213[0]['instansi'] ?? '') === 'TNI AD' && (int)($pot1213[0]['jumlah'] ?? 0) === 1
+        && ($pot1213[3]['instansi'] ?? '') === 'Dishub' && (int)($pot1213[3]['jumlah'] ?? 0) === 4
+        && ($p1213['personil_regu'] ?? '') === 'CHARLIE, DELTA, ECHO'
+        && count($p1213['personil_nama'] ?? []) === 14
+        && ($p1213['update_mode'] ?? '') === 'pelabuhan'
+        && count($kapal1213) === 2
+        && ($kapal1213[0]['nama'] ?? '') === 'KMP. Rajawali Nusantara'
+        && ($kapal1213[0]['status'] ?? '') === 'Berangkat'
+        && ($kapal1213[0]['naik'] ?? '') === '129'
+        && ($kapal1213[0]['rute'] ?? '') === 'Amolengo - Labuan'
+        && ($kapal1213[1]['nama'] ?? '') === 'KMP. Semumu'
+        && ($kapal1213[1]['status'] ?? '') === 'Tiba'
+        && ($kapal1213[1]['naik'] ?? '') === '95'
+        && ($kapal1213[1]['rute'] ?? '') === 'Labuan - Amolengo'
+        && count($alut1213) === 2
+        && ($alut1213[0]['nama'] ?? '') === 'KN.SAR PACITAN 102' && (int)($alut1213[0]['jumlah'] ?? 0) === 1
+        && ($alut1213[1]['nama'] ?? '') === 'SEARIDER KN. SAR PACITAN 102' && (int)($alut1213[1]['jumlah'] ?? 0) === 1
+        && ($p1213['cuaca'] ?? '') === 'Cerah'
+        && $aiHasJsonMode1213
+        && !str_contains((string)$aiPromptDump1213, "\u{2060}")
+        && !str_contains((string)$aiPromptDump1213, "\u{2007}")
+        && count($aiMerged1213['timeline'] ?? []) === 10
+        && ($aiMerged1213['update_mode'] ?? '') === 'pelabuhan'
+        && count($aiMerged1213['update']['kapal'] ?? []) === 2
+        && (int)($aiMerged1213['alut'][0]['jumlah'] ?? 0) === 1,
+        'V12 #13: Smart Ekstrak tangguh terhadap U+2007/U+2060 WA, json_encode valid, UPDATE kapal multi-baris, regu baris bawah, alut nomor lambung 102=1 Unit, JSON mode AI & non-destructive merge'
     );
 } finally {
     if ($initialSqlDump !== '') {
