@@ -949,7 +949,7 @@ $bootstrapPayload = [
                     </div>
                     <div class="sm:col-span-4">
                         <label class="block font-bold mb-1" for="skPoskoSubWa">Sub-judul WA (Opsional)</label>
-                        <input type="text" id="skPoskoSubWa" placeholder="POSKO : BANDARA HALUOLEO KENDARI" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1.5">
+                        <input type="text" id="skPoskoSubWa" placeholder="Opsional (catatan internal posko)" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1.5">
                     </div>
                 </div>
                 <div class="flex justify-end gap-2">

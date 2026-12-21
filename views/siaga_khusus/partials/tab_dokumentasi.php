@@ -18,14 +18,21 @@ if (!defined('APP_NAME')) {
 $dokCountInitial = count($docPreview['bagian_d'] ?? []);
 $returnToRel = '/siaga_khusus.php?id_periode=' . (int)$activeId . '&tanggal=' . rawurlencode($selectedDate) . '&tab=dokumentasi';
 $judulDefaultStudio = trim('Dok Giat Siaga SAR Khusus ' . ($labelHari !== '' ? $labelHari : 'H') . ' ' . ($activePeriode['nama_periode'] ?? ''));
-$studioCreateUrl = BASE_URL . '/dokumentasi.php?' . http_build_query([
+$firstPoskoId = !empty($poskos[0]['id_posko']) ? (int)$poskos[0]['id_posko'] : 0;
+$studioCreateParams = [
     'action' => 'create',
     'mode' => 'gabungan',
     'tanggal' => $selectedDate,
     'hari' => $labelHari !== '' ? $labelHari : 'SIAGA',
     'judul' => $judulDefaultStudio,
     'return_to' => $returnToRel,
-]);
+    'sk_id_periode' => (int)$activeId,
+    'sk_tanggal' => $selectedDate,
+];
+if ($firstPoskoId > 0) {
+    $studioCreateParams['sk_id_posko'] = $firstPoskoId;
+}
+$studioCreateUrl = BASE_URL . '/dokumentasi.php?' . http_build_query($studioCreateParams);
 ?>
 <div data-tab-panel="dokumentasi" class="<?= ($activeTab ?? 'laporan') === 'dokumentasi' ? '' : 'hidden' ?> p-4 sm:p-5 space-y-4">
     <!-- Header Sub-Halaman Dokumentasi -->
@@ -44,6 +51,10 @@ $studioCreateUrl = BASE_URL . '/dokumentasi.php?' . http_build_query([
             </div>
             <a id="btnSkDokTabCreateStudio"
                href="<?= e($studioCreateUrl) ?>"
+               data-base-studio-url="<?= e(BASE_URL . '/dokumentasi.php') ?>"
+               data-hari="<?= e($labelHari !== '' ? $labelHari : 'SIAGA') ?>"
+               data-judul="<?= e($judulDefaultStudio) ?>"
+               data-return-to="<?= e($returnToRel) ?>"
                class="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold shadow-sm transition no-underline shrink-0">
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m-7-7h14"/></svg>
                 <span>Buat Kolase di Studio</span>

@@ -468,8 +468,10 @@ class SiagaKhususComposerService {
             '',
             '*Kantor Pencarian dan Pertolongan Kelas A Kendari*',
             $tglStr,
+            '=============',
             'Yth : Ka. Basarnas',
             'Cc : Pimti Madya & Pratama',
+            '=============',
             '',
             'Mohon ijin melaporkan Giat ' . (string)$periode['nama_periode'] . ' *' . $labelHari . '* sebagai berikut:',
             '⚖️ DASAR KEGIATAN :',
@@ -480,16 +482,12 @@ class SiagaKhususComposerService {
         }
 
         $lines[] = '======================';
-        $lines[] = '*Posko Kantor Pencarian dan Pertolongan Kelas A Kendari*';
 
         foreach ($poskos as $posko) {
             $idPosko = (int)$posko['id_posko'];
             $rom = self::toRoman((int)$posko['urutan_wa']);
             $lines[] = '';
             $lines[] = '*' . $rom . '. ' . mb_strtoupper((string)$posko['nama_unit_wa']) . '*';
-            if (!empty($posko['sub_posko_wa'])) {
-                $lines[] = (string)$posko['sub_posko_wa'];
-            }
 
             $locAggs = self::aggregatePoskoByLocation($posko, $groupedShifts[$idPosko] ?? []);
             if (empty($locAggs)) {

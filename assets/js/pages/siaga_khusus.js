@@ -2647,6 +2647,42 @@
         if (lokInput && opt && !lokInput.dataset.touched) {
             lokInput.placeholder = opt.dataset.lokasi || 'Otomatis dari lokasi posko...';
         }
+        syncDokTabStudioLink();
+    }
+
+    function syncDokTabStudioLink() {
+        const link = document.getElementById('btnSkDokTabCreateStudio');
+        if (!link) return;
+        const baseStudio = link.dataset.baseStudioUrl || `${BASE}/dokumentasi.php`;
+        const poskoSel = document.getElementById('skDokTabPoskoSelect');
+        const shiftSel = document.getElementById('skDokTabShiftSelect');
+        const lokInput = document.getElementById('skDokTabLokasiInput');
+        const idPeriode = Number(BOOT.activePeriode?.id_periode || 0);
+        const tgl = String(BOOT.selectedDate || '');
+        const hari = link.dataset.hari || 'SIAGA';
+        const judul = link.dataset.judul || `Dok Giat Siaga SAR Khusus ${hari}`;
+        const returnTo = link.dataset.returnTo || `/siaga_khusus.php?id_periode=${idPeriode}&tanggal=${encodeURIComponent(tgl)}&tab=dokumentasi`;
+
+        const params = new URLSearchParams({
+            action: 'create',
+            mode: 'gabungan',
+            tanggal: tgl,
+            hari,
+            judul,
+            return_to: returnTo,
+        });
+        if (idPeriode > 0 && /^\d{4}-\d{2}-\d{2}$/.test(tgl)) {
+            params.set('sk_id_periode', String(idPeriode));
+            params.set('sk_tanggal', tgl);
+        }
+        const pid = Number(poskoSel?.value || 0);
+        if (pid > 0) params.set('sk_id_posko', String(pid));
+        const idLap = Number(shiftSel?.value || 0);
+        if (idLap > 0) params.set('sk_id_laporan', String(idLap));
+        const lok = (lokInput?.value || '').trim();
+        if (lok !== '') params.set('sk_lokasi', lok);
+
+        link.href = `${baseStudio}?${params.toString()}`;
     }
 
     function syncRingkasanAndCounters(entries) {
@@ -2859,8 +2895,10 @@
     }
 
     document.getElementById('skDokTabPoskoSelect')?.addEventListener('change', syncDokTabShiftSelect);
+    document.getElementById('skDokTabShiftSelect')?.addEventListener('change', syncDokTabStudioLink);
     document.getElementById('skDokTabLokasiInput')?.addEventListener('input', (e) => {
         e.currentTarget.dataset.touched = '1';
+        syncDokTabStudioLink();
     });
 
     document.getElementById('skDokTabUploadInput')?.addEventListener('change', async (e) => {

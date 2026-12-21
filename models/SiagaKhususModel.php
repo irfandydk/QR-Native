@@ -293,7 +293,7 @@ class SiagaKhususModel {
                 'urutan_wa' => 1,
                 'id_unit' => $findUnitId('Kansar'),
                 'nama_unit_wa' => 'KANTOR PENCARIAN DAN PERTOLONGAN KENDARI',
-                'sub_posko_wa' => 'POSKO : BANDARA HALUOLEO KENDARI',
+                'sub_posko_wa' => '',
                 'grup_pdf_no' => 1,
                 'grup_pdf_nama' => 'Kantor Pencarian dan Pertolongan Kendari',
                 'label_personil_pdf' => 'KPP Kendari',
@@ -759,12 +759,17 @@ class SiagaKhususModel {
             }
             if (!$exists) {
                 $lokasi = trim((string)($payload['lokasi'] ?? ''));
-                $dok[] = [
+                $newDokItem = [
                     'path' => $path,
                     'lokasi' => $lokasi !== '' ? $lokasi : $defaultLokasi,
                     'judul' => trim((string)($payload['judul'] ?? '')),
                     'source' => trim((string)($payload['source'] ?? 'upload')) ?: 'upload',
                 ];
+                $dokIdOpt = (int)($payload['id_dokumentasi'] ?? 0);
+                if ($dokIdOpt > 0) {
+                    $newDokItem['id_dokumentasi'] = $dokIdOpt;
+                }
+                $dok[] = $newDokItem;
             }
         } elseif ($op === 'update') {
             $found = false;
@@ -798,6 +803,93 @@ class SiagaKhususModel {
             'id_posko' => $idPosko,
             'dokumentasi' => $dok,
         ];
+    }
+
+    /**
+     * Lampirkan otomatis hasil kolase dari Studio Dokumentasi ke laporan shift Siaga SAR Khusus.
+     * Aman dipanggil idempoten: jika path sudah terpasang, tidak membuat duplikat.
+     *
+     * @return array{id_laporan:int, id_posko:int, dokumentasi:array}|null
+     */
+    public static function attachFromStudioSave(array $skCtx, array $savedDoc, ?string $userId = null): ?array {
+        $idPeriode = (int)($skCtx['sk_id_periode'] ?? $skCtx['id_periode'] ?? 0);
+        $tanggal = trim((string)($skCtx['sk_tanggal'] ?? $skCtx['tanggal'] ?? ''));
+        if ($idPeriode <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}\z/', $tanggal)) {
+            return null;
+        }
+        if (!self::getPeriodeById($idPeriode)) {
+            return null;
+        }
+        $poskos = self::getPoskos($idPeriode, true);
+        if (empty($poskos)) {
+            return null;
+        }
+
+        $requestedPosko = (int)($skCtx['sk_id_posko'] ?? $skCtx['id_posko'] ?? 0);
+        $idPosko = (int)$poskos[0]['id_posko'];
+        if ($requestedPosko > 0) {
+            foreach ($poskos as $pk) {
+                if ((int)$pk['id_posko'] === $requestedPosko) {
+                    $idPosko = $requestedPosko;
+                    break;
+                }
+            }
+        }
+
+        $validIdLaporan = null;
+        $requestedLap = (int)($skCtx['sk_id_laporan'] ?? $skCtx['id_laporan'] ?? 0);
+        if ($requestedLap > 0) {
+            $cand = self::getLaporanById($requestedLap);
+            if ($cand
+                && (int)$cand['id_periode'] === $idPeriode
+                && (int)$cand['id_posko'] === $idPosko
+                && (string)$cand['tanggal'] === $tanggal
+            ) {
+                $validIdLaporan = $requestedLap;
+            }
+        }
+
+        $mediaType = strtolower(trim((string)($savedDoc['media_type'] ?? 'image')));
+        $filePath = trim((string)($savedDoc['file_path'] ?? ''));
+        $thumbPath = trim((string)($savedDoc['thumb_path'] ?? ''));
+        $attachPath = ($mediaType === 'image')
+            ? $filePath
+            : ($thumbPath !== '' ? $thumbPath : $filePath);
+        if ($attachPath === '') {
+            return null;
+        }
+
+        $lokasi = trim((string)($skCtx['sk_lokasi'] ?? $skCtx['lokasi'] ?? ''));
+        if ($lokasi === '') {
+            $skMode = strtolower(trim((string)($skCtx['sk_mode'] ?? '')));
+            if ($skMode === '' && !empty($savedDoc['project_json'])) {
+                $pj = is_string($savedDoc['project_json'])
+                    ? json_decode($savedDoc['project_json'], true)
+                    : (is_array($savedDoc['project_json']) ? $savedDoc['project_json'] : null);
+                if (is_array($pj)) {
+                    $skMode = strtolower(trim((string)($pj['collageMode'] ?? '')));
+                }
+            }
+            if ($skMode === 'gabungan') {
+                $lokasi = 'Seluruh Posko Siaga SAR Khusus';
+            }
+        }
+
+        return self::manageLaporanDokumentasi(
+            $idPeriode,
+            $tanggal,
+            $idPosko,
+            $validIdLaporan,
+            'attach',
+            [
+                'path' => $attachPath,
+                'lokasi' => $lokasi,
+                'judul' => trim((string)($savedDoc['judul'] ?? '')),
+                'source' => 'studio',
+                'id_dokumentasi' => (int)($savedDoc['id_dokumentasi'] ?? 0),
+            ],
+            $userId
+        );
     }
 
     private static function validDate(string $val, string $label): string {
@@ -925,6 +1017,10 @@ class SiagaKhususModel {
                 'judul' => trim((string)($it['judul'] ?? '')),
                 'source' => trim((string)($it['source'] ?? 'upload')),
             ];
+            $dokIdOpt = (int)($it['id_dokumentasi'] ?? 0);
+            if ($dokIdOpt > 0) {
+                $item['id_dokumentasi'] = $dokIdOpt;
+            }
             if (!empty($it['judul_cleared'])) {
                 $item['judul_cleared'] = true;
             }

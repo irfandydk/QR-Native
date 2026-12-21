@@ -270,6 +270,7 @@ class DokumentasiController extends BaseController {
         $initialCollageMode = 'biasa';
         $backDetailUrl = BASE_URL . '/dokumentasi.php';
         $backDetailLabel = 'Kembali ke Arsip Dokumentasi';
+        $siagaKhususContext = null;
 
         if ($editDok !== null) {
             if (!empty($editDok['hari_ke'])) {
@@ -320,6 +321,35 @@ class DokumentasiController extends BaseController {
                     $backDetailLabel = 'Kembali ke Detail Operasi SAR';
                 }
             }
+
+            $skIdPeriode = (int)($_GET['sk_id_periode'] ?? 0);
+            $skTanggal = trim((string)($_GET['sk_tanggal'] ?? ''));
+            $skIdPosko = (int)($_GET['sk_id_posko'] ?? 0);
+            $skIdLaporan = (int)($_GET['sk_id_laporan'] ?? 0);
+            $skLokasi = mb_substr(trim((string)($_GET['sk_lokasi'] ?? '')), 0, 255);
+            if (($skIdPeriode <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}\z/', $skTanggal)) && str_starts_with($qReturn, '/siaga_khusus.php')) {
+                $retQuery = (string)parse_url($qReturn, PHP_URL_QUERY);
+                $retParams = [];
+                if ($retQuery !== '') {
+                    parse_str($retQuery, $retParams);
+                }
+                if ($skIdPeriode <= 0 && !empty($retParams['id_periode'])) {
+                    $skIdPeriode = (int)$retParams['id_periode'];
+                }
+                if (!preg_match('/^\d{4}-\d{2}-\d{2}\z/', $skTanggal) && !empty($retParams['tanggal'])) {
+                    $skTanggal = trim((string)$retParams['tanggal']);
+                }
+            }
+            if ($skIdPeriode > 0 && preg_match('/^\d{4}-\d{2}-\d{2}\z/', $skTanggal)) {
+                $siagaKhususContext = [
+                    'idPeriode' => $skIdPeriode,
+                    'tanggal' => $skTanggal,
+                    'idPosko' => $skIdPosko > 0 ? $skIdPosko : 0,
+                    'idLaporan' => $skIdLaporan > 0 ? $skIdLaporan : 0,
+                    'lokasi' => $skLokasi,
+                    'labelHari' => $hariLabel,
+                ];
+            }
         }
 
         $emergencyFormatted = OperasiController::formatEmergencyCallLine(
@@ -348,6 +378,7 @@ class DokumentasiController extends BaseController {
             'editDok' => $editDok,
             'editProject' => $editProject,
             'initialCollageMode' => $initialCollageMode,
+            'siagaKhususContext' => $siagaKhususContext,
         ], [
             'title' => $editDok ? 'Edit Dokumentasi Kolase' : 'Buat Dokumentasi Kolase',
             'route' => 'dokumentasi',

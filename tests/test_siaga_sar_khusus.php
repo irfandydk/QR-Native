@@ -2020,6 +2020,85 @@ TXT;
         && str_contains($skJs1211, 'detectScheduleAnomalies'),
         'V12 #11: Akurasi Amiruddin AS (G0) vs Amirudin/Amiruddin (G7), Tab Jadwal & Regu + Monitoring Shift, label Smart Ekstrak/Analis, & tombol ceklis hijau'
     );
+
+    // V12 #12: Template WA Gabungan (garis ============= & hapus sub-posko lama) + Auto-attach kolase Studio -> Siaga SAR Khusus
+    $idPer1212 = SiagaKhususModel::savePeriode([
+        'nama_periode' => 'Test V1212 Nataru 2026/2027',
+        'judul_dokumen' => 'SIAGA SAR KHUSUS TEST V1212',
+        'tanggal_mulai' => '2026-12-18',
+        'tanggal_selesai' => '2027-01-04',
+        'tanggal_puncak' => '2026-12-25',
+        'is_active' => 1,
+    ], 'test');
+    $per1212 = SiagaKhususModel::getPeriodeById($idPer1212);
+    $poskos1212 = SiagaKhususModel::getPoskos($idPer1212, true);
+    $seedSubEmpty = ((string)($poskos1212[0]['sub_posko_wa'] ?? '')) === '';
+
+    // Simulasikan baris lama yang masih menyimpan sub_posko_wa = 'POSKO : BANDARA HALUOLEO KENDARI'
+    $poskos1212Dirty = $poskos1212;
+    $poskos1212Dirty[0]['sub_posko_wa'] = 'POSKO : BANDARA HALUOLEO KENDARI';
+    $tgl1212 = '2026-12-21';
+    $tgl1212Str = SiagaKhususComposerService::formatTanggalIndo($tgl1212);
+    $waGab1212 = SiagaKhususComposerService::formatWaGabungan($per1212, $tgl1212, $poskos1212Dirty, []);
+    $expectedHeader1212 = $tgl1212Str . "\n=============\nYth : Ka. Basarnas\nCc : Pimti Madya & Pratama\n=============";
+
+    $studioDummyPath = 'uploads/operasi_dokumentasi/dok_0_test_v1212.png';
+    $studioDummyAbs = ROOT_DIR . '/' . $studioDummyPath;
+    if (!is_dir(dirname($studioDummyAbs))) {
+        @mkdir(dirname($studioDummyAbs), 0775, true);
+    }
+    file_put_contents($studioDummyAbs, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='));
+    $createdFiles[] = $studioDummyAbs;
+
+    $savedStudio1212 = [
+        'id_dokumentasi' => 991212,
+        'media_type' => 'image',
+        'file_path' => $studioDummyPath,
+        'thumb_path' => '',
+        'judul' => 'Dokumentasi Siaga SAR Khusus H-4 Test',
+        'project_json' => json_encode(['collageMode' => 'gabungan']),
+    ];
+    $skCtx1212 = [
+        'sk_id_periode' => $idPer1212,
+        'sk_tanggal' => $tgl1212,
+        'sk_id_posko' => (int)$poskos1212[0]['id_posko'],
+        'sk_id_laporan' => 0,
+        'sk_lokasi' => '',
+        'sk_mode' => '',
+    ];
+    $att1212a = SiagaKhususModel::attachFromStudioSave($skCtx1212, $savedStudio1212, 'test');
+    $att1212b = SiagaKhususModel::attachFromStudioSave($skCtx1212, $savedStudio1212, 'test'); // idempoten
+    $doc1212 = SiagaKhususComposerService::resolveDocument($idPer1212, $tgl1212);
+    $foundBagD1212 = [];
+    foreach ($doc1212['bagian_d'] ?? [] as $bd) {
+        if (($bd['path'] ?? '') === $studioDummyPath) {
+            $foundBagD1212[] = $bd;
+        }
+    }
+    $dokItem1212 = $att1212b['dokumentasi'][0] ?? [];
+
+    $tabDokSrc = (string)file_get_contents(ROOT_DIR . '/views/siaga_khusus/partials/tab_dokumentasi.php');
+    $dokCtrlSrc = (string)file_get_contents(ROOT_DIR . '/controllers/DokumentasiController.php');
+    $studioJsSrc = (string)file_get_contents(ROOT_DIR . '/assets/js/pages/operasi_dokumentasi.js');
+
+    assertSk(
+        $seedSubEmpty
+        && str_contains($waGab1212, $expectedHeader1212)
+        && !str_contains($waGab1212, '*Posko Kantor Pencarian dan Pertolongan Kelas A Kendari*')
+        && str_contains($waGab1212, '*I. KANTOR PENCARIAN DAN PERTOLONGAN KENDARI*')
+        && !str_contains($waGab1212, 'POSKO : BANDARA HALUOLEO KENDARI')
+        && $att1212a !== null
+        && count($att1212b['dokumentasi'] ?? []) === 1
+        && ($dokItem1212['source'] ?? '') === 'studio'
+        && (int)($dokItem1212['id_dokumentasi'] ?? 0) === 991212
+        && ($dokItem1212['lokasi'] ?? '') === 'Seluruh Posko Siaga SAR Khusus'
+        && count($foundBagD1212) === 1
+        && str_contains($tabDokSrc, 'sk_id_periode')
+        && str_contains($tabDokSrc, 'sk_tanggal')
+        && str_contains($dokCtrlSrc, 'siagaKhususContext')
+        && str_contains($studioJsSrc, 'create:sk:'),
+        'V12 #12: Format WA Gabungan (garis =============, hapus header/sub-posko lama) & auto-attach kolase Studio ke Tab Dokumentasi + Bagian D (idempoten, draft terisolasi)'
+    );
 } finally {
     if ($initialSqlDump !== '') {
         try {

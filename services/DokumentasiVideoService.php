@@ -634,6 +634,16 @@ class DokumentasiVideoService {
                 'overlay_path' => $overlayPath,
                 'thumb_path' => $thumbPath,
                 'video_slots' => $cleanVideoSlots,
+                'siaga_context' => ((int)($payload['sk_id_periode'] ?? 0) > 0 && preg_match('/^\d{4}-\d{2}-\d{2}\z/', trim((string)($payload['sk_tanggal'] ?? ''))))
+                    ? [
+                        'sk_id_periode' => (int)$payload['sk_id_periode'],
+                        'sk_tanggal' => trim((string)$payload['sk_tanggal']),
+                        'sk_id_posko' => (int)($payload['sk_id_posko'] ?? 0),
+                        'sk_id_laporan' => (int)($payload['sk_id_laporan'] ?? 0),
+                        'sk_lokasi' => trim((string)($payload['sk_lokasi'] ?? '')),
+                        'sk_mode' => trim((string)($payload['sk_mode'] ?? '')),
+                    ]
+                    : null,
             ],
         ];
 
@@ -919,10 +929,20 @@ class DokumentasiVideoService {
                 @unlink((string)$spec['thumb_path']);
             }
 
+            $skAttach = null;
+            if (!empty($spec['siaga_context']) && is_array($spec['siaga_context']) && class_exists('SiagaKhususModel')) {
+                try {
+                    $skAttach = SiagaKhususModel::attachFromStudioSave($spec['siaga_context'], $savedRow, (string)$meta['user_id']);
+                } catch (Throwable $skErr) {
+                    error_log('[DokumentasiVideoService sk_attach] ' . $skErr->getMessage());
+                }
+            }
+
             $meta['status'] = 'completed';
             $meta['progress'] = 100;
             $meta['message'] = 'Dokumentasi kolase video berhasil disimpan.';
             $meta['item'] = $savedRow;
+            $meta['siaga_attached'] = ($skAttach !== null);
             $meta['finished_at'] = time();
             $meta['updated_at'] = time();
             self::writeJobMeta($jobDir, $meta);

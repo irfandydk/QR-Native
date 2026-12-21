@@ -405,6 +405,12 @@ class OperasiDokumentasiApiController extends BaseApiController {
                 'overlay_tmp_path' => $overlayTmpPath,
                 'thumb_tmp_path' => $thumbTmpPath,
                 'video_slots' => $videoSlots,
+                'sk_id_periode' => isset($postData['sk_id_periode']) ? (int)$postData['sk_id_periode'] : 0,
+                'sk_tanggal' => trim((string)($postData['sk_tanggal'] ?? '')),
+                'sk_id_posko' => isset($postData['sk_id_posko']) ? (int)$postData['sk_id_posko'] : 0,
+                'sk_id_laporan' => isset($postData['sk_id_laporan']) ? (int)$postData['sk_id_laporan'] : 0,
+                'sk_lokasi' => trim((string)($postData['sk_lokasi'] ?? '')),
+                'sk_mode' => trim((string)($postData['sk_mode'] ?? '')),
             ];
 
             $job = DokumentasiVideoService::createRenderJob($payload, $uid, true);
@@ -523,17 +529,35 @@ class OperasiDokumentasiApiController extends BaseApiController {
         try {
             if ($docId !== null) {
                 $updated = OperasiDokumentasiModel::update($docId, $targetOperasiId, $postData, $file, $thumb, $auditUid, $expectedOperasiId);
+                $skAttach = null;
+                if (class_exists('SiagaKhususModel') && (int)($postData['sk_id_periode'] ?? 0) > 0 && trim((string)($postData['sk_tanggal'] ?? '')) !== '') {
+                    try {
+                        $skAttach = SiagaKhususModel::attachFromStudioSave($postData, $updated, $auditUid);
+                    } catch (Throwable $skErr) {
+                        error_log('[OperasiDokumentasiApiController sk_attach update] ' . $skErr->getMessage());
+                    }
+                }
                 self::json([
                     'success' => true,
                     'message' => 'Perubahan dokumentasi kolase berhasil disimpan.',
                     'item' => self::serializeItem($updated, true),
+                    'siaga_attached' => ($skAttach !== null),
                 ], 200);
             } else {
                 $saved = OperasiDokumentasiModel::store($targetOperasiId, $postData, $file, $thumb, $auditUid);
+                $skAttach = null;
+                if (class_exists('SiagaKhususModel') && (int)($postData['sk_id_periode'] ?? 0) > 0 && trim((string)($postData['sk_tanggal'] ?? '')) !== '') {
+                    try {
+                        $skAttach = SiagaKhususModel::attachFromStudioSave($postData, $saved, $auditUid);
+                    } catch (Throwable $skErr) {
+                        error_log('[OperasiDokumentasiApiController sk_attach store] ' . $skErr->getMessage());
+                    }
+                }
                 self::json([
                     'success' => true,
                     'message' => 'Dokumentasi kolase berhasil disimpan ke arsip.',
                     'item' => self::serializeItem($saved, true),
+                    'siaga_attached' => ($skAttach !== null),
                 ], 201);
             }
         } catch (InvalidArgumentException $e) {

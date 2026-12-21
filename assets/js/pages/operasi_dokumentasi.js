@@ -35,9 +35,15 @@
     'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
   ];
 
+  const skCtx = (cfg.siagaKhususContext && Number(cfg.siagaKhususContext.idPeriode) > 0 && cfg.siagaKhususContext.tanggal)
+    ? cfg.siagaKhususContext
+    : null;
+
   const DRAFT_SCOPE_KEY = (cfg.editDoc && cfg.editDoc.id)
     ? `edit:${cfg.editDoc.id}`
-    : `create:ops:${Number(cfg.idOperasi) || 0}`;
+    : (skCtx
+        ? `create:sk:${Number(skCtx.idPeriode)}:${String(skCtx.tanggal)}`
+        : `create:ops:${Number(cfg.idOperasi) || 0}`);
 
   const PRESET_KPP_LABELS = [
     'KPP KENDARI',
@@ -3028,6 +3034,12 @@
         overlay_upload_id: ovUp.upload_id,
         thumb_upload_id: thumbUploadId,
         video_slots: videoSlotsPayload,
+        sk_id_periode: skCtx ? Number(skCtx.idPeriode) : 0,
+        sk_tanggal: skCtx ? String(skCtx.tanggal) : '',
+        sk_id_posko: skCtx ? Number(skCtx.idPosko || 0) : 0,
+        sk_id_laporan: skCtx ? Number(skCtx.idLaporan || 0) : 0,
+        sk_lokasi: skCtx ? String(skCtx.lokasi || '') : '',
+        sk_mode: skCtx ? String(state.collageMode || 'gabungan') : '',
         csrf_token: csrfToken,
       }),
     });
@@ -3318,7 +3330,9 @@
 
     const successMsg = isEdit
       ? 'Perubahan dokumentasi kolase berhasil disimpan!'
-      : (general ? 'Dokumentasi umum berhasil disimpan ke arsip!' : 'Dokumentasi kolase berhasil disimpan ke arsip operasi!');
+      : (skCtx
+          ? 'Kolase tersimpan di Arsip Dokumentasi dan otomatis masuk ke Tab Dokumentasi Siaga SAR Khusus!'
+          : (general ? 'Dokumentasi umum berhasil disimpan ke arsip!' : 'Dokumentasi kolase berhasil disimpan ke arsip operasi!'));
     notify(successMsg, 'success');
 
     if (typeof Swal !== 'undefined') {
@@ -3326,11 +3340,13 @@
         title: isEdit ? 'Perubahan Tersimpan' : 'Dokumentasi Tersimpan',
         text: isEdit
           ? `Arsip dokumentasi #${cfg.editDoc.id} (${outW}x${outH} px) berhasil diperbarui.`
-          : `Kolase resolusi ${outW}x${outH} px telah tersimpan rapi di arsip.`,
+          : (skCtx
+              ? `Kolase resolusi ${outW}x${outH} px tersimpan di Arsip Dokumentasi sekaligus otomatis masuk ke Tab Dokumentasi Siaga SAR Khusus.`
+              : `Kolase resolusi ${outW}x${outH} px telah tersimpan rapi di arsip.`),
         icon: 'success',
         showCancelButton: true,
         confirmButtonColor: '#ea580c',
-        confirmButtonText: cfg.allowOperasiSelect ? 'Lihat Pusat Dokumentasi' : 'Lihat Arsip Operasi',
+        confirmButtonText: skCtx ? 'Kembali ke Dokumentasi Siaga' : (cfg.allowOperasiSelect ? 'Lihat Pusat Dokumentasi' : 'Lihat Arsip Operasi'),
         cancelButtonText: isEdit ? 'Lanjut Edit' : 'Buat Kolase Lagi',
         reverseButtons: true,
       });
@@ -3466,6 +3482,12 @@
           width_px: outW,
           height_px: outH,
           project_json: buildProjectJson(),
+          sk_id_periode: skCtx ? Number(skCtx.idPeriode) : 0,
+          sk_tanggal: skCtx ? String(skCtx.tanggal) : '',
+          sk_id_posko: skCtx ? Number(skCtx.idPosko || 0) : 0,
+          sk_id_laporan: skCtx ? Number(skCtx.idLaporan || 0) : 0,
+          sk_lokasi: skCtx ? String(skCtx.lokasi || '') : '',
+          sk_mode: skCtx ? String(state.collageMode || 'gabungan') : '',
           csrf_token: csrfToken,
         }),
       });

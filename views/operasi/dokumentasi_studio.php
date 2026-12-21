@@ -60,6 +60,7 @@ $editDok = (isset($editDok) && is_array($editDok)) ? $editDok : null;
 $editProject = (isset($editProject) && is_array($editProject)) ? $editProject : null;
 $isEditMode = ($editDok !== null && !empty($editDok['id_dokumentasi']));
 $editDocId = $isEditMode ? (int)$editDok['id_dokumentasi'] : 0;
+$siagaKhususContext = (isset($siagaKhususContext) && is_array($siagaKhususContext) && !empty($siagaKhususContext['idPeriode'])) ? $siagaKhususContext : null;
 
 $pHeader = ($isEditMode && isset($editProject['header']) && is_array($editProject['header'])) ? $editProject['header'] : [];
 $pFooter = ($isEditMode && isset($editProject['footer']) && is_array($editProject['footer'])) ? $editProject['footer'] : [];
@@ -382,7 +383,10 @@ if ($isEditMode) {
           <?php if ($isEditMode): ?>
             <span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 font-bold">EDIT #<?= $editDocId ?></span>
           <?php endif; ?>
-          <span id="studioHeaderScopeLabel" class="font-semibold text-orange-700 dark:text-orange-400"><?= $idOps > 0 ? 'Operasi #' . $idOps : 'Dokumentasi Umum' ?></span>
+          <span id="studioHeaderScopeLabel" class="font-semibold text-orange-700 dark:text-orange-400"><?= $idOps > 0 ? 'Operasi #' . $idOps : ($siagaKhususContext !== null ? 'Siaga SAR Khusus' : 'Dokumentasi Umum') ?></span>
+          <?php if ($siagaKhususContext !== null): ?>
+            <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">Auto-sinkron Tab Dokumentasi</span>
+          <?php endif; ?>
           <span>&bull;</span>
           <span id="studioHeaderHariLabel"><?= e($hariLabel) ?></span>
           <span id="draftRestoredWrap" class="hidden inline-flex items-center gap-1">
@@ -883,6 +887,7 @@ window.__DOK_STUDIO_CONFIG__ = <?= jsonSafe([
     'capabilities' => $studioCapabilities,
     'editDoc' => $editDocPayload,
     'initialCollageMode' => $initialCollageMode ?? 'biasa',
+    'siagaKhususContext' => $siagaKhususContext,
     'logos' => [
         'logo1' => $logo1DataUri,
         'logo2' => $logo2DataUri,
