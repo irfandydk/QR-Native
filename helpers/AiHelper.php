@@ -1067,8 +1067,9 @@ INSTRUCTION;
             . "ATURAN WAJIB:\n"
             . "1. Nilai \"canonical\" HARUS persis sama (karakter demi karakter) dengan salah satu entri di daftar roster resmi, atau null bila tidak ada yang cocok.\n"
             . "2. Jangan mengarang nama baru. Jangan memaksa cocok jika hanya sama kata umum seperti 'Muh.', 'Muhammad', 'Abdul', 'La Ode', atau 'Rahman'.\n"
-            . "3. Jika nama benar-benar personil pengganti/tambahan di luar roster, isi canonical: null.\n"
-            . "4. Balas JSON MURNI tanpa markdown:\n"
+            . "3. DILARANG menggabungkan nama yang memiliki inisial pembeda dengan nama tanpa inisial — contoh: \"Amiruddin, A.S., S.Sos\" / \"Amiruddin AS\" (Kepala Kantor / Pengawas) dan \"Amiruddin\" / \"Amirudin\" (personil USS Muna) adalah DUA ORANG BERBEDA.\n"
+            . "4. Jika nama benar-benar personil pengganti/tambahan di luar roster, isi canonical: null.\n"
+            . "5. Balas JSON MURNI tanpa markdown:\n"
             . '{"matches":[{"input":"...","canonical":"...|null","confidence":"high|medium|low","reason":"ringkas"}]}';
 
         $userPrompt = "Daftar Roster Resmi:\n" . json_encode(array_slice($candidates, 0, 250), JSON_UNESCAPED_UNICODE)
@@ -1329,7 +1330,9 @@ INSTRUCTION;
             . "1. Hanya sertakan tanggal ketika regu benar-benar bertugas (kode SK/SK1/SK2/SK3/SK4); JANGAN sertakan hari libur/kosong/OFF.\n"
             . "2. Gunakan peta ringkas {\"YYYY-MM-DD\":\"KODE\"} pada field jadwal dan string nama pada anggota bila tanpa peran khusus agar output ringkas dan tidak terpotong.\n"
             . "3. Pemetaan grup_hadir_no resmi: 0=Pengawas/Humas/Pilot Drone, 1=Kantor SAR Kendari, 2=KN SAR Pacitan, "
-            . "3=Pos SAR Kolaka dan ABK RB 307, 4=Pos SAR BauBau dan RB 210, 5=Pos SAR Wakatobi, 6=Pos SAR Konawe Utara, 7=Unit Siaga SAR Muna."
+            . "3=Pos SAR Kolaka dan ABK RB 307, 4=Pos SAR BauBau dan RB 210, 5=Pos SAR Wakatobi, 6=Pos SAR Konawe Utara, 7=Unit Siaga SAR Muna.\n"
+            . "4. PERIKSA KOLOM HEADER TANGGAL SATU PER SATU dari kiri ke kanan untuk setiap baris regu! Jangan menggeser kolom ±1 hari saat melewati sel kosong/libur. Pastikan jumlah regu bertugas per hari dan siklus piket (mis. KN SAR Pacitan 3 hari SK / 2 hari libur) konsisten sesuai tabel PDF asli.\n"
+            . "5. Jaga inisial pembeda nama orang yang berbeda: misalnya \"Amiruddin, A.S., S.Sos\" (Kepala Kantor / Pengawas, grup 0) berbeda dengan \"Amirudin\" / \"Amiruddin\" (USS Muna, grup 7)."
             . $periodeHint
             . $poskoHint;
 
@@ -1352,9 +1355,9 @@ INSTRUCTION;
                     'responseMimeType' => 'application/json',
                 ];
                 if (str_starts_with($lowerModel, 'gemini-2.5-flash')) {
-                    $genConfig['thinkingConfig'] = ['thinkingBudget' => 0];
+                    $genConfig['thinkingConfig'] = ['thinkingBudget' => 2048];
                 } elseif (str_starts_with($lowerModel, 'gemini-3.') || str_starts_with($lowerModel, 'gemini-3-') || str_starts_with($lowerModel, 'gemini-4-')) {
-                    $genConfig['thinkingConfig'] = ['thinkingLevel' => 'low'];
+                    $genConfig['thinkingConfig'] = ['thinkingLevel' => 'medium'];
                 }
 
                 $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent';

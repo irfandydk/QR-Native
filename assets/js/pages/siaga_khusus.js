@@ -78,7 +78,7 @@
     document.querySelectorAll('[data-close-modal]').forEach((btn) => {
         btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
     });
-    const ALL_MODAL_IDS = ['skModalPeriode', 'skModalPosko', 'skModalLaporan', 'skModalJadwal', 'skModalImportJadwal', 'skModalWaKehadiran', 'skModalAddPersonil'];
+    const ALL_MODAL_IDS = ['skModalPeriode', 'skModalPosko', 'skModalLaporan', 'skModalImportJadwal', 'skModalWaKehadiran', 'skModalAddPersonil'];
     ALL_MODAL_IDS.forEach((id) => {
         const el = document.getElementById(id);
         if (el) {
@@ -115,7 +115,7 @@
     }
 
     // --- Navigasi Periode & Tanggal ---
-    const VALID_SK_TABS = ['laporan', 'wa', 'kehadiran', 'dokumentasi', 'ringkasan'];
+    const VALID_SK_TABS = ['laporan', 'wa', 'kehadiran', 'jadwal', 'dokumentasi', 'ringkasan'];
     let currentTab = VALID_SK_TABS.includes(BOOT.activeTab)
         ? BOOT.activeTab
         : 'laporan';
@@ -169,6 +169,9 @@
         document.querySelectorAll('[data-tab-panel]').forEach((p) => {
             p.classList.toggle('hidden', p.dataset.tabPanel !== target);
         });
+        if (target === 'jadwal' && typeof renderAllJadwalViews === 'function') {
+            renderAllJadwalViews();
+        }
         if (syncUrl && window.history && typeof window.history.replaceState === 'function') {
             try {
                 const u = new URL(window.location.href);
@@ -242,23 +245,74 @@
     const EDIT_SM_SVG = '<svg class="w-3 h-3 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 7.125L18 8.625"/></svg>';
     const TRASH_SM_SVG = '<svg class="w-3 h-3 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>';
     const SPINNER_SVG = '<svg class="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"/></svg>';
+    const CHECK_SVG = '<svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5"/></svg>';
+    const SUCCESS_BTN_CLASSES = ['bg-emerald-600', 'hover:bg-emerald-500', 'text-white', 'border-emerald-600'];
+
+    function resetButtonVisual(btn) {
+        if (!btn) return;
+        if (btn._skResetTimer) {
+            clearTimeout(btn._skResetTimer);
+            btn._skResetTimer = null;
+        }
+        btn.disabled = false;
+        btn.removeAttribute('aria-busy');
+        if (btn.dataset.origClassName !== undefined) {
+            btn.className = btn.dataset.origClassName;
+            delete btn.dataset.origClassName;
+        } else {
+            btn.classList.remove(...SUCCESS_BTN_CLASSES);
+        }
+        if (btn.dataset.origHtml !== undefined) {
+            btn.innerHTML = btn.dataset.origHtml;
+            delete btn.dataset.origHtml;
+        }
+    }
 
     function setButtonLoading(btn, isLoading, loadingText = 'Memproses...') {
         if (!btn) return;
         if (isLoading) {
+            if (btn._skResetTimer) {
+                clearTimeout(btn._skResetTimer);
+                btn._skResetTimer = null;
+            }
             if (btn.dataset.origHtml === undefined) {
                 btn.dataset.origHtml = btn.innerHTML;
+            }
+            if (btn.dataset.origClassName === undefined) {
+                btn.dataset.origClassName = btn.className;
+            } else {
+                btn.className = btn.dataset.origClassName;
             }
             btn.disabled = true;
             btn.setAttribute('aria-busy', 'true');
             btn.innerHTML = `${SPINNER_SVG}<span>${esc(loadingText)}</span>`;
         } else {
-            btn.disabled = false;
-            btn.removeAttribute('aria-busy');
-            if (btn.dataset.origHtml !== undefined) {
-                btn.innerHTML = btn.dataset.origHtml;
-                delete btn.dataset.origHtml;
-            }
+            resetButtonVisual(btn);
+        }
+    }
+
+    function setButtonSuccess(btn, successText = 'Selesai', autoResetMs = 0) {
+        if (!btn) return;
+        if (btn._skResetTimer) {
+            clearTimeout(btn._skResetTimer);
+            btn._skResetTimer = null;
+        }
+        if (btn.dataset.origHtml === undefined) {
+            btn.dataset.origHtml = btn.innerHTML;
+        }
+        if (btn.dataset.origClassName === undefined) {
+            btn.dataset.origClassName = btn.className;
+        }
+        btn.disabled = false;
+        btn.removeAttribute('aria-busy');
+        const cleanedClass = btn.dataset.origClassName
+            .replace(/\b(?:bg|hover:bg|text|border)-(?:violet|amber|orange|indigo|slate|blue|rose|emerald)-\d+(?:\/\d+)?\b/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        btn.className = `${cleanedClass} ${SUCCESS_BTN_CLASSES.join(' ')}`.trim();
+        btn.innerHTML = `${CHECK_SVG}<span>${esc(successText)}</span>`;
+        if (autoResetMs > 0) {
+            btn._skResetTimer = setTimeout(() => resetButtonVisual(btn), autoResetMs);
         }
     }
 
@@ -666,7 +720,7 @@
         if (!groups.length) {
             if (unitSel) unitSel.innerHTML = '<option value="ALL">Semua Satuan / Pos (0)</option>';
             box.innerHTML = `<div class="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-slate-500 dark:text-slate-400">
-                Belum ada jadwal atau daftar petugas untuk tanggal <strong>${esc(BOOT.selectedDate)}</strong>. Gunakan <strong>Tambah Personil</strong>, <strong>Matriks Jadwal &amp; Regu</strong>, <strong>Impor Jadwal AI</strong>, atau input laporan shift posko.
+                Belum ada jadwal atau daftar petugas untuk tanggal <strong>${esc(BOOT.selectedDate)}</strong>. Gunakan <strong>Tambah Personil</strong>, <strong>Jadwal &amp; Regu</strong>, <strong>Smart Analis Jadwal</strong>, atau input laporan shift posko.
             </div>`;
             syncBulkDeleteBar();
             return;
@@ -1154,11 +1208,8 @@
 
     document.getElementById('btnSkReconcileAttendance')?.addEventListener('click', async () => {
         const btn = document.getElementById('btnSkReconcileAttendance');
-        const origLabel = btn ? btn.innerHTML : '';
-        if (btn) {
-            btn.disabled = true;
-            btn.textContent = 'Merapikan...';
-        }
+        setButtonLoading(btn, true, 'Menjalankan Smart Analis...');
+        let okReconcile = false;
         try {
             const res = await apiFetch('/siaga-khusus/kehadiran/reconcile-ai', {
                 method: 'POST',
@@ -1167,9 +1218,14 @@
             currentAttendance = res.kehadiran || currentAttendance;
             currentWaKehadiran = res.wa_kehadiran || currentWaKehadiran;
             renderKehadiran();
+            if (typeof renderAllJadwalViews === 'function' && currentTab === 'jadwal') {
+                renderAllJadwalViews();
+            }
+            okReconcile = true;
+            setButtonSuccess(btn, 'Selesai Dirapikan', 5000);
             const matched = Number(res.matched_count || 0);
             const merged = Number(res.merged_count || 0);
-            const engineLabel = res.ai_used ? `AI (${res.provider_label || 'AI'})` : (res.provider_label || 'Matcher Lokal');
+            const engineLabel = res.ai_used ? `Smart Analis (${res.provider_label || 'Aktif'})` : (res.provider_label || 'Matcher Lokal');
             const detailLines = (res.changes || []).slice(0, 8);
             const msg = `${matched} nama dicocokkan, ${merged} duplikat digabung (${engineLabel}).${res.notice ? ' ' + res.notice : ''}`;
             if (typeof Swal !== 'undefined' && detailLines.length > 0) {
@@ -1185,15 +1241,24 @@
         } catch (err) {
             notify('error', 'Gagal merapikan daftar hadir', err.message);
         } finally {
-            if (btn) {
-                btn.disabled = false;
-                btn.innerHTML = origLabel;
+            if (!okReconcile) {
+                setButtonLoading(btn, false);
             }
         }
     });
 
-    // --- Modal Matriks Jadwal & Regu ---
+    // --- Tab Khusus Jadwal, Regu & Monitoring Shift ---
     const KODE_CYCLE = ['', 'SK', 'SK1', 'SK2', 'SK3', 'SK4'];
+    const KODE_LABEL_MAP = {
+        SK: 'Siaga Khusus',
+        SK1: 'Bandara Haluoleo',
+        SK2: 'Pel. Feri Kendari',
+        SK3: 'Pel. Torobulu',
+        SK4: 'Pel. Amolengo',
+    };
+    let currentJadwalSub = 'monitoring';
+    let jadwalLoadedRemote = false;
+
     function kodeBadgeClass(kode) {
         return {
             SK: 'bg-sky-200 text-sky-950',
@@ -1204,96 +1269,462 @@
         }[kode] || 'bg-white dark:bg-slate-900 text-slate-400';
     }
 
+    function activateJadwalSub(sub) {
+        if (!['monitoring', 'matriks', 'kelola'].includes(sub)) return;
+        currentJadwalSub = sub;
+        document.querySelectorAll('.sk-jad-sub-btn').forEach((b) => {
+            const act = b.dataset.jadwalSub === sub;
+            b.setAttribute('aria-selected', act ? 'true' : 'false');
+            b.className = act
+                ? 'sk-jad-sub-btn px-3 py-1.5 rounded-lg font-bold bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm cursor-pointer transition'
+                : 'sk-jad-sub-btn px-3 py-1.5 rounded-lg font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer transition';
+        });
+        document.querySelectorAll('[data-jadwal-panel]').forEach((p) => {
+            p.classList.toggle('hidden', p.dataset.jadwalPanel !== sub);
+        });
+    }
+
+    document.querySelectorAll('.sk-jad-sub-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+            activateJadwalSub(b.dataset.jadwalSub);
+            renderAllJadwalViews();
+        });
+    });
+
+    function syncDirtyJadwalBadge() {
+        const badge = document.getElementById('skJadDirtyBadge');
+        const cnt = document.getElementById('skJadDirtyCount');
+        if (!badge || !cnt) return;
+        const n = dirtyMatrixCells.size;
+        cnt.textContent = String(n);
+        badge.classList.toggle('hidden', n === 0);
+    }
+
+    function getEffectiveCellKode(idRegu, tgl) {
+        const dk = `${idRegu}|${tgl}`;
+        if (dirtyMatrixCells.has(dk)) {
+            return String(dirtyMatrixCells.get(dk).kode_tugas || '');
+        }
+        const cells = currentMatrix.cells || {};
+        return String((cells[idRegu] && cells[idRegu][tgl]) || '');
+    }
+
+    function getActualStatusByReguPerson() {
+        const byReguAndName = new Map();
+        const refGroups = (currentAttendance.schedule_reference && currentAttendance.schedule_reference.groups) || [];
+        refGroups.forEach((g) => {
+            (g.items || []).forEach((it) => {
+                const k = `${Number(it.id_regu || 0)}|${String(it.nama || '').trim().toLowerCase()}`;
+                byReguAndName.set(k, {
+                    status: it.check_status || 'BELUM_TERCATAT',
+                    note: it.actual_note || '',
+                });
+            });
+        });
+        return byReguAndName;
+    }
+
+    function syncJadwalUnitFilterOptions() {
+        const regus = currentMatrix.regus || [];
+        const unitMap = new Map();
+        regus.forEach((r) => {
+            const gNo = Number(r.grup_hadir_no);
+            if (!unitMap.has(gNo)) {
+                unitMap.set(gNo, String(r.grup_hadir_nama || `Grup #${gNo}`));
+            }
+        });
+        const sortedUnits = Array.from(unitMap.entries()).sort((a, b) => a[0] - b[0]);
+        ['skJadMonitorUnitFilter', 'skJadMatrixUnitFilter'].forEach((selId) => {
+            const sel = document.getElementById(selId);
+            if (!sel) return;
+            const prev = sel.value || 'ALL';
+            sel.innerHTML = '<option value="ALL">Semua Satuan / Grup</option>'
+                + sortedUnits.map(([gNo, gNama]) => `<option value="${gNo}">${gNo}. ${esc(gNama)}</option>`).join('');
+            sel.value = (prev === 'ALL' || unitMap.has(Number(prev))) ? prev : 'ALL';
+        });
+    }
+
+    function renderJadwalTabStats() {
+        const regus = currentMatrix.regus || [];
+        const today = BOOT.selectedDate || '';
+        const totalPers = regus.reduce((acc, r) => acc + ((r.anggota || []).length), 0);
+        let onDutyRegus = 0;
+        let onDutyPers = 0;
+        regus.forEach((r) => {
+            if (getEffectiveCellKode(r.id_regu, today) !== '') {
+                onDutyRegus++;
+                onDutyPers += (r.anggota || []).length;
+            }
+        });
+        const elTab = document.getElementById('skTabJadwalCount');
+        const elRegu = document.getElementById('skJadStatRegu');
+        const elPers = document.getElementById('skJadStatPersonil');
+        const elToday = document.getElementById('skJadStatToday');
+        if (elTab) elTab.textContent = String(regus.length);
+        if (elRegu) elRegu.textContent = String(regus.length);
+        if (elPers) elPers.textContent = String(totalPers);
+        if (elToday) elToday.textContent = `${onDutyRegus} regu (${onDutyPers} pers)`;
+        syncDirtyJadwalBadge();
+    }
+
+    function loadReguIntoForm(r) {
+        if (!r) return;
+        activateJadwalSub('kelola');
+        document.getElementById('skFormReguHeading').textContent = `Edit Regu ${r.nama_regu}`;
+        document.getElementById('skReguId').value = String(r.id_regu);
+        const selGrup = document.getElementById('skReguGrupNo');
+        if (selGrup) selGrup.value = String(r.grup_hadir_no);
+        document.getElementById('skReguGrupNama').value = r.grup_hadir_nama || '';
+        document.getElementById('skReguNama').value = r.nama_regu || '';
+        document.getElementById('skReguSub').value = r.sub_satuan || '';
+        document.getElementById('skReguPosko').value = r.id_posko ? String(r.id_posko) : '';
+        document.getElementById('skReguAnggota').value = (r.anggota || []).map((a) => a.peran ? `${a.nama} | ${a.peran}` : a.nama).join('\n');
+        renderReguList();
+        document.getElementById('skFormRegu')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    async function deleteReguWithConfirm(idRegu, namaRegu) {
+        if (!(await confirmAction(`Hapus Regu ${namaRegu || ''}?`, 'Apakah Anda yakin ingin menghapus regu ini beserta seluruh jadwal piketnya?', 'Ya, Hapus'))) return;
+        try {
+            await apiFetch(`/siaga-khusus/jadwal/regu/${idRegu}`, { method: 'DELETE' });
+            window.location.reload();
+        } catch (err) {
+            notify('error', 'Gagal menghapus regu', err.message);
+        }
+    }
+
+    function renderJadwalMonitoring() {
+        const wrap = document.getElementById('skJadwalMonitorWrap');
+        if (!wrap) return;
+        const dates = currentMatrix.dates || [];
+        const regus = currentMatrix.regus || [];
+        const today = BOOT.selectedDate || '';
+        const unitFilter = document.getElementById('skJadMonitorUnitFilter')?.value || 'ALL';
+        const dutyFilter = document.getElementById('skJadMonitorDutyFilter')?.value || 'ALL';
+        const q = (document.getElementById('skJadMonitorSearch')?.value || '').trim().toLowerCase();
+        const statusMap = getActualStatusByReguPerson();
+
+        if (!regus.length) {
+            wrap.innerHTML = '<div class="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-slate-500">Belum ada regu terdaftar. Klik <strong>Smart Analis Jadwal</strong> untuk impor PDF atau <strong>Tambah Regu</strong>.</div>';
+            return;
+        }
+
+        const filtered = regus.filter((r) => {
+            if (unitFilter !== 'ALL' && Number(r.grup_hadir_no) !== Number(unitFilter)) return false;
+            const todayKode = getEffectiveCellKode(r.id_regu, today);
+            if (dutyFilter === 'ON_DUTY' && todayKode === '') return false;
+            if (dutyFilter === 'OFF_DUTY' && todayKode !== '') return false;
+            if (q) {
+                const hay = `${r.nama_regu} ${r.sub_satuan} ${r.grup_hadir_nama} ${(r.anggota || []).map((a) => `${a.nama} ${a.peran || ''}`).join(' ')}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        });
+
+        if (!filtered.length) {
+            wrap.innerHTML = '<div class="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-slate-500">Tidak ada regu atau personil yang cocok dengan filter saat ini.</div>';
+            return;
+        }
+
+        const grouped = new Map();
+        filtered.forEach((r) => {
+            const gNo = Number(r.grup_hadir_no);
+            if (!grouped.has(gNo)) {
+                grouped.set(gNo, { grup_hadir_no: gNo, grup_hadir_nama: r.grup_hadir_nama || `Grup #${gNo}`, regus: [] });
+            }
+            grouped.get(gNo).regus.push(r);
+        });
+
+        const sortedGroups = Array.from(grouped.values()).sort((a, b) => a.grup_hadir_no - b.grup_hadir_no);
+        wrap.innerHTML = sortedGroups.map((g) => {
+            const onDutyCount = g.regus.filter((r) => getEffectiveCellKode(r.id_regu, today) !== '').length;
+            const cardsHtml = g.regus.map((r) => {
+                const todayKode = getEffectiveCellKode(r.id_regu, today);
+                const isDuty = todayKode !== '';
+                const kodeInfo = KODE_LABEL_MAP[todayKode] ? ` (${KODE_LABEL_MAP[todayKode]})` : '';
+                const dutyBadge = isDuty
+                    ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300 text-[10px] font-bold">PIKET &bull; ${esc(todayKode)}${esc(kodeInfo)}</span>`
+                    : `<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-400 text-[10px] font-semibold">Libur</span>`;
+                const angRows = (r.anggota || []).map((a, idx) => {
+                    const st = statusMap.get(`${Number(r.id_regu)}|${String(a.nama || '').trim().toLowerCase()}`);
+                    let stBadge = '';
+                    if (isDuty && st) {
+                        if (st.status === 'SESUAI' || st.status === 'LINTAS_SATUAN') {
+                            stBadge = '<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 text-[9px] font-bold shrink-0">Hadir</span>';
+                        } else if (st.status === 'BERHALANGAN') {
+                            stBadge = `<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300 text-[9px] font-bold shrink-0">${esc(st.note || 'Berhalangan')}</span>`;
+                        } else {
+                            stBadge = '<span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300 text-[9px] font-bold shrink-0">Belum Tercatat</span>';
+                        }
+                    }
+                    const peranBadge = a.peran
+                        ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300 text-[9px] font-semibold shrink-0">${esc(a.peran)}</span>`
+                        : '';
+                    return `<li class="flex items-center justify-between gap-2 py-1 border-b border-slate-100 dark:border-slate-800/80 last:border-b-0">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                            <span class="w-4 text-[10px] font-mono text-slate-400 shrink-0">${idx + 1}.</span>
+                            <span class="text-[11px] font-medium text-slate-800 dark:text-slate-100 truncate">${esc(a.nama)}</span>
+                        </div>
+                        <div class="flex items-center gap-1 shrink-0">${peranBadge}${stBadge}</div>
+                    </li>`;
+                }).join('') || '<li class="py-1 text-[11px] italic text-slate-400">Belum ada anggota.</li>';
+
+                const activeDates = dates.filter((d) => getEffectiveCellKode(r.id_regu, d) !== '');
+                const dateStrip = activeDates.length
+                    ? activeDates.map((d) => {
+                        const kd = getEffectiveCellKode(r.id_regu, d);
+                        const isToday = d === today;
+                        return `<span class="inline-flex items-center px-1.5 py-0.5 rounded font-mono text-[9px] font-bold ${isToday ? 'ring-2 ring-orange-500 ' : ''}${kodeBadgeClass(kd)}" title="${esc(d)} (${esc(kd)})">${esc(d.slice(8))}</span>`;
+                    }).join('')
+                    : '<span class="text-[10px] italic text-slate-400">Belum ada tanggal piket.</span>';
+
+                return `<article class="rounded-xl border ${isDuty ? 'border-emerald-300/80 dark:border-emerald-500/40' : 'border-slate-200 dark:border-slate-700/80'} bg-white dark:bg-slate-900 p-3 flex flex-col gap-2.5 shadow-sm">
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0">
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <span class="text-xs font-extrabold text-slate-900 dark:text-white">${esc(r.nama_regu)}</span>
+                                ${dutyBadge}
+                            </div>
+                            <p class="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">${esc(r.sub_satuan || r.grup_hadir_nama)} &bull; ${(r.anggota || []).length} personil</p>
+                        </div>
+                        <div class="flex items-center gap-1 shrink-0">
+                            <button type="button" class="sk-regu-edit inline-flex items-center justify-center w-6 h-6 rounded border border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 cursor-pointer" data-id="${r.id_regu}" title="Edit regu ${esc(r.nama_regu)}" aria-label="Edit regu ${esc(r.nama_regu)}">${EDIT_SM_SVG}</button>
+                            <button type="button" class="sk-regu-del inline-flex items-center justify-center w-6 h-6 rounded border border-slate-200 dark:border-slate-700 text-rose-600 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 cursor-pointer" data-id="${r.id_regu}" title="Hapus regu ${esc(r.nama_regu)}" aria-label="Hapus regu ${esc(r.nama_regu)}">${TRASH_SM_SVG}</button>
+                        </div>
+                    </div>
+                    <ul class="divide-y-0">${angRows}</ul>
+                    <div class="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1">
+                        <div class="text-[9px] font-bold uppercase tracking-wide text-slate-400">Tanggal Piket (${activeDates.length} hari)</div>
+                        <div class="flex flex-wrap gap-1">${dateStrip}</div>
+                    </div>
+                </article>`;
+            }).join('');
+
+            return `<section class="space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-200 dark:border-slate-700">
+                    <div class="flex items-center gap-2">
+                        <span class="px-2 py-0.5 rounded-md bg-slate-900 text-white dark:bg-slate-700 font-mono text-[10px] font-bold">G${g.grup_hadir_no}</span>
+                        <h4 class="font-bold text-xs sm:text-sm text-slate-900 dark:text-white">${esc(g.grup_hadir_nama)}</h4>
+                    </div>
+                    <span class="text-[11px] text-slate-500 dark:text-slate-400 font-semibold">${onDutyCount}/${g.regus.length} regu piket pada ${esc(today)}</span>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">${cardsHtml}</div>
+            </section>`;
+        }).join('');
+
+        wrap.querySelectorAll('.sk-regu-edit').forEach((b) => {
+            b.addEventListener('click', () => loadReguIntoForm(regus.find((x) => Number(x.id_regu) === Number(b.dataset.id))));
+        });
+        wrap.querySelectorAll('.sk-regu-del').forEach((b) => {
+            b.addEventListener('click', () => {
+                const r = regus.find((x) => Number(x.id_regu) === Number(b.dataset.id));
+                deleteReguWithConfirm(b.dataset.id, r ? r.nama_regu : '');
+            });
+        });
+    }
+
     function renderJadwalMatrix() {
         const wrap = document.getElementById('skJadwalMatrixWrap');
         if (!wrap) return;
         const dates = currentMatrix.dates || [];
-        const regus = currentMatrix.regus || [];
-        const cells = currentMatrix.cells || {};
-        if (!regus.length) {
-            wrap.innerHTML = '<div class="p-4 text-center text-slate-400">Belum ada regu. Tambahkan regu di bawah atau gunakan Impor Jadwal via AI.</div>';
+        const allRegus = currentMatrix.regus || [];
+        const today = BOOT.selectedDate || '';
+        const unitFilter = document.getElementById('skJadMatrixUnitFilter')?.value || 'ALL';
+        const q = (document.getElementById('skJadMatrixSearch')?.value || '').trim().toLowerCase();
+
+        if (!allRegus.length) {
+            wrap.innerHTML = '<div class="p-6 text-center text-slate-400">Belum ada regu. Tambahkan regu di sub-tab <strong>Kelola Regu &amp; Anggota</strong> atau gunakan <strong>Smart Analis Jadwal</strong>.</div>';
             return;
         }
-        const ths = dates.map((d) => `<th class="px-1.5 py-1.5 text-center border border-slate-300 dark:border-slate-700 font-mono text-[10px]">${esc(d.slice(8))}<div class="font-normal text-[9px]">${esc(d.slice(5, 7))}</div></th>`).join('');
+        const regus = allRegus.filter((r) => {
+            if (unitFilter !== 'ALL' && Number(r.grup_hadir_no) !== Number(unitFilter)) return false;
+            if (q) {
+                const hay = `${r.nama_regu} ${r.sub_satuan} ${r.grup_hadir_nama}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        });
+        if (!regus.length) {
+            wrap.innerHTML = '<div class="p-6 text-center text-slate-400">Tidak ada regu yang cocok dengan filter matriks.</div>';
+            return;
+        }
+
+        const ths = dates.map((d) => {
+            const isToday = d === today;
+            return `<th class="sticky top-0 z-10 px-1.5 py-1.5 text-center border border-slate-300 dark:border-slate-700 font-mono text-[10px] ${isToday ? 'bg-orange-500 text-white' : 'bg-slate-100 dark:bg-slate-800'}">${esc(d.slice(8))}<div class="font-normal text-[9px] ${isToday ? 'text-orange-100' : 'opacity-70'}">${esc(d.slice(5, 7))}</div></th>`;
+        }).join('');
+
         const trs = regus.map((r) => {
             const tds = dates.map((d) => {
-                const kode = (cells[r.id_regu] && cells[r.id_regu][d]) || '';
-                return `<td class="border border-slate-200 dark:border-slate-700 p-0 text-center">
-                    <button type="button" data-regu-id="${r.id_regu}" data-tgl="${d}" data-kode="${esc(kode)}" class="sk-jcell w-9 h-7 text-[10px] font-bold cursor-pointer ${kodeBadgeClass(kode)}">${esc(kode || '·')}</button>
+                const kode = getEffectiveCellKode(r.id_regu, d);
+                const isDirty = dirtyMatrixCells.has(`${r.id_regu}|${d}`);
+                const isToday = d === today;
+                return `<td class="border ${isToday ? 'border-orange-300 dark:border-orange-500/60' : 'border-slate-200 dark:border-slate-700'} p-0 text-center">
+                    <button type="button" data-regu-id="${r.id_regu}" data-tgl="${d}" data-kode="${esc(kode)}" class="sk-jcell w-9 h-7 text-[10px] font-bold cursor-pointer ${isDirty ? 'ring-2 ring-inset ring-amber-500 ' : ''}${kodeBadgeClass(kode)}">${esc(kode || '·')}</button>
                 </td>`;
             }).join('');
             return `<tr>
-                <td class="sticky left-0 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-2 py-1 whitespace-nowrap">
-                    <div class="font-bold">${esc(r.nama_regu)} <span class="text-[10px] font-normal text-slate-500">(${esc(r.sub_satuan || r.grup_hadir_nama)})</span></div>
-                    <div class="flex gap-1 mt-0.5">
-                        <button type="button" class="sk-regu-edit inline-flex items-center gap-0.5 text-[10px] text-indigo-600 font-semibold hover:underline cursor-pointer" data-id="${r.id_regu}">${EDIT_SM_SVG}<span>Edit</span></button>
-                        <button type="button" class="sk-regu-del inline-flex items-center gap-0.5 text-[10px] text-rose-600 font-semibold hover:underline cursor-pointer" data-id="${r.id_regu}">${TRASH_SM_SVG}<span>Hapus</span></button>
+                <td class="sticky left-0 z-10 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-2.5 py-1 whitespace-nowrap">
+                    <div class="font-bold text-slate-900 dark:text-slate-100">${esc(r.nama_regu)} <span class="text-[10px] font-normal text-slate-500">(${esc(r.sub_satuan || r.grup_hadir_nama)})</span></div>
+                    <div class="flex gap-2 mt-0.5">
+                        <button type="button" class="sk-regu-edit inline-flex items-center gap-0.5 text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold hover:underline cursor-pointer" data-id="${r.id_regu}">${EDIT_SM_SVG}<span>Edit</span></button>
+                        <button type="button" class="sk-regu-del inline-flex items-center gap-0.5 text-[10px] text-rose-600 dark:text-rose-400 font-semibold hover:underline cursor-pointer" data-id="${r.id_regu}">${TRASH_SM_SVG}<span>Hapus</span></button>
                     </div>
                 </td>
                 ${tds}
             </tr>`;
         }).join('');
-        wrap.innerHTML = `<table class="w-full border-collapse text-[10px]"><thead><tr class="bg-slate-100 dark:bg-slate-800"><th class="sticky left-0 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2 py-1.5 text-left">Regu / Satuan</th>${ths}</tr></thead><tbody>${trs}</tbody></table>`;
+
+        const footTds = dates.map((d) => {
+            const cnt = regus.filter((r) => getEffectiveCellKode(r.id_regu, d) !== '').length;
+            const isToday = d === today;
+            return `<td class="border border-slate-300 dark:border-slate-700 py-1 text-center font-mono font-bold text-[10px] ${isToday ? 'bg-orange-100 dark:bg-orange-500/20 text-orange-800 dark:text-orange-200' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'}">${cnt}</td>`;
+        }).join('');
+
+        wrap.innerHTML = `<table class="w-full border-collapse text-[10px]">
+            <thead><tr><th class="sticky top-0 left-0 z-20 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-left min-w-[210px]">Regu / Satuan</th>${ths}</tr></thead>
+            <tbody>${trs}</tbody>
+            <tfoot><tr><td class="sticky left-0 z-10 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2.5 py-1 font-bold text-slate-700 dark:text-slate-200">Total Regu Piket / Hari</td>${footTds}</tr></tfoot>
+        </table>`;
 
         wrap.querySelectorAll('.sk-jcell').forEach((btn) => {
             btn.addEventListener('click', () => {
                 const cur = btn.dataset.kode || '';
                 const next = KODE_CYCLE[(KODE_CYCLE.indexOf(cur) + 1) % KODE_CYCLE.length];
-                btn.dataset.kode = next;
-                btn.textContent = next || '·';
-                btn.className = `sk-jcell w-9 h-7 text-[10px] font-bold cursor-pointer ${kodeBadgeClass(next)}`;
-                dirtyMatrixCells.set(`${btn.dataset.reguId}|${btn.dataset.tgl}`, { id_regu: Number(btn.dataset.reguId), tanggal: btn.dataset.tgl, kode_tugas: next });
+                const orig = String(((currentMatrix.cells || {})[btn.dataset.reguId] && (currentMatrix.cells || {})[btn.dataset.reguId][btn.dataset.tgl]) || '');
+                const key = `${btn.dataset.reguId}|${btn.dataset.tgl}`;
+                if (next === orig) dirtyMatrixCells.delete(key);
+                else dirtyMatrixCells.set(key, { id_regu: Number(btn.dataset.reguId), tanggal: btn.dataset.tgl, kode_tugas: next });
+                renderJadwalTabStats();
+                renderJadwalMatrix();
             });
         });
         wrap.querySelectorAll('.sk-regu-edit').forEach((b) => {
-            b.addEventListener('click', () => {
-                const r = regus.find((x) => Number(x.id_regu) === Number(b.dataset.id));
-                if (!r) return;
-                document.getElementById('skFormReguHeading').textContent = `Edit Regu ${r.nama_regu}`;
-                document.getElementById('skReguId').value = String(r.id_regu);
-                document.getElementById('skReguGrupNo').value = String(r.grup_hadir_no);
-                document.getElementById('skReguGrupNama').value = r.grup_hadir_nama || '';
-                document.getElementById('skReguNama').value = r.nama_regu || '';
-                document.getElementById('skReguSub').value = r.sub_satuan || '';
-                document.getElementById('skReguPosko').value = r.id_posko ? String(r.id_posko) : '';
-                document.getElementById('skReguAnggota').value = (r.anggota || []).map((a) => a.peran ? `${a.nama} | ${a.peran}` : a.nama).join('\n');
-            });
+            b.addEventListener('click', () => loadReguIntoForm(allRegus.find((x) => Number(x.id_regu) === Number(b.dataset.id))));
         });
         wrap.querySelectorAll('.sk-regu-del').forEach((b) => {
-            b.addEventListener('click', async () => {
-                if (!(await confirmAction('Hapus Regu?', 'Apakah Anda yakin ingin menghapus regu ini beserta seluruh jadwal piketnya?', 'Ya, Hapus'))) return;
-                try {
-                    await apiFetch(`/siaga-khusus/jadwal/regu/${b.dataset.id}`, { method: 'DELETE' });
-                    window.location.reload();
-                } catch (err) {
-                    notify('error', 'Gagal menghapus regu', err.message);
-                }
+            b.addEventListener('click', () => {
+                const r = allRegus.find((x) => Number(x.id_regu) === Number(b.dataset.id));
+                deleteReguWithConfirm(b.dataset.id, r ? r.nama_regu : '');
             });
         });
     }
 
-    document.getElementById('btnSkOpenJadwal')?.addEventListener('click', async () => {
+    function renderReguList() {
+        const wrap = document.getElementById('skReguListWrap');
+        if (!wrap) return;
+        const regus = currentMatrix.regus || [];
+        const q = (document.getElementById('skReguListSearch')?.value || '').trim().toLowerCase();
+        const editingId = Number(document.getElementById('skReguId')?.value || 0);
+        const filtered = regus.filter((r) => {
+            if (!q) return true;
+            const hay = `${r.nama_regu} ${r.sub_satuan} ${r.grup_hadir_nama} ${(r.anggota || []).map((a) => `${a.nama} ${a.peran || ''}`).join(' ')}`.toLowerCase();
+            return hay.includes(q);
+        });
+        if (!filtered.length) {
+            wrap.innerHTML = '<div class="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-slate-400">Tidak ada regu ditemukan.</div>';
+            return;
+        }
+        wrap.innerHTML = filtered.map((r) => {
+            const isEditing = Number(r.id_regu) === editingId;
+            const members = (r.anggota || []).map((a) => `${esc(a.nama)}${a.peran ? ` <span class="text-indigo-600 dark:text-indigo-300">(${esc(a.peran)})</span>` : ''}`).join(', ') || '<em class="text-slate-400">Kosong</em>';
+            return `<div class="rounded-xl border ${isEditing ? 'border-indigo-500 ring-1 ring-indigo-500/40 bg-indigo-50/40 dark:bg-indigo-500/10' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'} p-3 space-y-1.5">
+                <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white dark:bg-slate-700 font-mono text-[10px] font-bold">G${esc(r.grup_hadir_no)}</span>
+                            <span class="font-bold text-slate-900 dark:text-white">${esc(r.nama_regu)}</span>
+                            <span class="text-[11px] text-slate-500 dark:text-slate-400">${esc(r.sub_satuan || r.grup_hadir_nama)}</span>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" class="sk-regu-edit inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300 text-[10px] font-bold cursor-pointer" data-id="${r.id_regu}">${EDIT_SM_SVG}<span>Edit</span></button>
+                        <button type="button" class="sk-regu-del inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300 text-[10px] font-bold cursor-pointer" data-id="${r.id_regu}">${TRASH_SM_SVG}<span>Hapus</span></button>
+                    </div>
+                </div>
+                <div class="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">${(r.anggota || []).length} personil: ${members}</div>
+            </div>`;
+        }).join('');
+        wrap.querySelectorAll('.sk-regu-edit').forEach((b) => {
+            b.addEventListener('click', () => loadReguIntoForm(regus.find((x) => Number(x.id_regu) === Number(b.dataset.id))));
+        });
+        wrap.querySelectorAll('.sk-regu-del').forEach((b) => {
+            b.addEventListener('click', () => {
+                const r = regus.find((x) => Number(x.id_regu) === Number(b.dataset.id));
+                deleteReguWithConfirm(b.dataset.id, r ? r.nama_regu : '');
+            });
+        });
+    }
+
+    function renderAllJadwalViews() {
+        syncJadwalUnitFilterOptions();
+        renderJadwalTabStats();
+        if (currentJadwalSub === 'monitoring') renderJadwalMonitoring();
+        else if (currentJadwalSub === 'matriks') renderJadwalMatrix();
+        else renderReguList();
+    }
+
+    async function refreshMatrixAndRender() {
+        if (!BOOT.activePeriode?.id_periode) return;
         try {
             currentMatrix = await apiFetch(`/siaga-khusus/jadwal?id_periode=${encodeURIComponent(BOOT.activePeriode.id_periode)}`);
+            jadwalLoadedRemote = true;
         } catch {
             // fallback ke data bootstrap
         }
-        renderJadwalMatrix();
-        openModal('skModalJadwal');
+        renderAllJadwalViews();
+    }
+
+    ['skJadMonitorUnitFilter', 'skJadMonitorDutyFilter'].forEach((id) => {
+        document.getElementById(id)?.addEventListener('change', renderJadwalMonitoring);
+    });
+    document.getElementById('skJadMonitorSearch')?.addEventListener('input', renderJadwalMonitoring);
+    document.getElementById('skJadMatrixUnitFilter')?.addEventListener('change', renderJadwalMatrix);
+    document.getElementById('skJadMatrixSearch')?.addEventListener('input', renderJadwalMatrix);
+    document.getElementById('skReguListSearch')?.addEventListener('input', renderReguList);
+
+    document.getElementById('btnSkOpenJadwal')?.addEventListener('click', async () => {
+        activateSkTab('jadwal', true);
+        if (!jadwalLoadedRemote) {
+            await refreshMatrixAndRender();
+        }
+    });
+
+    document.getElementById('btnSkJumpAddRegu')?.addEventListener('click', () => {
+        activateJadwalSub('kelola');
+        document.getElementById('btnSkResetReguForm')?.click();
+        renderReguList();
+        document.getElementById('skReguNama')?.focus();
+    });
+
+    document.getElementById('skReguGrupNo')?.addEventListener('change', (e) => {
+        if (Number(document.getElementById('skReguId')?.value || 0) > 0) return;
+        const opt = e.target.options[e.target.selectedIndex];
+        const presetNama = opt?.dataset?.grupNama || '';
+        if (presetNama) {
+            document.getElementById('skReguGrupNama').value = presetNama;
+        }
     });
 
     document.getElementById('btnSkSaveJadwalMatrix')?.addEventListener('click', async () => {
-        if (!dirtyMatrixCells.size) return notify('info', 'Tidak ada perubahan', 'Klik sel tanggal untuk mengubah jadwal terlebih dahulu.');
+        if (!dirtyMatrixCells.size) return notify('info', 'Tidak ada perubahan', 'Klik sel tanggal di sub-tab Matriks Jadwal terlebih dahulu.');
+        const btn = document.getElementById('btnSkSaveJadwalMatrix');
+        setButtonLoading(btn, true, 'Menyimpan matriks...');
+        let savedOk = false;
         try {
             const res = await apiFetch('/siaga-khusus/jadwal/cells', {
                 method: 'POST',
                 json: { id_periode: BOOT.activePeriode.id_periode, cells: Array.from(dirtyMatrixCells.values()) },
             });
             dirtyMatrixCells.clear();
+            savedOk = true;
+            setButtonSuccess(btn, 'Matriks Tersimpan', 2500);
             notify('success', 'Matriks Disimpan', `${res.saved || 0} sel jadwal diperbarui.`);
             setTimeout(() => window.location.reload(), 800);
         } catch (err) {
             notify('error', 'Gagal menyimpan matriks', err.message);
+        } finally {
+            if (!savedOk) setButtonLoading(btn, false);
         }
     });
 
@@ -1301,10 +1732,18 @@
         document.getElementById('skFormReguHeading').textContent = 'Tambah / Edit Regu Personil';
         document.getElementById('skReguId').value = '0';
         document.getElementById('skFormRegu').reset();
+        const selGrup = document.getElementById('skReguGrupNo');
+        if (selGrup) {
+            selGrup.value = '1';
+            document.getElementById('skReguGrupNama').value = 'Kantor SAR Kendari';
+        }
+        renderReguList();
     });
 
     document.getElementById('skFormRegu')?.addEventListener('submit', async (e) => {
         e.preventDefault();
+        const btn = document.getElementById('btnSkSaveRegu');
+        setButtonLoading(btn, true, 'Menyimpan regu...');
         try {
             await apiFetch('/siaga-khusus/jadwal/regu', {
                 method: 'POST',
@@ -1319,19 +1758,75 @@
                     anggota: document.getElementById('skReguAnggota').value,
                 },
             });
-            window.location.reload();
+            setButtonSuccess(btn, 'Regu Tersimpan');
+            setTimeout(() => window.location.reload(), 600);
         } catch (err) {
+            setButtonLoading(btn, false);
             notify('error', 'Gagal menyimpan regu', err.message);
         }
     });
 
-    // --- Modal Impor Jadwal via AI ---
-    document.getElementById('btnSkOpenImportJadwal')?.addEventListener('click', () => {
+    if (currentTab === 'jadwal') {
+        renderAllJadwalViews();
+    } else {
+        renderJadwalTabStats();
+    }
+
+    // --- Modal Smart Analis Jadwal (PDF / Teks) ---
+    function openSmartImportJadwalModal() {
         pendingImportedSchedule = null;
         document.getElementById('skImportPreviewBox').classList.add('hidden');
         document.getElementById('btnSkApplyImportAi').disabled = true;
+        resetButtonVisual(document.getElementById('btnSkPreviewImportAi'));
         openModal('skModalImportJadwal');
+    }
+    ['btnSkOpenImportJadwal', 'btnSkOpenImportJadwalFromTab'].forEach((id) => {
+        document.getElementById(id)?.addEventListener('click', openSmartImportJadwalModal);
     });
+    ['skImportPdfFile', 'skImportRawText'].forEach((id) => {
+        document.getElementById(id)?.addEventListener('input', () => resetButtonVisual(document.getElementById('btnSkPreviewImportAi')));
+        document.getElementById(id)?.addEventListener('change', () => resetButtonVisual(document.getElementById('btnSkPreviewImportAi')));
+    });
+
+    function detectScheduleAnomalies(regus) {
+        const warnings = [];
+        const dayCountsByGroup = new Map();
+        regus.forEach((r) => {
+            const gNo = Number(r.grup_hadir_no || 0);
+            const dates = (r.jadwal || []).map((j) => String(j.tanggal || '')).filter(Boolean).sort();
+            if (gNo > 0) {
+                let streak = 1;
+                let maxStreak = dates.length ? 1 : 0;
+                for (let i = 1; i < dates.length; i++) {
+                    const prev = new Date(dates[i - 1] + 'T00:00:00Z');
+                    const cur = new Date(dates[i] + 'T00:00:00Z');
+                    const diffDays = Math.round((cur - prev) / 86400000);
+                    streak = (diffDays === 1) ? (streak + 1) : 1;
+                    if (streak > maxStreak) maxStreak = streak;
+                }
+                if (maxStreak >= 4) {
+                    warnings.push(`G${gNo} ${r.nama_regu}: bertugas ${maxStreak} hari berturut-turut (cek potensi geser kolom ±1 hari).`);
+                }
+                dates.forEach((d) => {
+                    if (!dayCountsByGroup.has(gNo)) dayCountsByGroup.set(gNo, new Map());
+                    const dm = dayCountsByGroup.get(gNo);
+                    dm.set(d, (dm.get(d) || 0) + 1);
+                });
+            }
+        });
+        dayCountsByGroup.forEach((dm, gNo) => {
+            const vals = Array.from(dm.values());
+            if (vals.length >= 3) {
+                const minC = Math.min(...vals);
+                const maxC = Math.max(...vals);
+                if (maxC - minC >= 2) {
+                    const outliers = Array.from(dm.entries()).filter(([, c]) => c === maxC || c === minC).slice(0, 4).map(([d, c]) => `${d.slice(8)}:${c} regu`).join(', ');
+                    warnings.push(`G${gNo}: jumlah regu piket/hari tidak merata (${minC}–${maxC} regu; contoh: ${outliers}).`);
+                }
+            }
+        });
+        return warnings;
+    }
 
     document.getElementById('btnSkPreviewImportAi')?.addEventListener('click', async () => {
         const btn = document.getElementById('btnSkPreviewImportAi');
@@ -1339,7 +1834,8 @@
         const pdf = document.getElementById('skImportPdfFile')?.files?.[0];
         const rawText = document.getElementById('skImportRawText').value.trim();
         if (!pdf && !rawText) return notify('warning', 'Kosong', 'Unggah PDF jadwal atau tempel teks/tabel jadwal terlebih dahulu.');
-        setButtonLoading(btn, true, 'Menganalisis PDF/Jadwal...');
+        setButtonLoading(btn, true, 'Menjalankan Smart Analis...');
+        let okParse = false;
         try {
             let res;
             if (pdf) {
@@ -1358,14 +1854,33 @@
             const regus = (res.parsed && res.parsed.regus) || [];
             const totalPers = regus.reduce((acc, r) => acc + ((r.anggota || []).length), 0);
             const totalSlots = regus.reduce((acc, r) => acc + ((r.jadwal || []).length), 0);
+            const anomalies = detectScheduleAnomalies(regus);
+            const warnHtml = anomalies.length
+                ? `<div class="rounded-lg border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/15 p-2.5 text-amber-900 dark:text-amber-200 space-y-1">
+                    <div class="font-bold">Peringatan Validasi Kolom Tanggal (${anomalies.length}):</div>
+                    <ul class="list-disc pl-4 space-y-0.5 text-[10px]">${anomalies.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>
+                   </div>`
+                : '';
+            const rowsHtml = regus.map((r) => {
+                const dateLabels = (r.jadwal || []).map((j) => `${esc(String(j.tanggal || '').slice(8))}:${esc(j.kode_tugas || 'SK')}`).join(', ') || '-';
+                return `<div class="py-1.5 border-b border-slate-200 dark:border-slate-700 last:border-b-0 space-y-0.5">
+                    <div><strong>G${esc(r.grup_hadir_no)} ${esc(r.nama_regu)}</strong> (${esc(r.grup_hadir_nama)}) &mdash; ${(r.anggota || []).length} personil, ${(r.jadwal || []).length} hari</div>
+                    <div class="font-mono text-[10px] text-slate-600 dark:text-slate-400 break-words">Tgl: ${dateLabels}</div>
+                </div>`;
+            }).join('');
             box.classList.remove('hidden');
-            box.innerHTML = `<div class="font-bold text-emerald-700 dark:text-emerald-300 mb-2">Ditemukan ${regus.length} regu, ${totalPers} personil, ${totalSlots} slot tanggal (${esc(res.provider_label || 'AI')} ${esc(res.model || '')}):</div>` +
-                regus.map((r) => `<div class="py-1 border-b border-slate-200 dark:border-slate-700"><strong>${esc(r.nama_regu)}</strong> (${esc(r.grup_hadir_nama)}) &mdash; ${(r.anggota || []).length} personil, ${(r.jadwal || []).length} tanggal</div>`).join('');
+            box.innerHTML = `<div class="font-bold text-emerald-700 dark:text-emerald-300">Smart Analis selesai: ${regus.length} regu, ${totalPers} personil, ${totalSlots} slot tanggal (${esc(res.provider_label || 'Smart Analis')} ${esc(res.model || '')}).</div>${warnHtml}<div class="divide-y divide-slate-200/70 dark:divide-slate-700/70">${rowsHtml}</div>`;
             document.getElementById('btnSkApplyImportAi').disabled = regus.length === 0;
+            okParse = regus.length > 0;
+            if (okParse) {
+                setButtonSuccess(btn, 'Smart Analis Selesai');
+            }
         } catch (err) {
-            notify('error', 'Analisis AI Gagal', err.message);
+            notify('error', 'Smart Analis Gagal', err.message);
         } finally {
-            setButtonLoading(btn, false);
+            if (!okParse) {
+                setButtonLoading(btn, false);
+            }
         }
     });
 
@@ -1387,6 +1902,7 @@
             if (res.matrix) {
                 currentMatrix = res.matrix;
             }
+            setButtonSuccess(btn, 'Jadwal Tersimpan');
             notify('success', 'Jadwal Diterapkan', `${ap.regu_saved || 0} regu dan ${ap.jadwal_saved || 0} slot tanggal berhasil disimpan.`);
             setTimeout(() => window.location.reload(), 900);
         } catch (err) {
@@ -1735,6 +2251,8 @@
         document.getElementById('skModalLaporanTitle').textContent = 'Input Laporan Shift Posko';
         document.getElementById('skRawWaText').value = '';
         document.getElementById('skParseFeedback').textContent = '';
+        resetButtonVisual(document.getElementById('btnSkRunParse'));
+        resetButtonVisual(document.getElementById('btnSkRunParseAi'));
         const chkAllow = document.getElementById('skParseAllowChangePosko');
         if (chkAllow) chkAllow.checked = !!allowAutoSwitchPosko;
 
@@ -1824,15 +2342,22 @@
         });
     });
 
-    // Smart Parse (Lokal Regex / Cerdas AI)
+    // Smart Ekstrak (Lokal Regex / Smart Analis)
+    document.getElementById('skRawWaText')?.addEventListener('input', () => {
+        resetButtonVisual(document.getElementById('btnSkRunParse'));
+        resetButtonVisual(document.getElementById('btnSkRunParseAi'));
+    });
+
     async function runSmartParse(mode) {
         const raw = document.getElementById('skRawWaText').value.trim();
         if (!raw) return notify('warning', 'Teks kosong', 'Tempelkan teks laporan WA terlebih dahulu.');
         const allowSwitch = !!document.getElementById('skParseAllowChangePosko')?.checked;
         const lockedPoskoId = allowSwitch ? null : Number(document.getElementById('skLapPosko').value || 0);
         const btn = mode === 'ai' ? document.getElementById('btnSkRunParseAi') : document.getElementById('btnSkRunParse');
-        const origLabel = btn ? btn.textContent : '';
-        if (btn) { btn.disabled = true; btn.textContent = mode === 'ai' ? 'Menganalisis AI...' : 'Mengekstrak...'; }
+        const otherBtn = mode === 'ai' ? document.getElementById('btnSkRunParse') : document.getElementById('btnSkRunParseAi');
+        resetButtonVisual(otherBtn);
+        setButtonLoading(btn, true, mode === 'ai' ? 'Memproses Smart Ekstrak...' : 'Mengekstrak...');
+        let okParse = false;
         try {
             const res = await apiFetch('/siaga-khusus/parse-wa', {
                 method: 'POST',
@@ -1860,15 +2385,19 @@
             if (!allowSwitch) document.getElementById('skLapPosko').value = keepPosko;
 
             const srcInfo = res.engine === 'ai'
-                ? `AI (${res.provider_label}${res.model ? ' / ' + res.model : ''})`
-                : (res.provider_label || 'Parser Lokal');
+                ? `Smart Analis (${res.provider_label}${res.model ? ' / ' + res.model : ''})`
+                : (res.provider_label || 'Ekstrak Cepat Lokal');
             const noteStr = res.notice ? ` — ${res.notice}` : '';
             const matchedStr = Number(res.personil_matched_count || 0) > 0 ? `, ${res.personil_matched_count} nama dicocokkan ke jadwal` : '';
             document.getElementById('skParseFeedback').textContent = `[${srcInfo}] Berhasil diekstrak: ${(p.timeline || []).length} kegiatan, ${(p.potensi || []).length} potensi, ${(p.alut || []).length} alut, mode: ${p.update_mode || '-'}${matchedStr}${noteStr}`;
+            okParse = true;
+            setButtonSuccess(btn, mode === 'ai' ? 'Smart Ekstrak Selesai' : 'Ekstrak Selesai');
         } catch (err) {
-            notify('error', 'Smart Parse gagal', err.message);
+            notify('error', 'Smart Ekstrak gagal', err.message);
         } finally {
-            if (btn) { btn.disabled = false; btn.textContent = origLabel; }
+            if (!okParse) {
+                setButtonLoading(btn, false);
+            }
         }
     }
     document.getElementById('btnSkRunParse')?.addEventListener('click', () => runSmartParse('regex'));

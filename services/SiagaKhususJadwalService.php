@@ -229,6 +229,20 @@ class SiagaKhususJadwalService {
             $tokens[] = $t;
         }
 
+        // Gabungkan rangkaian inisial 1-huruf berurutan di akhir nama (mis. "Amiruddin A S" -> ["amiruddin", "as"])
+        // agar "Amiruddin, A.S., S.Sos" dan "Amiruddin AS" memiliki token pembeda identik.
+        if (count($tokens) >= 3) {
+            $tailStart = count($tokens);
+            while ($tailStart > 1 && strlen($tokens[$tailStart - 1]) === 1 && ctype_alpha($tokens[$tailStart - 1])) {
+                $tailStart--;
+            }
+            $tailLen = count($tokens) - $tailStart;
+            if ($tailLen >= 2 && $tailStart >= 1) {
+                $mergedInitials = implode('', array_slice($tokens, $tailStart));
+                $tokens = array_merge(array_slice($tokens, 0, $tailStart), [$mergedInitials]);
+            }
+        }
+
         $common = ['muhammad', 'abdul', 'laode', 'waode', 'andi', 'l', 's', 'a'];
         $sigTokens = array_values(array_filter($tokens, static fn(string $t): bool => strlen($t) >= 2 && !in_array($t, $common, true)));
         if (empty($sigTokens)) {
@@ -436,6 +450,37 @@ class SiagaKhususJadwalService {
     }
 
     /**
+     * Mencegah nama tanpa inisial (mis. "Amiruddin" / "Amirudin" di USS Muna)
+     * pernah disamakan dengan nama berinisial pembeda (mis. "Amiruddin, A.S., S.Sos" / "Amiruddin AS").
+     *
+     * @param array{tokens: array<int, string>} $p1
+     * @param array{tokens: array<int, string>} $p2
+     */
+    private static function hasInitialOnlyExtra(array $p1, array $p2): bool {
+        $t1 = $p1['tokens'] ?? [];
+        $t2 = $p2['tokens'] ?? [];
+        $c1 = count($t1);
+        $c2 = count($t2);
+        if ($c1 === 0 || $c2 === 0 || $c1 === $c2) {
+            return false;
+        }
+        $short = $c1 < $c2 ? $t1 : $t2;
+        $long = $c1 < $c2 ? $t2 : $t1;
+        if (count($short) !== 1 || count($long) < 2) {
+            return false;
+        }
+        if (self::phoneticToken($short[0]) !== self::phoneticToken($long[0])) {
+            return false;
+        }
+        for ($i = 1; $i < count($long); $i++) {
+            if (strlen($long[$i]) > 2) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Pencocokan deterministik bertingkat (exact -> phonetic -> token-set -> token-subset & fuzzy Damerau-Levenshtein).
      * Menolak kecocokan ambigu atau hanya sama kata umum (seperti "Muh.", "Muhammad", "Abdul", "La Ode").
      *
@@ -489,6 +534,10 @@ class SiagaKhususJadwalService {
                     if ($inSuffix !== '' && $cSuffix !== '' && $inSuffix !== $cSuffix && !str_starts_with($inSuffix, $cSuffix) && !str_starts_with($cSuffix, $inSuffix)) {
                         continue;
                     }
+                }
+                // Guard ketat: nama tanpa inisial (mis. "Amiruddin" / "Amirudin") != nama berinisial pembeda ("Amiruddin, A.S., S.Sos" / "Amiruddin AS")
+                if (self::hasInitialOnlyExtra($inProf, $cProf)) {
+                    continue;
                 }
             }
             if ($baseScore > 0.0) {
@@ -610,7 +659,7 @@ class SiagaKhususJadwalService {
             $bonusPref = 0.0;
             $sameGrup = ($preferredGrupNo !== null && isset($cand['grup_hadir_no']) && (int)$cand['grup_hadir_no'] === $preferredGrupNo);
             if ($sameGrup) {
-                $bonusPref += 3.0;
+                $bonusPref += 4.0;
             }
             if (!empty($cand['is_scheduled_today'])) {
                 $bonusPref += 2.0;
@@ -2857,6 +2906,11 @@ class SiagaKhususJadwalService {
                 foreach ($unmatchedForAi as $u) {
                     $canonName = $aiMap[mb_strtolower($u['clean_name'])] ?? null;
                     if ($canonName !== null && isset($rosterByLower[mb_strtolower($canonName)])) {
+                        if (self::hasInitialOnlyExtra(self::normalizeNameProfile($u['clean_name']), self::normalizeNameProfile($canonName))) {
+                            $canonName = null;
+                        }
+                    }
+                    if ($canonName !== null && isset($rosterByLower[mb_strtolower($canonName)])) {
                         $rc = $rosterByLower[mb_strtolower($canonName)];
                         $matchedCount++;
                         $changes[] = "Cocokkan (AI): \"{$u['orig_name']}\" → \"{$rc['nama']}\"";
@@ -2892,7 +2946,7 @@ class SiagaKhususJadwalService {
                     if (!empty($am['canonical']) && in_array($am['confidence'] ?? 'low', ['high', 'medium'], true)) {
                         $inLow = mb_strtolower((string)$am['input']);
                         $canLow = mb_strtolower((string)$am['canonical']);
-                        if ($inLow !== $canLow) {
+                        if ($inLow !== $canLow && !self::hasInitialOnlyExtra(self::normalizeNameProfile((string)$am['input']), self::normalizeNameProfile((string)$am['canonical']))) {
                             $aiMap[$inLow] = (string)$am['canonical'];
                         }
                     }
@@ -3293,7 +3347,7 @@ class SiagaKhususJadwalService {
         foreach ($includedPengawas as $it) {
             $lowNm = strtolower((string)($it['nama'] ?? ''));
             $lowRole = strtolower((string)($it['peran'] ?? ''));
-            if (str_contains($lowNm, 'amiruddin') || str_contains($lowRole, 'kepala kantor')) {
+            if (str_contains($lowRole, 'kepala kantor') || (str_contains($lowNm, 'amiruddin') && (str_contains($lowNm, 'a.s') || preg_match('/\bas\b/i', $lowNm)))) {
                 $hasKakansarEntry = true;
             }
             if (str_contains($lowNm, 'syaiful wijanarta') || str_contains($lowRole, 'kasi operasi')) {

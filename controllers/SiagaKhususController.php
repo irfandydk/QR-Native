@@ -44,7 +44,7 @@ class SiagaKhususController extends BaseController {
             $selectedDate = date('Y-m-d');
         }
         $tabRaw = strtolower(trim((string)($_GET['tab'] ?? 'laporan')));
-        $activeTab = in_array($tabRaw, ['laporan', 'wa', 'kehadiran', 'dokumentasi', 'ringkasan'], true) ? $tabRaw : 'laporan';
+        $activeTab = in_array($tabRaw, ['laporan', 'wa', 'kehadiran', 'jadwal', 'dokumentasi', 'ringkasan'], true) ? $tabRaw : 'laporan';
 
         $activePeriode = $activePeriodeId > 0 ? SiagaKhususModel::getPeriodeById($activePeriodeId) : null;
         $poskos = $activePeriode ? SiagaKhususModel::getPoskos($activePeriodeId, true) : [];

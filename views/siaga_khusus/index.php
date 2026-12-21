@@ -46,10 +46,11 @@ $nextDate = date('Y-m-d', strtotime($selectedDate . ' +1 day'));
 $defaultDasar = SiagaKhususModel::defaultDasarKegiatan();
 $defaultFooter = SiagaKhususModel::defaultFooter();
 
-$validTabs = ['laporan', 'wa', 'kehadiran', 'dokumentasi', 'ringkasan'];
+$validTabs = ['laporan', 'wa', 'kehadiran', 'jadwal', 'dokumentasi', 'ringkasan'];
 $rawGetTab = isset($_GET['tab']) ? strtolower(trim((string)$_GET['tab'])) : '';
 $activeTab = ($rawGetTab !== '' && in_array($rawGetTab, $validTabs, true)) ? $rawGetTab : 'laporan';
 $dokCountTotal = count($docPreview['bagian_d'] ?? []);
+$jadwalReguCount = count($jadwalMatrix['regus'] ?? []);
 $tabSuffix = $activeTab !== 'laporan' ? '&tab=' . rawurlencode($activeTab) : '';
 $totalShiftsCount = count($allLaporan);
 $missingPosko = max(0, $totalPosko - $filledPosko);
@@ -374,7 +375,7 @@ $bootstrapPayload = [
                 <div class="flex flex-wrap items-center gap-2 shrink-0">
                     <button type="button" id="btnSkOpenSmartParse" class="skp-accent-btn inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap">
                         <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-                        <span>Smart Parse WA</span>
+                        <span>Smart Ekstrak WA</span>
                     </button>
                     <a href="<?= e($dokumenUrl) ?>" class="skp-ghost-btn inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-bold transition whitespace-nowrap no-underline">
                         <svg class="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z"/></svg>
@@ -421,6 +422,11 @@ $bootstrapPayload = [
                     <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z"/></svg>
                     <span>Daftar Hadir</span>
                     <span id="skTabHadCount" class="skp-tab-count"><?= $attHadirTop ?>/<?= $attTotalTop ?></span>
+                </button>
+                <button type="button" role="tab" aria-selected="<?= $activeTab === 'jadwal' ? 'true' : 'false' ?>" data-tab-btn="jadwal" class="sk-tab-btn <?= $activeTab === 'jadwal' ? 'is-active' : '' ?>">
+                    <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                    <span>Jadwal &amp; Regu</span>
+                    <span id="skTabJadwalCount" class="skp-tab-count"><?= $jadwalReguCount ?></span>
                 </button>
                 <button type="button" role="tab" aria-selected="<?= $activeTab === 'dokumentasi' ? 'true' : 'false' ?>" data-tab-btn="dokumentasi" class="sk-tab-btn <?= $activeTab === 'dokumentasi' ? 'is-active' : '' ?>">
                     <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path stroke-linecap="round" stroke-linejoin="round" d="m21 15-3.086-3.086a2 2 0 00-2.828 0L6 21"/></svg>
@@ -749,11 +755,11 @@ $bootstrapPayload = [
                         </button>
                         <button type="button" id="btnSkOpenImportJadwal" class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-violet-300 dark:border-violet-500/50 bg-white dark:bg-slate-900 hover:bg-violet-50 dark:hover:bg-violet-500/15 text-violet-700 dark:text-violet-200 font-semibold cursor-pointer transition">
                             <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/></svg>
-                            <span>Impor Jadwal AI</span>
+                            <span>Smart Analis Jadwal</span>
                         </button>
                         <button type="button" id="btnSkReconcileAttendance" class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-semibold cursor-pointer transition">
                             <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z"/></svg>
-                            <span>Rapikan &amp; Cocokkan AI</span>
+                            <span>Smart Analis &amp; Rapikan</span>
                         </button>
                         <button type="button" id="btnSkSaveKehadiran" class="skp-accent-btn sm:ml-auto inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg font-bold cursor-pointer transition">
                             <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5"/></svg>
@@ -798,6 +804,9 @@ $bootstrapPayload = [
                     <div id="skScheduleRefContainer" class="space-y-2 text-xs"></div>
                 </div>
             </div>
+
+            <!-- TAB 4: JADWAL, REGU & MONITORING SHIFT -->
+            <?php include __DIR__ . '/partials/tab_jadwal.php'; ?>
 
             <!-- TAB 5: SUB-HALAMAN KHUSUS DOKUMENTASI -->
             <?php include __DIR__ . '/partials/tab_dokumentasi.php'; ?>
@@ -969,15 +978,15 @@ $bootstrapPayload = [
                     <div class="flex flex-wrap items-center gap-2">
                         <span class="inline-flex items-center gap-1.5 font-bold text-amber-900 dark:text-amber-300">
                             <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-                            <span>Smart Parse Teks WhatsApp Lapangan</span>
+                            <span>Smart Ekstrak Teks WhatsApp Lapangan</span>
                         </span>
                         <?php if (!empty($aiStatus['configured'])): ?>
                             <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300 text-[10px] font-bold">
-                                AI Aktif: <?= e((string)$aiStatus['provider_label']) ?>
+                                Smart Analis Aktif: <?= e((string)$aiStatus['provider_label']) ?>
                             </span>
                         <?php else: ?>
                             <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300 text-[10px] font-semibold">
-                                AI Belum Diatur (Fallback Regex)
+                                Mode Cepat Lokal (Regex)
                             </span>
                         <?php endif; ?>
                     </div>
@@ -986,20 +995,20 @@ $bootstrapPayload = [
                     </button>
                 </div>
                 <label for="skRawWaText" class="sr-only">Teks laporan WA lapangan</label>
-                <textarea id="skRawWaText" rows="4" placeholder="Tempel laporan WA dari Posko/KN/USS di sini, lalu pilih Ekstrak Cepat (Lokal) atau Ekstrak Cerdas AI..." class="w-full rounded-lg border border-amber-300 dark:border-amber-500/40 bg-white dark:bg-slate-900 p-2.5 font-mono text-[11px]"></textarea>
+                <textarea id="skRawWaText" rows="4" placeholder="Tempel laporan WA dari Posko/KN/USS di sini, lalu pilih Ekstrak Cepat (Lokal) atau Smart Ekstrak..." class="w-full rounded-lg border border-amber-300 dark:border-amber-500/40 bg-white dark:bg-slate-900 p-2.5 font-mono text-[11px]"></textarea>
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <label class="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer select-none">
                         <input type="checkbox" id="skParseAllowChangePosko" class="rounded border-slate-400 text-orange-600 focus:ring-orange-500">
                         <span>Izinkan ubah posko otomatis dari teks WA</span>
                     </label>
                     <div class="flex flex-wrap items-center gap-2">
-                        <button type="button" id="btnSkRunParse" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer">
+                        <button type="button" id="btnSkRunParse" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer transition">
                             <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
                             <span>Ekstrak Cepat (Lokal)</span>
                         </button>
-                        <button type="button" id="btnSkRunParseAi" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-bold cursor-pointer">
+                        <button type="button" id="btnSkRunParseAi" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-bold cursor-pointer transition">
                             <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z"/></svg>
-                            <span>Ekstrak Cerdas AI</span>
+                            <span>Smart Ekstrak</span>
                         </button>
                     </div>
                 </div>
@@ -1179,77 +1188,20 @@ $bootstrapPayload = [
     </div>
 </div>
 
-<!-- MODAL 4: KELOLA MATRIKS JADWAL & REGU -->
-<div id="skModalJadwal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/65 backdrop-blur-sm p-3 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="skModalJadwalTitle">
-    <div class="w-full max-w-6xl max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
-        <div class="sticky top-0 z-10 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 px-5 py-3.5 flex items-center justify-between">
-            <h3 id="skModalJadwalTitle" class="text-base font-bold text-slate-900 dark:text-white">Kelola Matriks Jadwal &amp; Regu Personil</h3>
-            <button type="button" data-close-modal="skModalJadwal" class="text-slate-500 hover:text-slate-900 dark:hover:text-white text-xl leading-none cursor-pointer">&times;</button>
-        </div>
-        <div class="p-5 space-y-5 text-xs">
-            <p class="text-slate-600 dark:text-slate-400">Klik sel tanggal untuk mengganti kode piket (kosong &rarr; <strong>SK</strong> &rarr; <strong>SK1</strong> &rarr; <strong>SK2</strong> &rarr; <strong>SK3</strong> &rarr; <strong>SK4</strong> &rarr; kosong), lalu klik <strong>Simpan Matriks</strong>.</p>
-            <div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 max-h-[42vh]" id="skJadwalMatrixWrap"></div>
-            <div class="flex justify-end">
-                <button type="button" id="btnSkSaveJadwalMatrix" class="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold cursor-pointer">Simpan Matriks</button>
-            </div>
-
-            <form id="skFormRegu" class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-4 space-y-3">
-                <div class="font-bold text-slate-800 dark:text-slate-100" id="skFormReguHeading">Tambah / Edit Regu Personil</div>
-                <input type="hidden" id="skReguId" value="0">
-                <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                    <div>
-                        <label for="skReguGrupNo" class="block font-bold mb-1">No. Grup WA Hadir</label>
-                        <input type="number" id="skReguGrupNo" min="0" max="20" value="1" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1.5">
-                    </div>
-                    <div class="sm:col-span-2">
-                        <label for="skReguGrupNama" class="block font-bold mb-1">Nama Grup *</label>
-                        <input type="text" id="skReguGrupNama" required placeholder="Kantor SAR Kendari" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1.5">
-                    </div>
-                    <div>
-                        <label for="skReguNama" class="block font-bold mb-1">Nama Regu *</label>
-                        <input type="text" id="skReguNama" required placeholder="ALFA" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1.5">
-                    </div>
-                    <div class="sm:col-span-2">
-                        <label for="skReguSub" class="block font-bold mb-1">Sub-Satuan</label>
-                        <input type="text" id="skReguSub" placeholder="KPP Kendari / RB. 307" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1.5">
-                    </div>
-                    <div class="sm:col-span-2">
-                        <label for="skReguPosko" class="block font-bold mb-1">Tautkan ke Posko (Auto-fill Shift)</label>
-                        <select id="skReguPosko" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1.5">
-                            <option value="">-- Tanpa Tautan Posko --</option>
-                            <?php foreach ($poskos as $pk): ?>
-                                <option value="<?= (int)$pk['id_posko'] ?>"><?= e((string)$pk['nama_unit_wa']) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                    <div class="sm:col-span-4">
-                        <label for="skReguAnggota" class="block font-bold mb-1">Anggota (1 baris per orang, opsional: <code>Nama | Peran</code>)</label>
-                        <textarea id="skReguAnggota" rows="3" placeholder="Soerajab, S.T | Korlap&#10;Uzi Sampe A., S.E. | Kom" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 p-2"></textarea>
-                    </div>
-                </div>
-                <div class="flex justify-end gap-2">
-                    <button type="button" id="btnSkResetReguForm" class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 cursor-pointer">Reset</button>
-                    <button type="submit" class="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer">Simpan Regu</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
-<!-- MODAL 5: IMPOR JADWAL VIA AI (PDF / TEKS) -->
+<!-- MODAL 4: SMART ANALIS JADWAL (PDF / TEKS) -->
 <div id="skModalImportJadwal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="skModalImportJadwalTitle">
-    <div class="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
-        <div class="sticky top-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 px-5 py-3.5 flex items-center justify-between">
+    <div class="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
+        <div class="sticky top-0 z-10 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 px-5 py-3.5 flex items-center justify-between">
             <h3 id="skModalImportJadwalTitle" class="inline-flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
                 <svg class="w-4 h-4 text-violet-600 dark:text-violet-400" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z"/></svg>
-                <span>Impor Jadwal Siaga via AI</span>
+                <span>Smart Analis Jadwal (PDF / Teks)</span>
             </h3>
             <button type="button" data-close-modal="skModalImportJadwal" class="text-slate-500 hover:text-slate-900 dark:hover:text-white text-xl leading-none cursor-pointer">&times;</button>
         </div>
         <div class="p-5 space-y-4 text-xs">
-            <p class="text-slate-600 dark:text-slate-400">Untuk periode berikutnya (mis. Lebaran 2027), unggah berkas <strong>PDF jadwal</strong> (maks 10 MB) atau tempel teks/tabel jadwal. Sistem menggunakan API Key AI yang aktif di menu Pengaturan.</p>
+            <p class="text-slate-600 dark:text-slate-400">Untuk periode baru atau pembaruan jadwal, unggah berkas <strong>PDF jadwal</strong> (maks 10 MB) atau tempel teks/tabel jadwal. Periksa pratinjau daftar tanggal per regu sebelum menekan <strong>Terapkan ke Jadwal</strong>.</p>
             <div>
-                <label for="skImportPdfFile" class="block font-bold mb-1">Berkas PDF Jadwal (Opsional, direkomendasikan dengan Gemini)</label>
+                <label for="skImportPdfFile" class="block font-bold mb-1">Berkas PDF Jadwal (Opsional, direkomendasikan)</label>
                 <input type="file" id="skImportPdfFile" accept="application/pdf" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">
             </div>
             <div>
@@ -1258,13 +1210,16 @@ $bootstrapPayload = [
             </div>
             <label class="inline-flex items-center gap-2 cursor-pointer select-none">
                 <input type="checkbox" id="skImportReplace" class="rounded border-slate-400 text-orange-600">
-                <span>Timpa jadwal regu lama pada periode ini saat menerapkan hasil impor</span>
+                <span>Timpa jadwal regu lama pada periode ini saat menerapkan hasil Smart Analis</span>
             </label>
-            <div id="skImportPreviewBox" class="hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3 max-h-52 overflow-y-auto"></div>
-            <div class="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+            <div id="skImportPreviewBox" class="hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3 max-h-72 overflow-y-auto space-y-2"></div>
+            <div class="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
                 <button type="button" data-close-modal="skModalImportJadwal" class="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-600 font-semibold cursor-pointer">Tutup</button>
-                <button type="button" id="btnSkPreviewImportAi" class="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-bold cursor-pointer">Analisis Jadwal (AI)</button>
-                <button type="button" id="btnSkApplyImportAi" disabled class="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-40 text-white font-bold cursor-pointer">Terapkan ke Jadwal</button>
+                <button type="button" id="btnSkPreviewImportAi" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-bold cursor-pointer transition">
+                    <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z"/></svg>
+                    <span>Smart Analis Jadwal</span>
+                </button>
+                <button type="button" id="btnSkApplyImportAi" disabled class="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-40 text-white font-bold cursor-pointer transition">Terapkan ke Jadwal</button>
             </div>
         </div>
     </div>

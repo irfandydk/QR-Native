@@ -1848,7 +1848,7 @@ TXT;
             !empty($impAiOk['success'])
             && ($capturedPayload128['generationConfig']['maxOutputTokens'] ?? 0) === 65536
             && ($capturedPayload128['generationConfig']['responseMimeType'] ?? '') === 'application/json'
-            && ($capturedPayload128['generationConfig']['thinkingConfig']['thinkingLevel'] ?? '') === 'low'
+            && ($capturedPayload128['generationConfig']['thinkingConfig']['thinkingLevel'] ?? '') === 'medium'
             && $capturedTimeout128 === 120
             && str_contains((string)($capturedPayload128['systemInstruction']['parts'][0]['text'] ?? ''), '2026-12-18 s.d. 2027-01-04')
             && count((array)($impAiOk['data']['regus'][0]['anggota'] ?? [])) === 2
@@ -1925,6 +1925,101 @@ TXT;
     } else {
         assertSk(false, 'V12 #10: Dokumen uji atau biner Chrome Headless tidak tersedia');
     }
+
+    // === V12 #11: Akurasi Amiruddin AS vs Amiruddin, Tab Jadwal & Regu + Monitoring Shift, & Smart Ekstrak/Analis ===
+    $roster1211 = [
+        [
+            'nama' => 'Amiruddin, A.S., S.Sos',
+            'peran' => 'Kepala Kantor / Pengawas',
+            'id_regu' => 901,
+            'nama_regu' => 'PENGAWAS',
+            'sub_satuan' => 'Pengawas',
+            'grup_hadir_no' => 0,
+            'grup_hadir_nama' => 'Pengawas, Humas dan Pilot Drone',
+            'is_scheduled_today' => true,
+        ],
+        [
+            'nama' => 'Amirudin',
+            'peran' => '',
+            'id_regu' => 902,
+            'nama_regu' => 'ALFA',
+            'sub_satuan' => 'USS Muna',
+            'grup_hadir_no' => 7,
+            'grup_hadir_nama' => 'Unit Siaga SAR Muna',
+            'is_scheduled_today' => true,
+        ],
+    ];
+    $mAs1 = SiagaKhususJadwalService::matchCanonicalPerson('Amiruddin AS', $roster1211, null);
+    $mAs2 = SiagaKhususJadwalService::matchCanonicalPerson('Amiruddin, A.S.', $roster1211, 7);
+    $mAs3 = SiagaKhususJadwalService::matchCanonicalPerson('Amiruddin A.S., S.Sos', $roster1211, null);
+    $mUss1 = SiagaKhususJadwalService::matchCanonicalPerson('Amiruddin', $roster1211, 0);
+    $mUss2 = SiagaKhususJadwalService::matchCanonicalPerson('Amirudin', $roster1211, 7);
+    $mUssOnlyG0 = SiagaKhususJadwalService::matchCanonicalPerson('Amiruddin', [$roster1211[0]], 0);
+    $mAsOnlyG7 = SiagaKhususJadwalService::matchCanonicalPerson('Amiruddin AS', [$roster1211[1]], 7);
+
+    // Uji guard pasca-AI: walau AI mock mencoba memetakan silang "Amiruddin" -> "Amiruddin, A.S., S.Sos", harus DITOLAK
+    $idPer1211 = SiagaKhususModel::savePeriode([
+        'nama_periode' => 'Uji Amiruddin Split',
+        'judul_dokumen' => 'UJI AMIRUDDIN SPLIT',
+        'tanggal_mulai' => '2026-12-18',
+        'tanggal_selesai' => '2026-12-25',
+    ], 'test_user');
+    $rG0_1211 = SiagaKhususJadwalService::saveRegu([
+        'id_periode' => $idPer1211, 'grup_hadir_no' => 0, 'grup_hadir_nama' => 'Pengawas, Humas dan Pilot Drone',
+        'sub_satuan' => 'Pengawas', 'nama_regu' => 'PENGAWAS',
+        'anggota' => [['nama' => 'Amiruddin, A.S., S.Sos', 'peran' => 'Kepala Kantor / Pengawas']],
+    ]);
+    $rG7_1211 = SiagaKhususJadwalService::saveRegu([
+        'id_periode' => $idPer1211, 'grup_hadir_no' => 7, 'grup_hadir_nama' => 'Unit Siaga SAR Muna',
+        'sub_satuan' => 'USS Muna', 'nama_regu' => 'ALFA',
+        'anggota' => [['nama' => 'Amirudin', 'peran' => '']],
+    ]);
+    SiagaKhususJadwalService::saveJadwalCells($idPer1211, [
+        ['id_regu' => $rG0_1211, 'tanggal' => '2026-12-21', 'kode_tugas' => 'SK'],
+        ['id_regu' => $rG7_1211, 'tanggal' => '2026-12-21', 'kode_tugas' => 'SK'],
+    ]);
+    $db->prepare("INSERT INTO SiagaKhususKehadiran (id_periode, tanggal, id_regu, grup_hadir_no, nama_personil, status, keterangan, is_included) VALUES (?, '2026-12-21', NULL, 0, 'Amiruddin, A.S., S.Sos', 'HADIR', '', 1), (?, '2026-12-21', NULL, 7, 'Amiruddin', 'HADIR', '', 1)")
+        ->execute([$idPer1211, $idPer1211]);
+    $da1211 = SiagaKhususJadwalService::getDailyAttendance($idPer1211, '2026-12-21');
+    $wa1211 = SiagaKhususJadwalService::formatWaKehadiran(SiagaKhususModel::getPeriodeById($idPer1211), '2026-12-21', $da1211);
+    $foundG0_1211 = false;
+    $foundG7_1211 = false;
+    foreach ($da1211['groups'] ?? [] as $gg) {
+        foreach ($gg['items'] ?? [] as $it) {
+            if ((int)$gg['grup_hadir_no'] === 0 && str_contains((string)$it['nama'], 'Amiruddin, A.S.')) $foundG0_1211 = true;
+            if ((int)$gg['grup_hadir_no'] === 7 && strtolower((string)$it['nama']) === 'amirudin') $foundG7_1211 = true;
+        }
+    }
+
+    $skView1211 = (string)file_get_contents(ROOT_DIR . '/views/siaga_khusus/index.php');
+    $skJadTab1211 = (string)file_get_contents(ROOT_DIR . '/views/siaga_khusus/partials/tab_jadwal.php');
+    $skJs1211 = (string)file_get_contents(ROOT_DIR . '/assets/js/pages/siaga_khusus.js');
+
+    assertSk(
+        ($mAs1['candidate']['grup_hadir_no'] ?? -1) === 0
+        && ($mAs2['candidate']['grup_hadir_no'] ?? -1) === 0
+        && ($mAs3['candidate']['grup_hadir_no'] ?? -1) === 0
+        && ($mUss1['candidate']['grup_hadir_no'] ?? -1) === 7
+        && ($mUss2['candidate']['grup_hadir_no'] ?? -1) === 7
+        && $mUssOnlyG0 === null
+        && $mAsOnlyG7 === null
+        && $foundG0_1211
+        && $foundG7_1211
+        && str_contains($wa1211, 'Amiruddin, A.S.✅')
+        && str_contains($wa1211, 'Amirudin✅')
+        && str_contains($skView1211, 'data-tab-btn="jadwal"')
+        && str_contains($skView1211, 'Smart Ekstrak')
+        && str_contains($skView1211, 'Smart Analis Jadwal')
+        && str_contains($skView1211, 'Smart Analis &amp; Rapikan')
+        && !str_contains($skView1211, 'id="skModalJadwal"')
+        && str_contains($skJadTab1211, 'id="skJadwalMonitorWrap"')
+        && str_contains($skJadTab1211, 'id="skJadwalMatrixWrap"')
+        && str_contains($skJadTab1211, 'id="skFormRegu"')
+        && str_contains($skJs1211, 'function setButtonSuccess(')
+        && str_contains($skJs1211, 'bg-emerald-600')
+        && str_contains($skJs1211, 'detectScheduleAnomalies'),
+        'V12 #11: Akurasi Amiruddin AS (G0) vs Amirudin/Amiruddin (G7), Tab Jadwal & Regu + Monitoring Shift, label Smart Ekstrak/Analis, & tombol ceklis hijau'
+    );
 } finally {
     if ($initialSqlDump !== '') {
         try {
