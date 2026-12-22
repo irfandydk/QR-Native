@@ -2440,6 +2440,223 @@ TXT;
         && str_contains($skJs1215, "'skModalWaUnit'"),
         'V12 #15: Format WA per Unit standar siap impor (tanpa Ka. Basarnas), round-trip parser bersih, & modal pratinjau WA Unit tersedia'
     );
+
+    // === V12 #16: Kategori Objek Wisata / Pantai Wisata (4 tingkat kepadatan, keterangan umum tanpa waktu) & Pembersihan Label Shift -> Nama Regu ===
+    $idPer1216 = SiagaKhususModel::savePeriode([
+        'nama_periode' => 'Test V1216 Wisata & Regu',
+        'judul_dokumen' => 'SIAGA SAR KHUSUS TEST V1216',
+        'tanggal_mulai' => '2026-12-20',
+        'tanggal_selesai' => '2026-12-28',
+        'tanggal_puncak' => '2026-12-25',
+    ], 'test_user');
+    $poskoWisataId = SiagaKhususModel::savePosko([
+        'id_periode' => $idPer1216,
+        'urutan_wa' => 8,
+        'nama_unit_wa' => 'TIM PANTAI TORONIPA',
+        'grup_pdf_no' => 7,
+        'grup_pdf_nama' => 'Objek Wisata Pantai Toronipa',
+        'label_personil_pdf' => 'Tim Pantai Toronipa',
+        'lokasi_default' => 'Pantai Toronipa',
+        'tipe_update' => 'wisata',
+        'patroli_default' => 'Patroli Ke Pantai Toronipa',
+    ]);
+    $poskos1216 = SiagaKhususModel::getPoskos($idPer1216, true);
+    $kppPosko1216 = $poskos1216[0];
+    $wisataPosko1216 = null;
+    foreach ($poskos1216 as $pk16) {
+        if ((int)$pk16['id_posko'] === $poskoWisataId) {
+            $wisataPosko1216 = $pk16;
+            break;
+        }
+    }
+
+    // 16a. Simpan laporan 4 tingkat + normalisasi + sinkronisasi shift_label ke personil_regu
+    $tgl1216 = '2026-12-22';
+    $lapW1 = SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPer1216,
+        'id_posko' => $poskoWisataId,
+        'tanggal' => $tgl1216,
+        'shift_ke' => 0,
+        'shift_label' => 'Shift 1',
+        'personil_regu' => 'REGU ALFA',
+        'personil_nama' => ['Andi Pratama'],
+        'tempat' => 'Pantai Toronipa',
+        'waktu_mulai' => '08.00',
+        'waktu_selesai' => '16.00',
+        'update_mode' => 'wisata',
+        'update' => ['kepadatan' => 'membludak', 'keterangan' => ''],
+        'timeline' => [['jam' => '08.00', 'uraian' => 'Apel dan pemantauan pantai wisata']],
+        'potensi' => [['instansi' => 'Basarnas', 'jumlah' => 4]],
+        'alut' => [['nama' => 'Rescue Car', 'jumlah' => 1, 'satuan' => 'Unit']],
+        'cuaca' => 'Cerah',
+        'hasil_kegiatan' => 'Pemantauan objek wisata berjalan aman dan terkendali.',
+        'kondisi_kesehatan' => 'Personil PAM dalam keadaan baik dan sehat.',
+    ], 'test_user');
+    $lapW1Row = SiagaKhususModel::getLaporanById($lapW1);
+    $linesDefSepi = SiagaKhususComposerService::formatUpdateLines('wisata', ['kepadatan' => 'Sepi', 'keterangan' => '']);
+    $linesDefNormal = SiagaKhususComposerService::formatUpdateLines('wisata', ['kepadatan' => 'Normal', 'keterangan' => '']);
+    $linesDefRamai = SiagaKhususComposerService::formatUpdateLines('wisata', ['kepadatan' => 'Ramai', 'keterangan' => '']);
+    $linesDefPadat = SiagaKhususComposerService::formatUpdateLines('wisata', ['kepadatan' => 'Padat', 'keterangan' => '']);
+    $allDefLinesText = implode("\n", array_merge($linesDefSepi, $linesDefNormal, $linesDefRamai, $linesDefPadat));
+
+    // Multi-lokasi dalam 1 posko (KPP Kendari memantau Bandara + Pantai Nambo) & agregasi kepadatan tertinggi pada lokasi sama
+    $lapKppBandara16 = SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPer1216,
+        'id_posko' => (int)$kppPosko1216['id_posko'],
+        'tanggal' => $tgl1216,
+        'personil_regu' => 'REGU ECHO',
+        'tempat' => 'Bandara Halu Oleo Kendari',
+        'update_mode' => 'bandara',
+        'update' => ['kedatangan_pesawat' => '4', 'kedatangan_penumpang' => '400'],
+    ], 'test_user');
+    $lapKppWisata16 = SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPer1216,
+        'id_posko' => (int)$kppPosko1216['id_posko'],
+        'tanggal' => $tgl1216,
+        'personil_regu' => 'REGU BRAVO',
+        'tempat' => 'Pantai Nambo',
+        'update_mode' => 'wisata',
+        'update' => ['kepadatan' => 'Ramai', 'keterangan' => 'Aktivitas berenang terpantau aman dan terkendali.'],
+    ], 'test_user');
+    $lapW2SameLoc = SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPer1216,
+        'id_posko' => $poskoWisataId,
+        'tanggal' => $tgl1216,
+        'shift_label' => 'Shift 2',
+        'personil_regu' => 'REGU CHARLIE',
+        'tempat' => 'Pantai Toronipa',
+        'update_mode' => 'wisata',
+        'update' => ['kepadatan' => 'Normal', 'keterangan' => 'Imbauan keselamatan disampaikan secara berkala.'],
+    ], 'test_user');
+    $lapW2Row = SiagaKhususModel::getLaporanById($lapW2SameLoc);
+    $allLap1216 = SiagaKhususModel::getLaporanByTanggal($idPer1216, $tgl1216);
+    $per1216 = SiagaKhususModel::getPeriodeById($idPer1216);
+    $waGab1216 = SiagaKhususComposerService::formatWaGabungan($per1216, $tgl1216, $poskos1216, $allLap1216);
+    $doc1216 = SiagaKhususComposerService::resolveDocument($idPer1216, $tgl1216);
+    $aggWisataSame = SiagaKhususComposerService::aggregatePoskoShifts($wisataPosko1216, [$lapW1Row, $lapW2Row]);
+
+    // 16b. Round-trip WA Unit -> Parser Regex + deteksi wisata tidak mengalahkan pelabuhan + AI parse mock
+    $waUnitWisata = SiagaKhususComposerService::formatWaUnit($per1216, $wisataPosko1216, $lapW1Row);
+    $rtWisata = SiagaKhususWaParserService::parse($waUnitWisata, $poskos1216);
+    $waPelabuhanPantai = "LAPORAN KEGIATAN SIAGA\n(POS SAR KOLAKA)\nTempat : Pelabuhan Pantai Kolaka\nUPDATE :\nKapal Berangkat :\nNama Kapal : KMP. Test\nPNP naik : 20 Orang\n";
+    $parsedPelPantai = SiagaKhususWaParserService::parse($waPelabuhanPantai, $poskos1216);
+    $waWisataBebas = "LAPORAN GIAT\nTempat : Permandian Air Panas\nUPDATE :\nPengunjung terpantau ramai dan tertib.\n";
+    $parsedWisataBebas = SiagaKhususWaParserService::parse($waWisataBebas, $poskos1216);
+
+    // Uji Smart Parse AI mock untuk mode wisata
+    $origAiJson16 = $db->query("SELECT ai_config_json FROM AppSettings WHERE id = 1")->fetchColumn();
+    $origGem16 = $db->query("SELECT gemini_api_key FROM AppSettings WHERE id = 1")->fetchColumn();
+    $gemCfg16 = json_encode([
+        'default_key_id' => 'test_w16',
+        'auto_fallback' => false,
+        'keys' => [['id' => 'test_w16', 'label' => 'Test W16', 'provider' => 'gemini', 'api_key' => 'AIzaTestW16', 'model' => 'gemini-4-helium', 'is_active' => true]],
+    ]);
+    $db->prepare("UPDATE AppSettings SET ai_config_json = ?, gemini_api_key = '' WHERE id = 1")->execute([$gemCfg16]);
+    $aiWisataOk = false;
+    try {
+        AiHelper::setHttpClient(static function (): array {
+            return [
+                'http_code' => 200,
+                'error' => '',
+                'body' => json_encode([
+                    'modelVersion' => 'gemini-4-helium',
+                    'candidates' => [[
+                        'finishReason' => 'STOP',
+                        'content' => ['parts' => [['text' => json_encode([
+                            'matched_posko_id' => null,
+                            'tempat' => 'Pantai Toronipa',
+                            'update_mode' => 'wisata',
+                            'update' => ['kepadatan' => 'Ramai', 'keterangan' => 'Wisatawan terpantau ramai, situasi aman dan terkendali.'],
+                        ])]]],
+                    ]],
+                ]),
+            ];
+        });
+        $aiWRes = AiHelper::parseSiagaKhususWa($waWisataBebas, $poskos1216);
+        $aiWisataOk = ($aiWRes['parsed']['update_mode'] ?? '') === 'wisata'
+            && ($aiWRes['parsed']['update']['kepadatan'] ?? '') === 'Ramai'
+            && str_contains((string)($aiWRes['parsed']['update']['keterangan'] ?? ''), 'aman dan terkendali');
+    } finally {
+        AiHelper::setHttpClient(null);
+        $db->prepare("UPDATE AppSettings SET ai_config_json = ?, gemini_api_key = ? WHERE id = 1")->execute([$origAiJson16 === false ? null : $origAiJson16, (string)($origGem16 ?: '')]);
+    }
+
+    // 16c. Sinkronisasi 2-arah edit inline A4 untuk mode wisata
+    SiagaKhususComposerService::applyInlineDocumentEdits($idPer1216, $tgl1216, [[
+        'id_posko' => (int)$kppPosko1216['id_posko'],
+        'laporan_ids' => [$lapKppWisata16],
+        'field' => 'update_text',
+        'mode' => 'wisata',
+        'value' => "Kepadatan Pengunjung : Padat\nKeterangan : Pengunjung terpantau padat, situasi tetap aman dan terkendali.",
+    ]], 'test_user');
+    $lapKppWisataAfter = SiagaKhususModel::getLaporanById($lapKppWisata16);
+
+    // 16d. Verifikasi pembersihan label Shift -> Regu di seluruh view & helper
+    $skView16 = (string)file_get_contents(ROOT_DIR . '/views/siaga_khusus/index.php');
+    $skJadTab16 = (string)file_get_contents(ROOT_DIR . '/views/siaga_khusus/partials/tab_jadwal.php');
+    $skDokTab16 = (string)file_get_contents(ROOT_DIR . '/views/siaga_khusus/partials/tab_dokumentasi.php');
+    $skDokView16 = (string)file_get_contents(ROOT_DIR . '/views/siaga_khusus/dokumen.php');
+    $skJs16 = (string)file_get_contents(ROOT_DIR . '/assets/js/pages/siaga_khusus.js');
+    $skDokJs16 = (string)file_get_contents(ROOT_DIR . '/assets/js/pages/siaga_khusus_dokumen.js');
+
+    $resolveLegacy1 = SiagaKhususModel::resolveReguLabel(['personil_regu' => '', 'shift_label' => 'Shift 1', 'tempat' => 'Pantai Nambo']);
+    $resolveLegacy2 = SiagaKhususModel::resolveReguLabel(['personil_regu' => 'REGU ALFA', 'shift_label' => 'Shift 1', 'tempat' => 'Pantai Nambo']);
+    $resolveLegacy3 = SiagaKhususModel::resolveReguLabel(['personil_regu' => '', 'shift_label' => 'Tim Hotel', 'tempat' => 'Pelabuhan Wawonii']);
+
+    assertSk(
+        $wisataPosko1216 !== null
+        && ($wisataPosko1216['tipe_update'] ?? '') === 'wisata'
+        && SiagaKhususModel::normalizeWisataKepadatan('lengang') === 'Sepi'
+        && SiagaKhususModel::normalizeWisataKepadatan('landai') === 'Normal'
+        && SiagaKhususModel::normalizeWisataKepadatan('meningkat') === 'Ramai'
+        && SiagaKhususModel::normalizeWisataKepadatan('membludak') === 'Padat'
+        && ($lapW1Row['update_mode'] ?? '') === 'wisata'
+        && ($lapW1Row['update']['kepadatan'] ?? '') === 'Padat'
+        && ($lapW1Row['shift_label'] ?? '') === 'REGU ALFA'
+        && ($lapW2Row['shift_label'] ?? '') === 'REGU CHARLIE'
+        && ($linesDefSepi[0] ?? '') === 'Kepadatan Pengunjung : Sepi'
+        && ($linesDefNormal[0] ?? '') === 'Kepadatan Pengunjung : Normal'
+        && ($linesDefRamai[0] ?? '') === 'Kepadatan Pengunjung : Ramai'
+        && ($linesDefPadat[0] ?? '') === 'Kepadatan Pengunjung : Padat'
+        && !preg_match('/\b(?:pukul|\d{2}\.\d{2}|WITA)\b/i', $allDefLinesText)
+        && ($aggWisataSame['update']['kepadatan'] ?? '') === 'Padat'
+        && str_contains((string)($aggWisataSame['update']['keterangan'] ?? ''), 'Imbauan keselamatan disampaikan secara berkala.')
+        && count($doc1216['bagian_b'][0]['sub_posko'] ?? []) === 2
+        && ($doc1216['bagian_b'][0]['sub_posko'][1]['update_mode'] ?? '') === 'wisata'
+        && str_contains($waGab1216, 'Kepadatan Pengunjung : Padat')
+        && str_contains($waGab1216, '*B. Pantai Nambo*')
+        && ($rtWisata['update_mode'] ?? '') === 'wisata'
+        && ($rtWisata['update']['kepadatan'] ?? '') === 'Padat'
+        && ($parsedPelPantai['update_mode'] ?? '') === 'pelabuhan'
+        && ($parsedWisataBebas['update_mode'] ?? '') === 'wisata'
+        && ($parsedWisataBebas['update']['kepadatan'] ?? '') === 'Ramai'
+        && $aiWisataOk
+        && ($lapKppWisataAfter['update']['kepadatan'] ?? '') === 'Padat'
+        && str_contains((string)($lapKppWisataAfter['update']['keterangan'] ?? ''), 'tetap aman dan terkendali')
+        && $resolveLegacy1 === 'Pantai Nambo'
+        && $resolveLegacy2 === 'REGU ALFA'
+        && $resolveLegacy3 === 'Tim Hotel'
+        && !str_contains($skView16, 'id="skLapShiftLabel"')
+        && !str_contains($skView16, 'Tambah Shift')
+        && !str_contains($skView16, 'Laporan Shift')
+        && !str_contains($skView16, 'Sumber: Laporan Shift')
+        && str_contains($skView16, 'Objek Wisata / Pantai Wisata')
+        && str_contains($skView16, 'id="skUpdWisata"')
+        && str_contains($skView16, 'id="skWstKepadatan"')
+        && str_contains($skView16, 'id="skWstKeterangan"')
+        && str_contains($skView16, 'sk-btn-edit-shift inline-flex items-center gap-1')
+        && !preg_match('/\b(?:pukul\s+10\.00|10\.00\s+WITA)\b/i', $skView16)
+        && !str_contains($skJadTab16, 'Monitoring Shift')
+        && !str_contains($skJadTab16, 'Nama Regu / Shift')
+        && !str_contains($skDokTab16, 'Shift Target')
+        && !str_contains($skDokTab16, 'Shift 1 (otomatis)')
+        && !str_contains($skDokView16, 'Per Tim / Shift')
+        && !str_contains($skJs16, "'Shift 1 (otomatis)'")
+        && !str_contains($skJs16, 'Sumber: Laporan Shift')
+        && str_contains($skJs16, 'function setWisataKepadatan(')
+        && str_contains($skDokJs16, 'Laporan Baru (otomatis dibuat)'),
+        'V12 #16: Kategori Objek Wisata/Pantai Wisata (4 tingkat kepadatan, keterangan umum tanpa waktu, agregasi, parser Regex/AI, edit inline 2-arah) & pembersihan label Shift -> Regu'
+    );
 } finally {
     if ($initialSqlDump !== '') {
         try {

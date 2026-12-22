@@ -60,6 +60,15 @@ class SiagaKhususComposerService {
         return 'H.1';
     }
 
+    private static function defaultWisataKeterangan(string $kepadatan): string {
+        return match ($kepadatan) {
+            'Sepi' => 'Pengunjung terpantau sepi, situasi aman dan terkendali.',
+            'Ramai' => 'Pengunjung terpantau ramai, imbauan keselamatan dilakukan secara berkala, situasi aman dan terkendali.',
+            'Padat' => 'Pengunjung terpantau padat, pemantauan dan imbauan keselamatan dilakukan secara berkala, situasi aman dan terkendali.',
+            default => 'Pengunjung terpantau normal, situasi aman dan terkendali.',
+        };
+    }
+
     private static function parseIntIndo(mixed $val): int {
         $s = trim((string)($val ?? ''));
         if ($s === '' || $s === '-') {
@@ -209,6 +218,10 @@ class SiagaKhususComposerService {
         $kapalAll = [];
         $updateNotes = [];
         $terminalNarasi = [];
+        $wisataRank = ['Sepi' => 0, 'Normal' => 1, 'Ramai' => 2, 'Padat' => 3];
+        $wisataMaxRank = -1;
+        $wisataKepadatan = 'Normal';
+        $wisataKeterangan = [];
 
         $laporanIds = [];
         foreach ($shifts as $sh) {
@@ -280,6 +293,18 @@ class SiagaKhususComposerService {
                     $kapalAll[] = $kp;
                 }
                 if (!empty($upd['catatan'])) $updateNotes[] = trim((string)$upd['catatan']);
+            } elseif ($shMode === 'wisata') {
+                $mode = 'wisata';
+                $kep = SiagaKhususModel::normalizeWisataKepadatan((string)($upd['kepadatan'] ?? 'Normal'));
+                $rank = $wisataRank[$kep] ?? 1;
+                if ($rank > $wisataMaxRank) {
+                    $wisataMaxRank = $rank;
+                    $wisataKepadatan = $kep;
+                }
+                $wKet = trim((string)($upd['keterangan'] ?? ($upd['narasi'] ?? '')));
+                if ($wKet !== '') {
+                    $wisataKeterangan[] = $wKet;
+                }
             } else {
                 $mode = 'terminal';
                 if (!empty($upd['narasi'])) $terminalNarasi[] = trim((string)$upd['narasi']);
@@ -298,6 +323,10 @@ class SiagaKhususComposerService {
             ],
             'terminal' => [
                 'narasi' => implode("\n", array_unique($terminalNarasi)),
+            ],
+            'wisata' => [
+                'kepadatan' => $wisataKepadatan,
+                'keterangan' => implode("\n", array_unique($wisataKeterangan)),
             ],
             default => [
                 'kapal' => $kapalAll,
@@ -860,6 +889,17 @@ class SiagaKhususComposerService {
             $n = trim((string)($upd['narasi'] ?? ''));
             return [$n !== '' ? $n : 'Arus lalu lintas terpantau normal, aman dan terkendali.'];
         }
+        if ($mode === 'wisata') {
+            $kepadatan = SiagaKhususModel::normalizeWisataKepadatan((string)($upd['kepadatan'] ?? 'Normal'));
+            $ket = trim((string)($upd['keterangan'] ?? ($upd['narasi'] ?? '')));
+            if ($ket === '') {
+                $ket = self::defaultWisataKeterangan($kepadatan);
+            }
+            return [
+                'Kepadatan Pengunjung : ' . $kepadatan,
+                'Keterangan : ' . $ket,
+            ];
+        }
         $kapal = is_array($upd['kapal'] ?? null) ? $upd['kapal'] : [];
         if (empty($kapal)) {
             $n = trim((string)($upd['catatan'] ?? ''));
@@ -1064,7 +1104,7 @@ class SiagaKhususComposerService {
                     'id_posko' => $idPosko,
                     'tanggal' => $tanggal,
                     'shift_ke' => 1,
-                    'shift_label' => 'Shift 1',
+                    'shift_label' => (string)($posko['lokasi_default'] ?: $posko['nama_unit_wa'] ?: 'Regu Siaga'),
                     'waktu_mulai' => '08.00',
                     'waktu_selesai' => '16.00',
                     'tempat' => (string)($posko['lokasi_default'] ?: $posko['nama_unit_wa']),
@@ -1151,7 +1191,7 @@ class SiagaKhususComposerService {
                 $synced[$idPosko] = true;
             } elseif ($field === 'update_text') {
                 $mode = (string)($ed['mode'] ?? ($first['update_mode'] ?? $posko['tipe_update'] ?? 'pelabuhan'));
-                if (!in_array($mode, ['bandara', 'pelabuhan', 'terminal'], true)) {
+                if (!in_array($mode, SiagaKhususModel::VALID_UPDATE_MODES, true)) {
                     $mode = 'pelabuhan';
                 }
                 $parsedUpd = SiagaKhususWaParserService::parseUpdateBlock($mode, $value);
@@ -1159,7 +1199,12 @@ class SiagaKhususComposerService {
                 $shifts[0]['update'] = $parsedUpd;
                 SiagaKhususModel::saveLaporan($shifts[0], $userId);
                 for ($i = 1; $i < count($shifts); $i++) {
-                    $shifts[$i]['update'] = $mode === 'bandara' ? [] : ($mode === 'terminal' ? ['narasi' => ''] : ['kapal' => [], 'catatan' => '']);
+                    $shifts[$i]['update'] = match ($mode) {
+                        'bandara' => [],
+                        'terminal' => ['narasi' => ''],
+                        'wisata' => ['kepadatan' => $parsedUpd['kepadatan'] ?? 'Normal', 'keterangan' => ''],
+                        default => ['kapal' => [], 'catatan' => ''],
+                    };
                     SiagaKhususModel::saveLaporan($shifts[$i], $userId);
                 }
                 $syncBack();

@@ -279,8 +279,8 @@
             titleEl.textContent = unitName;
         }
         if (metaEl) {
-            const shiftPart = lap ? `${lap.shift_label || ('Shift ' + (lap.shift_ke || 1))} (${lap.waktu_mulai || '08.00'}–${lap.waktu_selesai || '16.00'})` : '';
-            metaEl.textContent = [shiftPart, BOOT.selectedDate || '', 'Format standar WA siap impor ulang'].filter(Boolean).join(' • ');
+            const reguPart = lap ? `${getLaporanReguLabel(lap)} (${lap.waktu_mulai || '08.00'}–${lap.waktu_selesai || '16.00'})` : '';
+            metaEl.textContent = [reguPart, BOOT.selectedDate || '', 'Format standar WA siap impor ulang'].filter(Boolean).join(' • ');
         }
         if (preEl) preEl.textContent = txt;
         openModal('skModalWaUnit');
@@ -476,7 +476,7 @@
         const extra = items.length > 6 ? `<li class="italic text-slate-500">...dan ${items.length - 6} personil lainnya</li>` : '';
         const ok = await confirmAction(
             items.length === 1 ? `Hapus ${items[0].nama}?` : `Hapus ${items.length} Personil?`,
-            `<div class="text-left text-xs space-y-2"><p>Data akan dihapus dari daftar hadir (dan daftar nama laporan shift pada tanggal ini bila ada). Timeline, alut, potensi &amp; dokumentasi tidak berubah.</p><ul class="list-disc pl-4 space-y-0.5">${previewNames}${extra}</ul></div>`,
+            `<div class="text-left text-xs space-y-2"><p>Data akan dihapus dari daftar hadir (dan daftar nama laporan regu pada tanggal ini bila ada). Timeline, alut, potensi &amp; dokumentasi tidak berubah.</p><ul class="list-disc pl-4 space-y-0.5">${previewNames}${extra}</ul></div>`,
             items.length === 1 ? 'Ya, Hapus' : `Ya, Hapus (${items.length})`
         );
         if (!ok) return;
@@ -762,7 +762,7 @@
         if (elWaTot) elWaTot.textContent = String(sum.total_terjadwal || 0);
         if (elSrc) {
             elSrc.textContent = currentAttendance.source_mode === 'laporan'
-                ? 'Sumber: Laporan Shift'
+                ? 'Sumber: Laporan Regu'
                 : (currentAttendance.source_mode === 'jadwal' ? 'Sumber: Jadwal Piket' : 'Sumber: Kosong');
         }
         if (elAudit) {
@@ -781,7 +781,7 @@
         if (!groups.length) {
             if (unitSel) unitSel.innerHTML = '<option value="ALL">Semua Satuan / Pos (0)</option>';
             box.innerHTML = `<div class="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-slate-500 dark:text-slate-400">
-                Belum ada jadwal atau daftar petugas untuk tanggal <strong>${esc(BOOT.selectedDate)}</strong>. Gunakan <strong>Tambah Personil</strong>, <strong>Jadwal &amp; Regu</strong>, <strong>Smart Analis Jadwal</strong>, atau input laporan shift posko.
+                Belum ada jadwal atau daftar petugas untuk tanggal <strong>${esc(BOOT.selectedDate)}</strong>. Gunakan <strong>Tambah Personil</strong>, <strong>Jadwal &amp; Regu</strong>, <strong>Smart Analis Jadwal</strong>, atau input laporan regu posko.
             </div>`;
             syncBulkDeleteBar();
             return;
@@ -2083,7 +2083,7 @@
                     <div class="text-[10px] text-slate-500">${esc(p.lokasi_default || '')}</div>
                 </td>
                 <td class="px-2.5 py-2 text-center font-bold">#${esc(p.grup_pdf_no)}</td>
-                <td class="px-2.5 py-2 uppercase">${esc(p.tipe_update)}</td>
+                <td class="px-2.5 py-2 uppercase">${esc(formatUpdateModeLabel(p.tipe_update))}</td>
                 <td class="px-2.5 py-2 text-right whitespace-nowrap">
                     <button type="button" class="sk-posko-edit inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-200 dark:bg-slate-700 font-semibold mr-1 cursor-pointer" data-id="${p.id_posko}">${EDIT_SM_SVG}<span>Edit</span></button>
                     <button type="button" class="sk-posko-del inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 font-semibold cursor-pointer" data-id="${p.id_posko}">${TRASH_SM_SVG}<span>Hapus</span></button>
@@ -2156,7 +2156,66 @@
         }
     });
 
-    // --- Modal Laporan Shift & Dynamic Rows ---
+    // --- Helper Mode Wisata & Label Regu ---
+    const WISATA_KEPADATAN_STYLES = {
+        Sepi: 'border-slate-400 bg-slate-200 text-slate-800 dark:border-slate-500 dark:bg-slate-700 dark:text-slate-100',
+        Normal: 'border-emerald-500 bg-emerald-100 text-emerald-800 dark:border-emerald-500/60 dark:bg-emerald-500/20 dark:text-emerald-200',
+        Ramai: 'border-amber-500 bg-amber-100 text-amber-900 dark:border-amber-500/60 dark:bg-amber-500/20 dark:text-amber-200',
+        Padat: 'border-rose-500 bg-rose-100 text-rose-800 dark:border-rose-500/60 dark:bg-rose-500/20 dark:text-rose-200',
+    };
+    const WISATA_INACTIVE_STYLE = 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800';
+
+    function isGenericShiftLabel(s) {
+        const t = String(s || '').trim();
+        return !t || /^shift(?:\s*\d+)?$/i.test(t);
+    }
+
+    function getLaporanReguLabel(lap) {
+        if (!lap) return 'Regu Siaga';
+        const regu = String(lap.personil_regu || '').trim();
+        if (regu) return regu;
+        const sl = String(lap.shift_label || '').trim();
+        if (!isGenericShiftLabel(sl)) return sl;
+        const tempat = String(lap.tempat || '').trim();
+        if (tempat) return tempat;
+        return 'Regu Siaga';
+    }
+
+    function formatUpdateModeLabel(mode) {
+        const m = String(mode || 'pelabuhan').toLowerCase();
+        if (m === 'bandara') return 'Bandara';
+        if (m === 'terminal') return 'Terminal';
+        if (m === 'wisata') return 'Obj. Wisata';
+        return 'Pelabuhan';
+    }
+
+    function normalizeWisataKepadatanClient(raw) {
+        const t = String(raw || '').trim();
+        if (/^sepi$/i.test(t)) return 'Sepi';
+        if (/^normal$/i.test(t)) return 'Normal';
+        if (/^ramai$/i.test(t)) return 'Ramai';
+        if (/^padat$/i.test(t)) return 'Padat';
+        if (/\b(?:padat|membludak|penuh|sangat\s+ramai|crowded)\b/i.test(t)) return 'Padat';
+        if (/\b(?:ramai|meningkat|cukup\s+ramai|banyak)\b/i.test(t)) return 'Ramai';
+        if (/\b(?:sepi|lengang|sedikit|minim|kosong)\b/i.test(t)) return 'Sepi';
+        return 'Normal';
+    }
+
+    function setWisataKepadatan(level) {
+        const norm = normalizeWisataKepadatanClient(level);
+        const hidden = document.getElementById('skWstKepadatan');
+        if (hidden) hidden.value = norm;
+        document.querySelectorAll('[data-wisata-kepadatan]').forEach((btn) => {
+            const active = btn.dataset.wisataKepadatan === norm;
+            btn.setAttribute('aria-checked', active ? 'true' : 'false');
+            btn.className = `sk-wst-level-btn h-9 rounded-lg border text-xs font-bold transition cursor-pointer ${active ? (WISATA_KEPADATAN_STYLES[norm] || WISATA_KEPADATAN_STYLES.Normal) : WISATA_INACTIVE_STYLE}`;
+        });
+    }
+    document.querySelectorAll('[data-wisata-kepadatan]').forEach((btn) => {
+        btn.addEventListener('click', () => setWisataKepadatan(btn.dataset.wisataKepadatan));
+    });
+
+    // --- Modal Laporan Regu & Dynamic Rows ---
     let attachedDok = [];
     let lastParsedKehadiran = [];
 
@@ -2165,9 +2224,11 @@
         const b = document.getElementById('skUpdBandara');
         const p = document.getElementById('skUpdPelabuhan');
         const t = document.getElementById('skUpdTerminal');
+        const w = document.getElementById('skUpdWisata');
         if (b) { b.classList.toggle('hidden', mode !== 'bandara'); b.classList.toggle('grid', mode === 'bandara'); }
         if (p) { p.classList.toggle('hidden', mode !== 'pelabuhan'); }
         if (t) { t.classList.toggle('hidden', mode !== 'terminal'); }
+        if (w) { w.classList.toggle('hidden', mode !== 'wisata'); }
     }
     document.getElementById('skLapUpdateMode')?.addEventListener('change', syncUpdateModeUi);
 
@@ -2242,7 +2303,7 @@
         const box = document.getElementById('skDokAttachedList');
         if (!box) return;
         if (!attachedDok.length) {
-            box.innerHTML = '<p class="text-[11px] italic text-slate-400">Belum ada kolase terlampir pada shift ini.</p>';
+            box.innerHTML = '<p class="text-[11px] italic text-slate-400">Belum ada kolase terlampir pada laporan ini.</p>';
             return;
         }
         const eyeIcon = (window.SkStudioPicker && window.SkStudioPicker.EYE_SVG) || '&#128065;';
@@ -2294,14 +2355,14 @@
             if (!isNewCopy && lap.tanggal) lapTglEl.value = clampToPeriodeDate(lap.tanggal, BOOT.activePeriode);
             else if (lapTglEl.value) lapTglEl.value = clampToPeriodeDate(lapTglEl.value, BOOT.activePeriode);
         }
-        document.getElementById('skLapShiftKe').value = lap.shift_ke || 1;
-        document.getElementById('skLapShiftLabel').value = lap.shift_label || `Shift ${lap.shift_ke || 1}`;
+        document.getElementById('skLapShiftKe').value = lap.shift_ke || 0;
         document.getElementById('skLapMulai').value = lap.waktu_mulai || '08.00';
         document.getElementById('skLapSelesai').value = lap.waktu_selesai || '16.00';
         document.getElementById('skLapRenops').value = lap.renops_status || 'Sesuai';
         document.getElementById('skLapTempat').value = lap.tempat || '';
         document.getElementById('skLapPatroli').value = lap.patroli_keterangan || '';
-        document.getElementById('skLapRegu').value = lap.personil_regu || '';
+        const reguClean = String(lap.personil_regu || '').trim() || (!isGenericShiftLabel(lap.shift_label) ? String(lap.shift_label || '').trim() : '');
+        document.getElementById('skLapRegu').value = reguClean;
         document.getElementById('skLapCuaca').value = lap.cuaca || 'Cerah';
         document.getElementById('skLapPersonilNama').value = (lap.personil_nama || []).join('\n');
         document.getElementById('skLapHasil').value = lap.hasil_kegiatan || '';
@@ -2332,6 +2393,9 @@
         document.getElementById('skBdrCatatan').value = mode === 'bandara' ? (upd.catatan || '') : '';
         document.getElementById('skPlbCatatan').value = mode === 'pelabuhan' ? (upd.catatan || '') : '';
         document.getElementById('skTrmNarasi').value = mode === 'terminal' ? (upd.narasi || '') : '';
+        setWisataKepadatan(mode === 'wisata' ? (upd.kepadatan || 'Normal') : 'Normal');
+        const wstKetEl = document.getElementById('skWstKeterangan');
+        if (wstKetEl) wstKetEl.value = mode === 'wisata' ? (upd.keterangan || '') : '';
         document.getElementById('skKapalList').innerHTML = '';
         if (mode === 'pelabuhan') (upd.kapal || []).forEach((kp) => addKapalRow(kp));
         syncUpdateModeUi();
@@ -2342,9 +2406,7 @@
 
     function openNewShiftModal(poskoId, allowAutoSwitchPosko = false) {
         const p = (BOOT.poskos || []).find((x) => Number(x.id_posko) === Number(poskoId)) || (BOOT.poskos || [])[0];
-        const existingShifts = (BOOT.allLaporan || []).filter((l) => Number(l.id_posko) === Number(p?.id_posko));
-        const nextShift = existingShifts.length + 1;
-        document.getElementById('skModalLaporanTitle').textContent = 'Input Laporan Shift Posko';
+        document.getElementById('skModalLaporanTitle').textContent = 'Input Laporan Regu / Posko';
         document.getElementById('skRawWaText').value = '';
         document.getElementById('skParseFeedback').textContent = '';
         resetButtonVisual(document.getElementById('btnSkRunParse'));
@@ -2356,14 +2418,14 @@
             id_laporan: 0,
             id_posko: p?.id_posko || 0,
             tanggal: BOOT.selectedDate,
-            shift_ke: nextShift,
-            shift_label: `Shift ${nextShift}`,
-            waktu_mulai: nextShift === 1 ? '08.00' : '16.00',
-            waktu_selesai: nextShift === 1 ? '16.00' : '22.00',
+            shift_ke: 0,
+            personil_regu: '',
+            waktu_mulai: '08.00',
+            waktu_selesai: '16.00',
             tempat: p?.lokasi_default || '',
             patroli_keterangan: p?.patroli_default || '',
             update_mode: p?.tipe_update || 'pelabuhan',
-            update: {},
+            update: p?.tipe_update === 'wisata' ? { kepadatan: 'Normal', keterangan: '' } : {},
             timeline: [{ jam: '08.00', uraian: '' }],
             potensi: [{ instansi: 'Basarnas', jumlah: '' }],
             alut: [],
@@ -2419,7 +2481,7 @@
         b.addEventListener('click', () => {
             const lap = (BOOT.allLaporan || []).find((x) => Number(x.id_laporan) === Number(b.dataset.id));
             if (!lap) return;
-            document.getElementById('skModalLaporanTitle').textContent = `Edit ${lap.shift_label || 'Shift'}`;
+            document.getElementById('skModalLaporanTitle').textContent = `Edit Laporan — ${getLaporanReguLabel(lap)}`;
             const chkAllow = document.getElementById('skParseAllowChangePosko');
             if (chkAllow) chkAllow.checked = false;
             applyLaporanToForm(lap, false);
@@ -2428,12 +2490,12 @@
     });
     document.querySelectorAll('.sk-btn-del-shift').forEach((b) => {
         b.addEventListener('click', async () => {
-            if (!(await confirmAction('Hapus Laporan Shift?', 'Apakah Anda yakin ingin menghapus laporan shift ini?', 'Ya, Hapus'))) return;
+            if (!(await confirmAction('Hapus Laporan Regu?', 'Apakah Anda yakin ingin menghapus laporan regu ini?', 'Ya, Hapus'))) return;
             try {
                 await apiFetch(`/siaga-khusus/laporan/${b.dataset.id}`, { method: 'DELETE' });
                 window.location.reload();
             } catch (err) {
-                notify('error', 'Gagal menghapus shift', err.message);
+                notify('error', 'Gagal menghapus laporan', err.message);
             }
         });
     });
@@ -2469,7 +2531,6 @@
             const keepId = document.getElementById('skLapId').value;
             const keepPosko = document.getElementById('skLapPosko').value;
             const keepShift = document.getElementById('skLapShiftKe').value;
-            const keepLabel = document.getElementById('skLapShiftLabel').value;
             const currentLapDate = clampToPeriodeDate(document.getElementById('skLapTanggal').value || BOOT.selectedDate, BOOT.activePeriode);
             const parsedDate = p.tanggal || '';
             const outOfRange = Boolean(res.parsed_date_out_of_range) || (parsedDate !== '' && !isDateWithinPeriode(parsedDate, BOOT.activePeriode));
@@ -2477,8 +2538,7 @@
             applyLaporanToForm(Object.assign({
                 id_posko: allowSwitch ? (p.matched_posko_id || keepPosko) : keepPosko,
                 tanggal: safeDate,
-                shift_ke: Number(keepShift || 1),
-                shift_label: keepLabel,
+                shift_ke: Number(keepShift || 0),
                 raw_wa_import: raw,
             }, p, { tanggal: safeDate }, allowSwitch ? {} : { matched_posko_id: Number(keepPosko), id_posko: Number(keepPosko) }), keepId === '0');
             document.getElementById('skLapId').value = keepId;
@@ -2494,8 +2554,9 @@
             const matchedStr = Number(res.personil_matched_count || 0) > 0 ? `, ${res.personil_matched_count} nama dicocokkan ke jadwal` : '';
             const kapalCount = (p.update_mode === 'pelabuhan' && Array.isArray(p.update?.kapal)) ? p.update.kapal.length : 0;
             const kapalStr = kapalCount > 0 ? `, ${kapalCount} kapal` : '';
+            const wisataStr = (p.update_mode === 'wisata' && p.update?.kepadatan) ? ` (${p.update.kepadatan})` : '';
             const persStr = `, ${(p.personil_nama || []).length} personil`;
-            document.getElementById('skParseFeedback').textContent = `[${srcInfo}] Berhasil diekstrak: ${(p.timeline || []).length} kegiatan, ${(p.potensi || []).length} potensi${persStr}${kapalStr}, ${(p.alut || []).length} alut, mode: ${p.update_mode || '-'}${matchedStr}${noteStr}${rangeWarnStr}`;
+            document.getElementById('skParseFeedback').textContent = `[${srcInfo}] Berhasil diekstrak: ${(p.timeline || []).length} kegiatan, ${(p.potensi || []).length} potensi${persStr}${kapalStr}, ${(p.alut || []).length} alut, mode: ${p.update_mode || '-'}${wisataStr}${matchedStr}${noteStr}${rangeWarnStr}`;
             okParse = true;
             setButtonSuccess(btn, mode === 'ai' ? 'Smart Ekstrak Selesai' : 'Ekstrak Selesai');
         } catch (err) {
@@ -2521,7 +2582,7 @@
                 },
             });
             applyLaporanToForm(res.laporan, true);
-            notify('success', 'Disalin', 'Pola shift kemarin berhasil dimuat (tanpa kolase lama).');
+            notify('success', 'Disalin', 'Pola laporan kemarin berhasil dimuat (tanpa kolase lama).');
         } catch (err) {
             notify('warning', 'Tidak ditemukan', err.message);
         }
@@ -2551,7 +2612,7 @@
             baseUrl: BASE,
             initialItems: BOOT.studioCollages || [],
             attachedPaths: attachedDok.map((d) => d.path),
-            titleSubtitle: 'Pilih kolase gambar untuk dilampirkan ke laporan shift ini',
+            titleSubtitle: 'Pilih kolase gambar untuk dilampirkan ke laporan regu ini',
             onPick: (it) => {
                 const p = String(it.path || '').replace(/^\/+/, '');
                 if (p && !attachedDok.some((d) => String(d.path || '').replace(/^\/+/, '') === p)) {
@@ -2567,7 +2628,7 @@
         });
     });
 
-    // Submit Laporan Shift
+    // Submit Laporan Regu
     document.getElementById('skFormLaporan')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const lapDateVal = document.getElementById('skLapTanggal').value;
@@ -2608,6 +2669,11 @@
             };
         } else if (mode === 'terminal') {
             update = { narasi: document.getElementById('skTrmNarasi').value.trim() };
+        } else if (mode === 'wisata') {
+            update = {
+                kepadatan: document.getElementById('skWstKepadatan')?.value || 'Normal',
+                keterangan: document.getElementById('skWstKeterangan')?.value.trim() || '',
+            };
         } else {
             update = {
                 kapal: Array.from(document.querySelectorAll('.sk-kp-row')).map((r) => ({
@@ -2635,8 +2701,8 @@
                     id_periode: BOOT.activePeriode.id_periode,
                     id_posko: Number(document.getElementById('skLapPosko').value || 0),
                     tanggal: document.getElementById('skLapTanggal').value,
-                    shift_ke: Number(document.getElementById('skLapShiftKe').value || 1),
-                    shift_label: document.getElementById('skLapShiftLabel').value.trim(),
+                    shift_ke: Number(document.getElementById('skLapShiftKe')?.value || 0),
+                    shift_label: '',
                     waktu_mulai: document.getElementById('skLapMulai').value.trim(),
                     waktu_selesai: document.getElementById('skLapSelesai').value.trim(),
                     renops_status: document.getElementById('skLapRenops').value.trim(),
@@ -2659,7 +2725,7 @@
             });
             window.location.href = `${BASE}/siaga_khusus.php?id_periode=${encodeURIComponent(BOOT.activePeriode.id_periode)}&tanggal=${encodeURIComponent(document.getElementById('skLapTanggal').value)}`;
         } catch (err) {
-            notify('error', 'Gagal menyimpan shift', err.message);
+            notify('error', 'Gagal menyimpan laporan', err.message);
             if (btn) btn.disabled = false;
         }
     });
@@ -2718,7 +2784,7 @@
             const pk = poskoById.get(pid) || {};
             const roman = toRomanLocal(pk.urutan_wa || 1);
             const unitName = String(pk.nama_unit_wa || `Posko #${pid}`);
-            const shiftLabel = String(lap.shift_label || `Shift ${lap.shift_ke || 1}`);
+            const shiftLabel = getLaporanReguLabel(lap);
             (lap.dokumentasi || []).forEach((d) => {
                 const rel = String(d.path || '').replace(/^\/+/, '');
                 if (!rel) return;
@@ -2748,11 +2814,14 @@
         const pid = Number(poskoSel.value || 0);
         const shifts = (BOOT.allLaporan || []).filter((l) => Number(l.id_posko) === pid);
         if (shifts.length) {
-            shiftSel.innerHTML = shifts.map((s) =>
-                `<option value="${Number(s.id_laporan)}">${esc(s.shift_label || ('Shift ' + s.shift_ke))} (${esc(s.waktu_mulai || '08.00')}-${esc(s.waktu_selesai || '16.00')})</option>`
-            ).join('');
+            shiftSel.innerHTML = shifts.map((s) => {
+                const lbl = getLaporanReguLabel(s);
+                const tmp = String(s.tempat || '').trim();
+                const full = tmp && tmp.toLowerCase() !== lbl.toLowerCase() ? `${lbl} — ${tmp}` : lbl;
+                return `<option value="${Number(s.id_laporan)}">${esc(full)}</option>`;
+            }).join('');
         } else {
-            shiftSel.innerHTML = '<option value="0">Shift 1 (otomatis)</option>';
+            shiftSel.innerHTML = '<option value="0">Laporan Baru (otomatis)</option>';
         }
         const opt = poskoSel.selectedOptions && poskoSel.selectedOptions[0];
         if (lokInput && opt && !lokInput.dataset.touched) {
@@ -2955,7 +3024,7 @@
                     const res = await Swal.fire({
                         icon: 'warning',
                         title: 'Lepas Dokumentasi Ini?',
-                        text: `Kolase di ${it.unit_name} (${it.shift_label}) akan dilepas dari laporan shift & Bagian D dokumen. Berkas asli di Studio tetap aman.`,
+                        text: `Kolase di ${it.unit_name} (${it.shift_label}) akan dilepas dari laporan regu & Bagian D dokumen. Berkas asli di Studio tetap aman.`,
                         showCancelButton: true,
                         confirmButtonText: 'Ya, Lepas',
                         cancelButtonText: 'Batal',
@@ -2965,7 +3034,7 @@
                     });
                     ok = Boolean(res.isConfirmed);
                 } else {
-                    ok = confirm('Lepas dokumentasi ini dari laporan shift?');
+                    ok = confirm('Lepas dokumentasi ini dari laporan regu?');
                 }
                 if (!ok) return;
                 try {

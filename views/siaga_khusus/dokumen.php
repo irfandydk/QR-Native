@@ -153,12 +153,12 @@ $docStylesRaw = is_array($doc['styles'] ?? null) ? $doc['styles'] : [];
         <?php endif; ?>
     </div>
 
-    <!-- Panel Kelola Dokumentasi Bagian D per Tim / Shift (Layar Saja, Tidak Ikut Cetak) -->
+    <!-- Panel Kelola Dokumentasi Bagian D per Tim / Regu (Layar Saja, Tidak Ikut Cetak) -->
     <section id="skDokBagianDPanel" class="no-print hidden rounded-2xl border border-violet-300/80 dark:border-violet-500/40 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
         <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700/80 bg-violet-50/70 dark:bg-violet-500/10 flex flex-wrap items-center justify-between gap-2">
             <div>
-                <h2 class="text-sm font-bold text-slate-900 dark:text-white">Kelola Dokumentasi Bagian D (Per Tim / Shift)</h2>
-                <p class="text-[11px] text-slate-600 dark:text-slate-400">Unggah kolase baru atau pilih dari Studio Dokumentasi langsung per Tim/Posko &amp; Shift. Perubahan otomatis tersinkron ke laporan shift dan halaman <strong>D. DOKUMENTASI</strong>.</p>
+                <h2 class="text-sm font-bold text-slate-900 dark:text-white">Kelola Dokumentasi Bagian D (Per Tim / Regu)</h2>
+                <p class="text-[11px] text-slate-600 dark:text-slate-400">Unggah kolase baru atau pilih dari Studio Dokumentasi langsung per Tim/Posko &amp; Regu. Perubahan otomatis tersinkron ke laporan regu dan halaman <strong>D. DOKUMENTASI</strong>.</p>
             </div>
             <button type="button" id="btnSkCloseDokPanel" class="px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">Tutup Panel</button>
         </div>

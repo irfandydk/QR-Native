@@ -13,8 +13,70 @@ class SiagaKhususModel {
     public const UPLOAD_REL_DIR = 'uploads/siaga_khusus';
     public const ALLOWED_IMAGE_EXT = ['jpg', 'jpeg', 'png', 'webp'];
     public const MAX_IMAGE_BYTES = 15728640; // 15 MB
+    public const VALID_UPDATE_MODES = ['bandara', 'pelabuhan', 'terminal', 'wisata'];
+    public const WISATA_KEPADATAN_LEVELS = ['Sepi', 'Normal', 'Ramai', 'Padat'];
 
     private static bool $schemaChecked = false;
+
+    public static function normalizeWisataKepadatan(string $raw): string {
+        $trim = trim($raw);
+        foreach (self::WISATA_KEPADATAN_LEVELS as $lvl) {
+            if (strcasecmp($trim, $lvl) === 0) {
+                return $lvl;
+            }
+        }
+        if (preg_match('/\b(?:padat|membludak|penuh|sangat\s+ramai|crowded)\b/iu', $trim)) {
+            return 'Padat';
+        }
+        if (preg_match('/\b(?:ramai|meningkat|cukup\s+ramai|banyak)\b/iu', $trim)) {
+            return 'Ramai';
+        }
+        if (preg_match('/\b(?:sepi|lengang|sedikit|minim|kosong)\b/iu', $trim)) {
+            return 'Sepi';
+        }
+        return 'Normal';
+    }
+
+    public static function isGenericShiftLabel(string $label): bool {
+        $trim = trim($label);
+        return $trim === '' || (bool)preg_match('/^shift(?:\s*\d+)?$/iu', $trim);
+    }
+
+    public static function resolveReguLabel(array $lap): string {
+        $regu = trim((string)($lap['personil_regu'] ?? ''));
+        if ($regu !== '') {
+            return $regu;
+        }
+        $shiftLabel = trim((string)($lap['shift_label'] ?? ''));
+        if (!self::isGenericShiftLabel($shiftLabel)) {
+            return $shiftLabel;
+        }
+        $tempat = trim((string)($lap['tempat'] ?? ''));
+        if ($tempat !== '') {
+            return $tempat;
+        }
+        return 'Regu Siaga';
+    }
+
+    public static function updateModeLabel(string $mode): string {
+        return match (strtolower(trim($mode))) {
+            'bandara' => 'Bandara',
+            'pelabuhan' => 'Pelabuhan',
+            'terminal' => 'Terminal',
+            'wisata' => 'Objek Wisata / Pantai Wisata',
+            default => 'Pelabuhan',
+        };
+    }
+
+    public static function updateModeBadgeLabel(string $mode): string {
+        return match (strtolower(trim($mode))) {
+            'bandara' => 'BANDARA',
+            'pelabuhan' => 'PELABUHAN',
+            'terminal' => 'TERMINAL',
+            'wisata' => 'OBJ. WISATA',
+            default => 'PELABUHAN',
+        };
+    }
 
     public static function ensureSchemaUpdated(bool $force = false): void {
         if (!$force) {
@@ -468,7 +530,7 @@ class SiagaKhususModel {
             throw new InvalidArgumentException('Nama unit WA wajib diisi.');
         }
         $tipe = strtolower(trim((string)($data['tipe_update'] ?? 'pelabuhan')));
-        if (!in_array($tipe, ['bandara', 'pelabuhan', 'terminal'], true)) {
+        if (!in_array($tipe, self::VALID_UPDATE_MODES, true)) {
             $tipe = 'pelabuhan';
         }
         $grupNo = max(1, (int)($data['grup_pdf_no'] ?? 1));
@@ -553,7 +615,6 @@ class SiagaKhususModel {
             $maxStmt->execute([$idPeriode, $idPosko, $tanggal]);
             $shiftKe = ((int)$maxStmt->fetchColumn()) + 1;
         }
-        $shiftLabel = trim((string)($data['shift_label'] ?? "Shift {$shiftKe}"));
         $waktuMulai = trim((string)($data['waktu_mulai'] ?? '08.00'));
         $waktuSelesai = trim((string)($data['waktu_selesai'] ?? '16.00'));
         $tempat = trim((string)($data['tempat'] ?? ''));
@@ -563,10 +624,16 @@ class SiagaKhususModel {
         $hasil = trim((string)($data['hasil_kegiatan'] ?? ''));
         $kesehatan = trim((string)($data['kondisi_kesehatan'] ?? 'Personil PAM dalam keadaan baik dan sehat.'));
         $personilRegu = trim((string)($data['personil_regu'] ?? ''));
+        $rawShiftLabel = trim((string)($data['shift_label'] ?? ''));
+        if (self::isGenericShiftLabel($rawShiftLabel)) {
+            $shiftLabel = $personilRegu !== '' ? $personilRegu : ($tempat !== '' ? $tempat : 'Regu Siaga');
+        } else {
+            $shiftLabel = $rawShiftLabel;
+        }
         $rawWa = isset($data['raw_wa_import']) ? (string)$data['raw_wa_import'] : null;
 
         $updateMode = strtolower(trim((string)($data['update_mode'] ?? 'pelabuhan')));
-        if (!in_array($updateMode, ['bandara', 'pelabuhan', 'terminal'], true)) {
+        if (!in_array($updateMode, self::VALID_UPDATE_MODES, true)) {
             $updateMode = 'pelabuhan';
         }
 
@@ -767,7 +834,7 @@ class SiagaKhususModel {
             if ($cand && (int)$cand['id_periode'] === $idPeriode && (int)$cand['id_posko'] === $idPosko && (string)$cand['tanggal'] === $tanggal) {
                 $laporan = $cand;
             } else {
-                throw new InvalidArgumentException('Laporan shift target tidak cocok dengan periode/posko/tanggal.');
+                throw new InvalidArgumentException('Laporan regu target tidak cocok dengan periode/posko/tanggal.');
             }
         } else {
             $all = self::getLaporanByTanggal($idPeriode, $tanggal);
@@ -781,7 +848,7 @@ class SiagaKhususModel {
 
         if ($laporan === null) {
             if ($op !== 'attach') {
-                throw new InvalidArgumentException('Laporan shift belum tersedia untuk diubah/dihapus dokumentasinya.');
+                throw new InvalidArgumentException('Laporan regu belum tersedia untuk diubah/dihapus dokumentasinya.');
             }
             $newId = self::saveLaporan([
                 'id_laporan' => 0,
@@ -789,7 +856,7 @@ class SiagaKhususModel {
                 'id_posko' => $idPosko,
                 'tanggal' => $tanggal,
                 'shift_ke' => 1,
-                'shift_label' => 'Shift 1',
+                'shift_label' => (string)($posko['lokasi_default'] ?: $posko['nama_unit_wa'] ?: 'Regu Siaga'),
                 'waktu_mulai' => '08.00',
                 'waktu_selesai' => '16.00',
                 'tempat' => (string)($posko['lokasi_default'] ?: $posko['nama_unit_wa']),
@@ -842,7 +909,7 @@ class SiagaKhususModel {
             }
             unset($d);
             if (!$found) {
-                throw new InvalidArgumentException('Lampiran dokumentasi tidak ditemukan pada shift ini.');
+                throw new InvalidArgumentException('Lampiran dokumentasi tidak ditemukan pada laporan ini.');
             }
         } else { // remove (jangan pernah hapus file di disk agar dokumen Studio & versi terbit aman)
             $dok = array_values(array_filter(
@@ -1036,6 +1103,12 @@ class SiagaKhususModel {
         if ($mode === 'terminal') {
             return [
                 'narasi' => trim((string)($raw['narasi'] ?? '')),
+            ];
+        }
+        if ($mode === 'wisata') {
+            return [
+                'kepadatan' => self::normalizeWisataKepadatan((string)($raw['kepadatan'] ?? 'Normal')),
+                'keterangan' => trim((string)($raw['keterangan'] ?? ($raw['narasi'] ?? ($raw['catatan'] ?? '')))),
             ];
         }
         $kapal = [];

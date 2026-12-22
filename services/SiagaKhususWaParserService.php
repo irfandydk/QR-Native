@@ -340,14 +340,21 @@ class SiagaKhususWaParserService {
             }
         }
 
-        // Parse UPDATE adaptif (bandara / pelabuhan / terminal)
+        // Parse UPDATE adaptif (bandara / pelabuhan / wisata / terminal)
         $updateText = implode("\n", $buckets['update']);
+        $wisataHintHaystack = trim($result['tempat'] . "\n" . $updateText);
         if (preg_match('/KEDATANGAN|KEBERANGKATAN|EXTRA\s*FLIGHT|Pesawat/iu', $updateText)) {
             $result['update_mode'] = 'bandara';
             $result['update'] = self::parseUpdateBandara($buckets['update']);
         } elseif (preg_match('/\b(?:KM|KMP|EXPRES|EXPRESS|CANTIKA|BAHARI|PRICILIA|PRISCILIA|BATAM|Kapal|Nama\s*Kapal|Kapal\s+Berangkat|Kapal\s+Tiba|Sandar|PNP|Rute|Naik|Turun)\b/iu', $updateText)) {
             $result['update_mode'] = 'pelabuhan';
             $result['update'] = self::parseUpdatePelabuhan($buckets['update']);
+        } elseif (
+            preg_match('/Kepadatan\s+Pengunjung|Tingkat\s+(?:Kepadatan\s+)?Pengunjung|(?:Pengunjung|Wisatawan)\b[^.\n]*\b(?:sepi|lengang|normal|landai|ramai|padat|membludak)/iu', $updateText)
+            || preg_match('/\b(?:objek\s+wisata|obyek\s+wisata|pantai\s+wisata|pantai|permandian|pulau\s+wisata|taman\s+wisata|air\s+terjun|waterpark|kolam\s+renang|wisata)\b/iu', $wisataHintHaystack)
+        ) {
+            $result['update_mode'] = 'wisata';
+            $result['update'] = self::parseUpdateWisata($buckets['update']);
         } else {
             $result['update_mode'] = 'terminal';
             $narasiLines = array_values(array_filter(array_map(static fn(string $s): string => self::stripLeadingBullet($s), $buckets['update']), static fn(string $s): bool => $s !== ''));
@@ -384,10 +391,43 @@ class SiagaKhususWaParserService {
         if ($mode === 'bandara') {
             return self::parseUpdateBandara($lines);
         }
+        if ($mode === 'wisata') {
+            return self::parseUpdateWisata($lines);
+        }
         if ($mode === 'terminal') {
             return ['narasi' => trim(implode("\n", $lines))];
         }
         return self::parseUpdatePelabuhan($lines);
+    }
+
+    private static function parseUpdateWisata(array $lines): array {
+        $kepadatan = '';
+        $ketLines = [];
+        foreach ($lines as $ln) {
+            $c = self::stripLeadingBullet(str_replace('*', '', $ln));
+            if ($c === '') {
+                continue;
+            }
+            if (preg_match('/^(?:Kepadatan(?:\s+Pengunjung)?|Tingkat\s+(?:Kepadatan\s+)?Pengunjung|Status\s+Pengunjung|Kondisi\s+Pengunjung)\s*[:=]\s*(.+)$/iu', $c, $m)) {
+                $kepadatan = SiagaKhususModel::normalizeWisataKepadatan($m[1]);
+                continue;
+            }
+            if (preg_match('/^(?:Keterangan|Catatan|Situasi|Pemantauan)\s*[:=]\s*(.+)$/iu', $c, $m)) {
+                $val = trim($m[1]);
+                if ($val !== '') {
+                    $ketLines[] = $val;
+                }
+                continue;
+            }
+            $ketLines[] = $c;
+        }
+        if ($kepadatan === '') {
+            $kepadatan = SiagaKhususModel::normalizeWisataKepadatan(implode(' ', $ketLines));
+        }
+        return [
+            'kepadatan' => $kepadatan,
+            'keterangan' => trim(implode("\n", $ketLines)),
+        ];
     }
 
     private static function parseUpdateBandara(array $lines): array {

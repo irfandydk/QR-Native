@@ -426,7 +426,7 @@ $bootstrapPayload = [
                     </div>
                 </div>
                 <div class="skp-num flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    <span><strong class="font-mono text-slate-800 dark:text-slate-200"><?= $totalShiftsCount ?></strong> shift masuk</span>
+                    <span><strong class="font-mono text-slate-800 dark:text-slate-200"><?= $totalShiftsCount ?></strong> laporan masuk</span>
                     <span><strong id="skTopBarHadirCount" class="font-mono text-slate-800 dark:text-slate-200"><?= $attHadirTop ?></strong> personil hadir</span>
                     <span><strong class="font-mono text-slate-800 dark:text-slate-200"><?= $dokCountTotal ?></strong> dokumentasi</span>
                 </div>
@@ -442,7 +442,7 @@ $bootstrapPayload = [
             <nav aria-label="Navigasi area kerja Siaga SAR Khusus" role="tablist" class="skp-tabs border-t border-slate-200/80 dark:border-slate-800 px-2 sm:px-3 flex items-center overflow-x-auto">
                 <button type="button" role="tab" aria-selected="<?= $activeTab === 'laporan' ? 'true' : 'false' ?>" data-tab-btn="laporan" class="sk-tab-btn <?= $activeTab === 'laporan' ? 'is-active' : '' ?>">
                     <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25"/></svg>
-                    <span>Laporan Shift</span>
+                    <span>Laporan Posko</span>
                     <span class="skp-tab-count"><?= $totalShiftsCount ?></span>
                 </button>
                 <button type="button" role="tab" aria-selected="<?= $activeTab === 'wa' ? 'true' : 'false' ?>" data-tab-btn="wa" class="sk-tab-btn <?= $activeTab === 'wa' ? 'is-active' : '' ?>">
@@ -475,7 +475,7 @@ $bootstrapPayload = [
         <!-- AREA KONTEN TERKELOMPOK (1 TAB AKTIF PER WAKTU) -->
         <section class="skp-panel rounded-2xl overflow-hidden">
 
-            <!-- TAB 1: LAPORAN SHIFT (INPUT & KELOLA PER POSKO) -->
+            <!-- TAB 1: LAPORAN POSKO (INPUT & KELOLA PER REGU) -->
             <div data-tab-panel="laporan" class="<?= $activeTab === 'laporan' ? '' : 'hidden' ?> p-4 sm:p-5 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-2.5">
                     <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter status laporan posko">
@@ -491,7 +491,7 @@ $bootstrapPayload = [
                     </div>
                     <button type="button" id="btnSkAddShiftGeneric" class="skp-ghost-btn inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-bold text-orange-600 dark:text-orange-400 cursor-pointer transition">
                         <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m-7-7h14"/></svg>
-                        <span>Input Laporan Shift</span>
+                        <span>Input Laporan Regu</span>
                     </button>
                 </div>
 
@@ -502,6 +502,10 @@ $bootstrapPayload = [
                           $shifts = $laporanByPosko[$pid] ?? [];
                           $hasShift = !empty($shifts);
                           $rom = SiagaKhususComposerService::toRoman((int)$pk['urutan_wa']);
+                          $tipePosko = strtolower((string)($pk['tipe_update'] ?? 'pelabuhan'));
+                          $tipeBadgeClass = $tipePosko === 'wisata'
+                              ? 'bg-teal-50 text-teal-700 border border-teal-200 dark:bg-teal-500/15 dark:text-teal-300 dark:border-teal-500/30'
+                              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300';
                         ?>
                         <article data-posko-card data-posko-has-shift="<?= $hasShift ? '1' : '0' ?>"
                                  class="rounded-xl border <?= $hasShift ? 'border-emerald-300/80 dark:border-emerald-500/35' : 'border-slate-200 dark:border-slate-700/80' ?> bg-white dark:bg-slate-900/80 p-3.5 flex flex-col justify-between gap-3">
@@ -511,7 +515,7 @@ $bootstrapPayload = [
                                         <div class="flex flex-wrap items-center gap-1.5 mb-1">
                                             <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-900 text-white dark:bg-slate-700 text-[10px] font-black font-mono"><?= e($rom) ?></span>
                                             <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300 text-[10px] font-bold">PDF #<?= (int)$pk['grup_pdf_no'] ?></span>
-                                            <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 text-[10px] font-semibold uppercase"><?= e((string)$pk['tipe_update']) ?></span>
+                                            <span class="inline-flex items-center px-1.5 py-0.5 rounded <?= $tipeBadgeClass ?> text-[10px] font-semibold uppercase"><?= e(SiagaKhususModel::updateModeBadgeLabel($tipePosko)) ?></span>
                                         </div>
                                         <h3 class="text-xs sm:text-[13px] font-bold text-slate-900 dark:text-white leading-snug"><?= e((string)$pk['nama_unit_wa']) ?></h3>
                                         <?php if (!empty($pk['lokasi_default'])): ?>
@@ -524,14 +528,36 @@ $bootstrapPayload = [
                                 <?php if ($hasShift): ?>
                                     <div class="rounded-lg border border-slate-200/80 dark:border-slate-700/70 bg-slate-50/80 dark:bg-slate-800/40 divide-y divide-slate-200/80 dark:divide-slate-700/70 overflow-hidden">
                                         <?php foreach ($shifts as $sh): ?>
-                                            <?php $lid = (int)$sh['id_laporan']; ?>
+                                            <?php
+                                              $lid = (int)$sh['id_laporan'];
+                                              $reguDisplay = SiagaKhususModel::resolveReguLabel($sh);
+                                              $shMode = strtolower((string)($sh['update_mode'] ?? 'pelabuhan'));
+                                              $wKep = $shMode === 'wisata' ? SiagaKhususModel::normalizeWisataKepadatan((string)($sh['update']['kepadatan'] ?? 'Normal')) : '';
+                                              $wKepClass = match ($wKep) {
+                                                  'Sepi' => 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200',
+                                                  'Normal' => 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300',
+                                                  'Ramai' => 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300',
+                                                  'Padat' => 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-300',
+                                                  default => '',
+                                              };
+                                              $shTempat = trim((string)($sh['tempat'] ?? ''));
+                                              $metaParts = [];
+                                              if ($shTempat !== '') $metaParts[] = $shTempat;
+                                              $metaParts[] = count($sh['potensi'] ?? []) . ' potensi';
+                                              $metaParts[] = count($sh['alut'] ?? []) . ' alut';
+                                              $metaParts[] = count($sh['dokumentasi'] ?? []) . ' kolase';
+                                            ?>
                                             <div class="px-2.5 py-2 flex items-center justify-between gap-2 text-xs">
                                                 <div class="min-w-0">
-                                                    <div class="font-bold text-slate-800 dark:text-slate-100 truncate">
-                                                        <?= e((string)$sh['shift_label']) ?> &bull; <span class="skp-num font-mono font-semibold text-[11px]"><?= e((string)$sh['waktu_mulai']) ?>&ndash;<?= e((string)$sh['waktu_selesai']) ?></span>
+                                                    <div class="flex flex-wrap items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100">
+                                                        <span class="truncate"><?= e($reguDisplay) ?></span>
+                                                        <span class="skp-num font-mono font-semibold text-[11px] text-slate-500 dark:text-slate-400">&bull; <?= e((string)$sh['waktu_mulai']) ?>&ndash;<?= e((string)$sh['waktu_selesai']) ?></span>
+                                                        <?php if ($wKep !== ''): ?>
+                                                            <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold <?= $wKepClass ?>"><?= e($wKep) ?></span>
+                                                        <?php endif; ?>
                                                     </div>
-                                                    <div class="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
-                                                        <?= count($sh['potensi'] ?? []) ?> potensi &bull; <?= count($sh['alut'] ?? []) ?> alut &bull; <?= count($sh['dokumentasi'] ?? []) ?> kolase
+                                                    <div class="text-[10.5px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                                        <?= e(implode(' • ', $metaParts)) ?>
                                                     </div>
                                                 </div>
                                                 <div class="flex items-center gap-1 shrink-0">
@@ -543,7 +569,7 @@ $bootstrapPayload = [
                                                         <svg class="w-3 h-3 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 7.125L18 8.625"/></svg>
                                                         <span>Edit</span>
                                                     </button>
-                                                    <button type="button" class="sk-btn-del-shift inline-flex items-center justify-center w-7 h-7 rounded-md text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 transition cursor-pointer" data-id="<?= $lid ?>" title="Hapus Shift" aria-label="Hapus shift <?= e((string)$sh['shift_label']) ?>">
+                                                    <button type="button" class="sk-btn-del-shift inline-flex items-center justify-center w-7 h-7 rounded-md text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 transition cursor-pointer" data-id="<?= $lid ?>" title="Hapus Laporan" aria-label="Hapus laporan <?= e($reguDisplay) ?>">
                                                         <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
                                                     </button>
                                                 </div>
@@ -551,13 +577,13 @@ $bootstrapPayload = [
                                         <?php endforeach; ?>
                                     </div>
                                 <?php else: ?>
-                                    <p class="text-[11px] italic text-slate-400 dark:text-slate-500">Belum ada shift masuk untuk tanggal ini.</p>
+                                    <p class="text-[11px] italic text-slate-400 dark:text-slate-500">Belum ada laporan regu untuk tanggal ini.</p>
                                 <?php endif; ?>
                             </div>
 
                             <button type="button" class="sk-btn-add-posko-shift w-full h-8 rounded-lg border border-dashed border-orange-400/70 hover:bg-orange-50 dark:hover:bg-orange-500/10 text-xs font-bold text-orange-600 dark:text-orange-400 transition cursor-pointer inline-flex items-center justify-center gap-1" data-posko-id="<?= $pid ?>">
                                 <svg class="w-3 h-3" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m-7-7h14"/></svg>
-                                <span>Tambah Shift</span>
+                                <span>Tambah Laporan Regu</span>
                             </button>
                         </article>
                     <?php endforeach; ?>
@@ -572,7 +598,7 @@ $bootstrapPayload = [
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <div>
                                 <h2 class="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">WA Gabungan Posko (I&ndash;<?= e(SiagaKhususComposerService::toRoman(max(1, $totalPosko))) ?>)</h2>
-                                <p class="text-[11px] text-slate-500 dark:text-slate-400">Siap salin ke grup pimpinan; otomatis tergabung dari seluruh shift masuk.</p>
+                                <p class="text-[11px] text-slate-500 dark:text-slate-400">Siap salin ke grup pimpinan; otomatis tergabung dari seluruh laporan regu masuk.</p>
                             </div>
                             <button type="button" id="btnSkCopyWaPanel" class="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition cursor-pointer">
                                 <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect width="13" height="13" x="9" y="9" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
@@ -603,10 +629,10 @@ $bootstrapPayload = [
 
                         <div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden">
                             <div class="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50">
-                                <h3 class="text-xs font-bold text-slate-800 dark:text-slate-100">WA per Unit / Shift</h3>
+                                <h3 class="text-xs font-bold text-slate-800 dark:text-slate-100">WA per Unit / Regu</h3>
                             </div>
                             <?php if (empty($allLaporan)): ?>
-                                <p class="px-3.5 py-4 text-xs italic text-slate-400">Belum ada laporan shift masuk hari ini.</p>
+                                <p class="px-3.5 py-4 text-xs italic text-slate-400">Belum ada laporan regu masuk hari ini.</p>
                             <?php else: ?>
                                 <div class="divide-y divide-slate-200 dark:divide-slate-800 max-h-[460px] overflow-y-auto">
                                     <?php foreach ($poskos as $pk): ?>
@@ -617,13 +643,18 @@ $bootstrapPayload = [
                                             $rom = SiagaKhususComposerService::toRoman((int)$pk['urutan_wa']);
                                         ?>
                                         <?php foreach ($shifts as $sh): ?>
+                                            <?php
+                                                $reguWa = SiagaKhususModel::resolveReguLabel($sh);
+                                                $tempatWa = trim((string)($sh['tempat'] ?? ''));
+                                                $subWa = $reguWa . ($tempatWa !== '' && strcasecmp($tempatWa, $reguWa) !== 0 ? ' • ' . $tempatWa : '');
+                                            ?>
                                             <div class="px-3.5 py-2 flex items-center justify-between gap-2 text-xs hover:bg-slate-50 dark:hover:bg-slate-800/50">
                                                 <div class="min-w-0">
                                                     <div class="font-semibold text-slate-800 dark:text-slate-100 truncate">
                                                         <span class="font-mono text-orange-600 dark:text-orange-400 mr-1"><?= e($rom) ?>.</span><?= e((string)$pk['nama_unit_wa']) ?>
                                                     </div>
                                                     <div class="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
-                                                        <?= e((string)$sh['shift_label']) ?> &bull; <?= e((string)$sh['waktu_mulai']) ?>&ndash;<?= e((string)$sh['waktu_selesai']) ?>
+                                                        <?= e($subWa) ?> &bull; <?= e((string)$sh['waktu_mulai']) ?>&ndash;<?= e((string)$sh['waktu_selesai']) ?>
                                                     </div>
                                                 </div>
                                                 <div class="flex items-center gap-1.5 shrink-0">
@@ -755,7 +786,7 @@ $bootstrapPayload = [
                 <div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3 flex flex-col gap-3">
                     <div class="skp-num flex flex-wrap items-center gap-1.5 text-[11px]">
                         <span id="skAttSourceBadge" class="px-2.5 py-1 rounded-lg bg-indigo-100 dark:bg-indigo-500/20 font-bold text-indigo-800 dark:text-indigo-300">
-                            <?= (($dailyAttendance['source_mode'] ?? 'kosong') === 'laporan') ? 'Sumber: Laporan Shift' : 'Sumber: Jadwal Piket' ?>
+                            <?= (($dailyAttendance['source_mode'] ?? 'kosong') === 'laporan') ? 'Sumber: Laporan Regu' : 'Sumber: Jadwal Piket' ?>
                         </span>
                         <span class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200">
                             Tercatat: <span id="skAttTotal"><?= $attTotalTop ?></span>
@@ -965,6 +996,7 @@ $bootstrapPayload = [
                             <option value="bandara">Bandara</option>
                             <option value="pelabuhan" selected>Pelabuhan</option>
                             <option value="terminal">Terminal</option>
+                            <option value="wisata">Objek Wisata / Pantai Wisata</option>
                         </select>
                     </div>
                     <div>
@@ -1001,16 +1033,17 @@ $bootstrapPayload = [
     </div>
 </div>
 
-<!-- MODAL 3: INPUT / EDIT LAPORAN SHIFT + SMART PARSE WA -->
+<!-- MODAL 3: INPUT / EDIT LAPORAN REGU + SMART EKSTRAK WA -->
 <div id="skModalLaporan" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/65 backdrop-blur-sm p-3 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="skModalLaporanTitle">
     <div class="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
         <div class="sticky top-0 z-10 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 px-5 py-3.5 flex items-center justify-between">
-            <h3 id="skModalLaporanTitle" class="text-base font-bold text-slate-900 dark:text-white">Input Laporan Shift Posko</h3>
+            <h3 id="skModalLaporanTitle" class="text-base font-bold text-slate-900 dark:text-white">Input Laporan Regu / Posko</h3>
             <button type="button" data-close-modal="skModalLaporan" class="text-slate-500 hover:text-slate-900 dark:hover:text-white text-xl leading-none cursor-pointer">&times;</button>
         </div>
 
         <form id="skFormLaporan" class="p-5 space-y-5 text-xs">
             <input type="hidden" id="skLapId" value="0">
+            <input type="hidden" id="skLapShiftKe" value="0">
 
             <!-- PANEL SMART PARSE TEKS WA -->
             <div class="rounded-xl border border-amber-400/60 bg-amber-50/70 dark:bg-amber-500/10 p-3.5 space-y-2.5">
@@ -1055,7 +1088,7 @@ $bootstrapPayload = [
                 <div id="skParseFeedback" class="text-[11px] text-amber-800 dark:text-amber-300"></div>
             </div>
 
-            <!-- IDENTITAS SHIFT -->
+            <!-- IDENTITAS LAPORAN -->
             <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div class="sm:col-span-2">
                     <label class="block font-bold mb-1" for="skLapPosko">Posko / Unit *</label>
@@ -1075,12 +1108,8 @@ $bootstrapPayload = [
                     <?php endif; ?>
                 </div>
                 <div>
-                    <label class="block font-bold mb-1" for="skLapShiftKe">Shift Ke</label>
-                    <input type="number" id="skLapShiftKe" min="1" value="1" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">
-                </div>
-                <div>
-                    <label class="block font-bold mb-1" for="skLapShiftLabel">Label Shift</label>
-                    <input type="text" id="skLapShiftLabel" placeholder="Shift 1 / Pagi" value="Shift 1" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">
+                    <label class="block font-bold mb-1" for="skLapRegu">Regu / Tim</label>
+                    <input type="text" id="skLapRegu" placeholder="ALFA / BRAVO / Tim Rescue" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">
                 </div>
                 <div>
                     <label class="block font-bold mb-1" for="skLapMulai">Jam Mulai</label>
@@ -1094,13 +1123,17 @@ $bootstrapPayload = [
                     <label class="block font-bold mb-1" for="skLapRenops">Status Renops</label>
                     <input type="text" id="skLapRenops" value="Sesuai" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">
                 </div>
+                <div>
+                    <label class="block font-bold mb-1" for="skLapCuaca">Cuaca</label>
+                    <input type="text" id="skLapCuaca" value="Cerah" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">
+                </div>
                 <div class="sm:col-span-2">
                     <label class="block font-bold mb-1" for="skLapTempat">Tempat / Lokasi Posko</label>
                     <input type="text" id="skLapTempat" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">
                 </div>
                 <div class="sm:col-span-2">
                     <label class="block font-bold mb-1" for="skLapPatroli">Keterangan Patroli (Tabel A)</label>
-                    <input type="text" id="skLapPatroli" placeholder="Patroli Ke Pelabuhan..." class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">
+                    <input type="text" id="skLapPatroli" placeholder="Patroli Ke Pelabuhan / Pantai Wisata..." class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">
                 </div>
             </div>
 
@@ -1122,25 +1155,15 @@ $bootstrapPayload = [
                 <div id="skPotensiList" class="space-y-1.5"></div>
             </div>
 
-            <!-- REGU & PERSONIL -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-slate-200 dark:border-slate-700 pt-3">
-                <div>
-                    <label class="block font-bold mb-1" for="skLapRegu">Regu / Tim</label>
-                    <input type="text" id="skLapRegu" placeholder="Regu A / Tim Rescue" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">
+            <!-- PERSONIL -->
+            <div class="border-t border-slate-200 dark:border-slate-700 pt-3">
+                <div class="flex items-center justify-between mb-1">
+                    <label class="block font-bold" for="skLapPersonilNama">Daftar Nama Personil (1 nama per baris)</label>
+                    <button type="button" id="btnSkLoadRosterToday" class="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer">
+                        Muat Petugas Terjadwal Hari Ini
+                    </button>
                 </div>
-                <div>
-                    <label class="block font-bold mb-1" for="skLapCuaca">Cuaca</label>
-                    <input type="text" id="skLapCuaca" value="Cerah" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">
-                </div>
-                <div class="sm:col-span-2">
-                    <div class="flex items-center justify-between mb-1">
-                        <label class="block font-bold" for="skLapPersonilNama">Daftar Nama Personil (1 nama per baris)</label>
-                        <button type="button" id="btnSkLoadRosterToday" class="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer">
-                            Muat Petugas Terjadwal Hari Ini
-                        </button>
-                    </div>
-                    <textarea id="skLapPersonilNama" rows="3" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 p-2.5"></textarea>
-                </div>
+                <textarea id="skLapPersonilNama" rows="3" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 p-2.5"></textarea>
             </div>
 
             <!-- UPDATE ADAPTIF -->
@@ -1151,6 +1174,7 @@ $bootstrapPayload = [
                         <option value="bandara">Bandara (Pesawat/Penumpang)</option>
                         <option value="pelabuhan">Pelabuhan (Daftar Kapal)</option>
                         <option value="terminal">Terminal (Narasi)</option>
+                        <option value="wisata">Objek Wisata / Pantai Wisata (Kepadatan)</option>
                     </select>
                 </div>
 
@@ -1182,6 +1206,27 @@ $bootstrapPayload = [
                 <div id="skUpdTerminal" class="hidden rounded-xl bg-slate-50 dark:bg-slate-800/50 p-3">
                     <label for="skTrmNarasi" class="block font-semibold mb-1">Narasi Situasi Terminal / Darat</label>
                     <textarea id="skTrmNarasi" rows="3" placeholder="Arus lalu lintas terpantau normal, aman dan terkendali." class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 p-2.5"></textarea>
+                </div>
+
+                <!-- Mode Objek Wisata / Pantai Wisata -->
+                <div id="skUpdWisata" class="hidden space-y-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 p-3">
+                    <div>
+                        <span class="block font-semibold mb-1.5">Tingkat Kepadatan Pengunjung</span>
+                        <input type="hidden" id="skWstKepadatan" value="Normal">
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" role="radiogroup" aria-label="Tingkat kepadatan pengunjung">
+                            <?php foreach (SiagaKhususModel::WISATA_KEPADATAN_LEVELS as $lvl): ?>
+                                <button type="button" data-wisata-kepadatan="<?= e($lvl) ?>" role="radio" aria-checked="<?= $lvl === 'Normal' ? 'true' : 'false' ?>"
+                                        class="sk-wst-level-btn h-9 rounded-lg border text-xs font-bold transition cursor-pointer">
+                                    <?= e($lvl) ?>
+                                </button>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+                    <div>
+                        <label for="skWstKeterangan" class="block font-semibold mb-1">Keterangan Pemantauan (Opsional)</label>
+                        <textarea id="skWstKeterangan" rows="2" placeholder="Aktivitas pengunjung terpantau aman, imbauan keselamatan dilakukan secara berkala, situasi aman dan terkendali." class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 p-2.5"></textarea>
+                        <p class="mt-1 text-[10.5px] text-slate-500 dark:text-slate-400">Kosongkan untuk memakai keterangan standar otomatis sesuai tingkat kepadatan.</p>
+                    </div>
                 </div>
             </div>
 
@@ -1225,7 +1270,7 @@ $bootstrapPayload = [
 
             <div class="sticky bottom-0 bg-white dark:bg-slate-900 pt-3 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2">
                 <button type="button" data-close-modal="skModalLaporan" class="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-600 font-semibold cursor-pointer">Batal</button>
-                <button type="submit" id="btnSkSaveLaporan" class="px-5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold cursor-pointer">Simpan Laporan Shift</button>
+                <button type="submit" id="btnSkSaveLaporan" class="px-5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold cursor-pointer">Simpan Laporan</button>
             </div>
         </form>
     </div>
@@ -1293,7 +1338,7 @@ $bootstrapPayload = [
     </div>
 </div>
 
-<!-- MODAL 6B: PRATINJAU LAPORAN WA PER UNIT / SHIFT -->
+<!-- MODAL 6B: PRATINJAU LAPORAN WA PER UNIT / REGU -->
 <div id="skModalWaUnit" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="skModalWaUnitTitle">
     <div class="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
         <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">

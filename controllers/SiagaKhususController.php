@@ -106,7 +106,7 @@ class SiagaKhususController extends BaseController {
             'title' => 'Siaga SAR Khusus',
             'route' => 'siaga_khusus',
             'navbarTitle' => 'Siaga SAR Khusus',
-            'navbarSubtitle' => 'Laporan Shift Posko, Smart Parse WA, WA Gabungan & Dokumen Resmi PDF/QR',
+            'navbarSubtitle' => 'Laporan Regu Posko, Smart Ekstrak WA, WA Gabungan & Dokumen Resmi PDF/QR',
             'pageScripts' => ['pages/siaga_khusus_studio_picker.js', 'pages/siaga_khusus.js'],
         ]);
     }

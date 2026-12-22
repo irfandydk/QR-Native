@@ -950,7 +950,7 @@ INSTRUCTION;
             . "1. matched_posko_id WAJIB dipilih berdasarkan NAMA UNIT PELAPOR di header/judul/Tempat, "
             . "JANGAN PERNAH salah memilih posko karena kota tujuan kapal/pesawat (misal laporan KN. SAR Pacitan berisi 'Tujuan: Raha-Bau' tetap milik KN. SAR Pacitan!).\n"
             . "2. Jika locked_posko_id diberikan (>0), gunakan tepat nilai itu untuk matched_posko_id.\n"
-            . "3. update_mode salah satu dari: bandara, pelabuhan, terminal.\n"
+            . "3. update_mode salah satu dari: bandara, pelabuhan, terminal, wisata. Untuk objek wisata/pantai/permandian atau pemantauan kepadatan pengunjung/wisatawan tanpa manifest pesawat/kapal, gunakan update_mode: \"wisata\", update.kepadatan tepat salah satu dari \"Sepi\", \"Normal\", \"Ramai\", \"Padat\", dan update.keterangan berupa keterangan pemantauan umum (tanpa mengarang jam/waktu).\n"
             . "4. Deteksi status kehadiran pada nama personil seperti (sakit), (cuti), (izin), (dl) ke field personil_kehadiran dengan status HURUF BESAR: HADIR, SAKIT, CUTI, IZIN, DINAS_LUAR, TIDAK_HADIR.\n"
             . "5. Blok UPDATE pelabuhan multi-baris ('Kapal Berangkat :', 'Kapal Tiba :', 'Nama Kapal:', 'PNP naik : 129 Orang', 'Rute : Amolengo - Labuan') WAJIB diekstrak ke update.kapal[] dengan status 'Berangkat' atau 'Tiba' dan angka bersih tanpa kata 'Orang'.\n"
             . "6. Nama regu kadang berada di baris bawah 'Jumlah Tim :' (misal 'CHARLIE, DELTA, ECHO :') — ekstrak ke personil_regu.\n"
@@ -961,7 +961,7 @@ INSTRUCTION;
             . '{"matched_posko_id":int|null,"tanggal":"YYYY-MM-DD"|null,"tempat":"","waktu_mulai":"08.00","waktu_selesai":"16.00",'
             . '"timeline":[{"jam":"08.00","uraian":""}],"potensi":[{"instansi":"","jumlah":0}],'
             . '"personil_regu":"","personil_nama":[""],"personil_kehadiran":[{"nama":"","status":"HADIR","keterangan":""}],'
-            . '"update_mode":"pelabuhan","update":{"kedatangan_pesawat":"","kedatangan_penumpang":"","keberangkatan_pesawat":"","keberangkatan_penumpang":"","extra_pesawat":"","extra_penumpang":"","narasi":"","kapal":[{"nama":"","status":"Berangkat","jam":"","rute":"","naik":"","turun":"","lanjut":"","kendaraan":""}],"catatan":""},'
+            . '"update_mode":"pelabuhan","update":{"kedatangan_pesawat":"","kedatangan_penumpang":"","keberangkatan_pesawat":"","keberangkatan_penumpang":"","extra_pesawat":"","extra_penumpang":"","narasi":"","kepadatan":"","keterangan":"","kapal":[{"nama":"","status":"Berangkat","jam":"","rute":"","naik":"","turun":"","lanjut":"","kendaraan":""}],"catatan":""},'
             . '"alut":[{"nama":"","jumlah":1,"satuan":"Unit"}],"cuaca":"Cerah","hasil_kegiatan":"","kondisi_kesehatan":"Personil PAM dalam keadaan baik dan sehat."}';
 
         $rosterHintsClean = array_values(array_unique(array_filter(array_map(
@@ -1061,7 +1061,7 @@ INSTRUCTION;
             $merged['matched_posko_id'] = $lockedPoskoId;
         }
         $aiMode = (string)($aiFiltered['update_mode'] ?? '');
-        $merged['update_mode'] = in_array($aiMode, ['bandara', 'pelabuhan', 'terminal'], true)
+        $merged['update_mode'] = in_array($aiMode, SiagaKhususModel::VALID_UPDATE_MODES, true)
             ? $aiMode
             : ($regexParsed['update_mode'] ?? 'pelabuhan');
         $aiUpdate = is_array($aiFiltered['update'] ?? null) ? $aiFiltered['update'] : null;
@@ -1074,6 +1074,15 @@ INSTRUCTION;
                 } else {
                     $merged['update'] = $aiUpdate;
                 }
+            } elseif ($merged['update_mode'] === 'wisata') {
+                $aiKepRaw = trim((string)($aiUpdate['kepadatan'] ?? ''));
+                $rxKepRaw = trim((string)($regexParsed['update']['kepadatan'] ?? ''));
+                $aiKet = trim((string)($aiUpdate['keterangan'] ?? ($aiUpdate['narasi'] ?? '')));
+                $rxKet = trim((string)($regexParsed['update']['keterangan'] ?? ''));
+                $merged['update'] = [
+                    'kepadatan' => SiagaKhususModel::normalizeWisataKepadatan($aiKepRaw !== '' ? $aiKepRaw : ($rxKepRaw !== '' ? $rxKepRaw : 'Normal')),
+                    'keterangan' => $aiKet !== '' ? $aiKet : $rxKet,
+                ];
             } elseif ($merged['update_mode'] === 'terminal') {
                 $aiNarasi = trim((string)($aiUpdate['narasi'] ?? ''));
                 $rxNarasi = trim((string)($regexParsed['update']['narasi'] ?? ''));
@@ -1084,12 +1093,18 @@ INSTRUCTION;
         } else {
             $merged['update'] = $regexParsed['update'];
         }
-        // Pastikan bila regex sudah mendeteksi kapal pelabuhan sementara AI mengembalikan mode terminal kosong, pakai hasil regex
+        // Pastikan bila regex sudah mendeteksi kapal pelabuhan atau objek wisata sementara AI mengembalikan mode terminal kosong, pakai hasil regex
         if ($merged['update_mode'] === 'terminal'
             && trim((string)($merged['update']['narasi'] ?? '')) === ''
             && ($regexParsed['update_mode'] ?? '') === 'pelabuhan'
             && !empty($regexParsed['update']['kapal'])) {
             $merged['update_mode'] = 'pelabuhan';
+            $merged['update'] = $regexParsed['update'];
+        }
+        if ($merged['update_mode'] === 'terminal'
+            && trim((string)($merged['update']['narasi'] ?? '')) === ''
+            && ($regexParsed['update_mode'] ?? '') === 'wisata') {
+            $merged['update_mode'] = 'wisata';
             $merged['update'] = $regexParsed['update'];
         }
 

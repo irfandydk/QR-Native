@@ -50,7 +50,7 @@ if (!defined('APP_NAME')) {
         <div class="pt-2.5 border-t border-slate-200/80 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div class="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-700" role="tablist" aria-label="Mode tampilan Jadwal dan Regu">
                 <button type="button" role="tab" aria-selected="true" data-jadwal-sub="monitoring" class="sk-jad-sub-btn px-3 py-1.5 rounded-lg font-bold bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm cursor-pointer transition">
-                    Monitoring Shift &amp; Personil
+                    Monitoring Regu &amp; Personil
                 </button>
                 <button type="button" role="tab" aria-selected="false" data-jadwal-sub="matriks" class="sk-jad-sub-btn px-3 py-1.5 rounded-lg font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer transition">
                     Matriks Jadwal
@@ -153,7 +153,7 @@ if (!defined('APP_NAME')) {
                     </select>
                 </div>
                 <div>
-                    <label for="skReguNama" class="block font-bold mb-1">Nama Regu / Shift *</label>
+                    <label for="skReguNama" class="block font-bold mb-1">Nama Regu / Tim *</label>
                     <input type="text" id="skReguNama" required placeholder="ALFA" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1.5">
                 </div>
                 <div class="sm:col-span-2">
@@ -165,7 +165,7 @@ if (!defined('APP_NAME')) {
                     <input type="text" id="skReguSub" placeholder="KPP Kendari / RB. 307 / KN. SAR Pacitan" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1.5">
                 </div>
                 <div class="sm:col-span-2">
-                    <label for="skReguPosko" class="block font-bold mb-1">Tautkan ke Posko (Auto-fill Shift)</label>
+                    <label for="skReguPosko" class="block font-bold mb-1">Tautkan ke Posko (Auto-fill Laporan)</label>
                     <select id="skReguPosko" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1.5">
                         <option value="">-- Tanpa Tautan Posko --</option>
                         <?php foreach ($poskos as $pk): ?>

@@ -1387,7 +1387,8 @@ class SiagaKhususJadwalService {
                 $gNo = (int)$meta['grup_no'];
                 $gNama = (string)$meta['grup_nama'];
                 $subSatuan = (string)$meta['sub_satuan'];
-                $reguLabel = trim((string)($lap['personil_regu'] ?: ($lap['shift_label'] ?: '')));
+                $rawShiftLabel = trim((string)($lap['shift_label'] ?? ''));
+                $reguLabel = trim((string)($lap['personil_regu'] ?: (!SiagaKhususModel::isGenericShiftLabel($rawShiftLabel) ? $rawShiftLabel : '')));
                 $lokasi = trim((string)($lap['tempat'] ?? ''));
 
                 $ensureGroup($gNo, $gNama);
@@ -1764,7 +1765,7 @@ class SiagaKhususJadwalService {
             $subSatuanItem = $groupMetaByNo[$gNo]['sub_satuan'] ?? '';
             $lokasiTugasItem = '';
             $jStat = !empty($scheduledToday) ? ($stOv !== 'HADIR' ? 'SESUAI_JADWAL' : 'PENGGANTI') : 'TANPA_JADWAL';
-            $jNote = !empty($scheduledToday) ? ($stOv !== 'HADIR' ? 'Tercatat berhalangan' : 'Tambahan di luar laporan shift') : '';
+            $jNote = !empty($scheduledToday) ? ($stOv !== 'HADIR' ? 'Tercatat berhalangan' : 'Tambahan di luar laporan regu') : '';
 
             if ($matchedCand !== null) {
                 $rc = $matchedCand;
@@ -1887,7 +1888,7 @@ class SiagaKhususJadwalService {
                 }
 
                 $checkStatus = 'BELUM_TERCATAT';
-                $actualNote = 'Belum tercatat di laporan shift';
+                $actualNote = 'Belum tercatat di laporan regu';
                 if ($matchedActual !== null) {
                     if ($matchedActual['status'] !== 'HADIR') {
                         $checkStatus = 'BERHALANGAN';
@@ -1895,7 +1896,7 @@ class SiagaKhususJadwalService {
                         $actualNote = $matchedActual['status'] . ($ket !== '' ? " ({$ket})" : '');
                     } elseif ((int)$matchedActual['grup_hadir_no'] === $spGrup) {
                         $checkStatus = 'SESUAI';
-                        $actualNote = 'Hadir (' . ($matchedActual['nama_regu'] ?: ($matchedActual['lokasi_tugas'] ?: 'laporan shift')) . ')';
+                        $actualNote = 'Hadir (' . ($matchedActual['nama_regu'] ?: ($matchedActual['lokasi_tugas'] ?: 'laporan regu')) . ')';
                     } else {
                         $checkStatus = 'LINTAS_SATUAN';
                         $actualNote = 'Bertugas di ' . $matchedActual['grup_hadir_nama'];
@@ -2601,7 +2602,8 @@ class SiagaKhususJadwalService {
                 }
                 $pid = (int)($lr['id_posko'] ?? 0);
                 $gNoLap = $poskoGrupMap[$pid] ?? (10 + $pid);
-                $reguHintLap = trim((string)($lr['personil_regu'] ?: ($lr['shift_label'] ?: '')));
+                $rawShiftLap = trim((string)($lr['shift_label'] ?? ''));
+                $reguHintLap = trim((string)($lr['personil_regu'] ?: (!SiagaKhususModel::isGenericShiftLabel($rawShiftLap) ? $rawShiftLap : '')));
                 $nextList = [];
                 $removedHere = 0;
                 foreach ($origList as $rawNm) {
@@ -3023,7 +3025,8 @@ class SiagaKhususJadwalService {
                 if (empty($rawList)) continue;
                 $pid = (int)($lr['id_posko'] ?? 0);
                 $gNoLap = $poskoGrupMap[$pid] ?? 1;
-                $reguHint = trim((string)($lr['personil_regu'] ?: ($lr['shift_label'] ?: '')));
+                $rawShiftHint = trim((string)($lr['shift_label'] ?? ''));
+                $reguHint = trim((string)($lr['personil_regu'] ?: (!SiagaKhususModel::isGenericShiftLabel($rawShiftHint) ? $rawShiftHint : '')));
                 $newList = [];
                 $lapChanged = false;
                 $lapUnmatched = [];
@@ -3046,7 +3049,7 @@ class SiagaKhususJadwalService {
                         if (trim((string)$rawNm) !== $rebuilt) {
                             $lapChanged = true;
                             $matchedCount++;
-                            $changes[] = "Laporan Shift: \"{$rawNm}\" → \"{$rebuilt}\"";
+                            $changes[] = "Laporan Regu: \"{$rawNm}\" → \"{$rebuilt}\"";
                         }
                         $newList[$idxRaw] = $rebuilt;
                     } else {
@@ -3077,7 +3080,7 @@ class SiagaKhususJadwalService {
                                     $newList[$u['idx']] = $rebuilt;
                                     $lapChanged = true;
                                     $matchedCount++;
-                                    $changes[] = "Laporan Shift (AI): \"{$u['raw']}\" → \"{$rebuilt}\"";
+                                    $changes[] = "Laporan Regu (AI): \"{$u['raw']}\" → \"{$rebuilt}\"";
                                 }
                             }
                         }

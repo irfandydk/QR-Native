@@ -46,7 +46,7 @@ $studioCreateUrl = BASE_URL . '/dokumentasi.php?' . http_build_query($studioCrea
                     </span>
                 </div>
                 <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Unggah kolase manual, pilih dari Studio Foto, atau buat kolase gabungan baru. Seluruh item otomatis tersinkron ke laporan shift dan bagian <strong>D. DOKUMENTASI</strong> PDF/QR.
+                    Unggah kolase manual, pilih dari Studio Foto, atau buat kolase gabungan baru. Seluruh item otomatis tersinkron ke laporan regu dan bagian <strong>D. DOKUMENTASI</strong> PDF/QR.
                 </p>
             </div>
             <a id="btnSkDokTabCreateStudio"
@@ -74,9 +74,9 @@ $studioCreateUrl = BASE_URL . '/dokumentasi.php?' . http_build_query($studioCrea
                 </select>
             </div>
             <div class="lg:col-span-2">
-                <label for="skDokTabShiftSelect" class="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">Shift Target</label>
+                <label for="skDokTabShiftSelect" class="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">Regu / Laporan Target</label>
                 <select id="skDokTabShiftSelect" class="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    <option value="0">Shift 1 (otomatis)</option>
+                    <option value="0">Laporan Baru (otomatis)</option>
                 </select>
             </div>
             <div class="lg:col-span-3">

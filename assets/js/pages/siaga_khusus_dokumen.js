@@ -929,9 +929,25 @@
         });
     });
 
-    // --- Panel Kelola Dokumentasi Bagian D (Per Tim / Shift) ---
+    // --- Panel Kelola Dokumentasi Bagian D (Per Tim / Regu) ---
     const dokPanel = document.getElementById('skDokBagianDPanel');
     const dokPanelContainer = document.getElementById('skDokPerTimList');
+
+    function isGenericShiftLabel(s) {
+        const t = String(s || '').trim();
+        return !t || /^shift(?:\s*\d+)?$/i.test(t);
+    }
+
+    function getLaporanReguLabel(lap) {
+        if (!lap) return 'Regu Siaga';
+        const regu = String(lap.personil_regu || '').trim();
+        if (regu) return regu;
+        const sl = String(lap.shift_label || '').trim();
+        if (!isGenericShiftLabel(sl)) return sl;
+        const tempat = String(lap.tempat || '').trim();
+        if (tempat) return tempat;
+        return 'Regu Siaga';
+    }
 
     function renderPerTimDokPanel() {
         if (!dokPanelContainer) return;
@@ -948,15 +964,20 @@
             const pid = Number(pk.id_posko);
             const shifts = allLap.filter((l) => Number(l.id_posko) === pid);
             const shiftOptions = shifts.length
-                ? shifts.map((s) => `<option value="${s.id_laporan}">${esc(s.shift_label || ('Shift ' + s.shift_ke))} (${esc(s.waktu_mulai || '08.00')}-${esc(s.waktu_selesai || '16.00')})</option>`).join('')
-                : `<option value="0">Shift 1 (otomatis dibuat)</option>`;
+                ? shifts.map((s) => {
+                    const lbl = getLaporanReguLabel(s);
+                    const tmp = String(s.tempat || '').trim();
+                    const full = tmp && tmp.toLowerCase() !== lbl.toLowerCase() ? `${lbl} — ${tmp}` : lbl;
+                    return `<option value="${s.id_laporan}">${esc(full)}</option>`;
+                }).join('')
+                : `<option value="0">Laporan Baru (otomatis dibuat)</option>`;
 
             const attachedRows = [];
             shifts.forEach((s) => {
                 (s.dokumentasi || []).forEach((d, idx) => {
                     attachedRows.push({
                         id_laporan: s.id_laporan,
-                        shift_label: s.shift_label || ('Shift ' + s.shift_ke),
+                        shift_label: getLaporanReguLabel(s),
                         path: String(d.path || ''),
                         lokasi: String(d.lokasi || ''),
                         judul: String(d.judul || ''),
@@ -989,7 +1010,7 @@
                         <div class="text-[10px] text-slate-500 dark:text-slate-400">PDF #${esc(pk.grup_pdf_no)} &bull; ${esc(pk.lokasi_default || '-')}</div>
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
-                        <select class="sk-dok-shift-sel rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold" data-posko-id="${pid}" aria-label="Pilih shift ${esc(pk.nama_unit_wa)}">
+                        <select class="sk-dok-shift-sel rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold" data-posko-id="${pid}" aria-label="Pilih regu laporan ${esc(pk.nama_unit_wa)}">
                             ${shiftOptions}
                         </select>
                         <label class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold cursor-pointer">
@@ -1117,12 +1138,12 @@
                 const row = btn.closest('[data-dok-row-path]');
                 if (!row) return;
                 const ok = typeof window.confirmAction === 'function'
-                    ? await window.confirmAction('Lepas Dokumentasi?', 'Lepas dokumentasi ini dari dokumen & laporan shift? Berkas asli di Studio tetap aman.', 'Ya, Lepas', true)
+                    ? await window.confirmAction('Lepas Dokumentasi?', 'Lepas dokumentasi ini dari dokumen & laporan regu? Berkas asli di Studio tetap aman.', 'Ya, Lepas', true)
                     : (typeof Swal !== 'undefined'
                         ? Boolean((await Swal.fire({
                             icon: 'warning',
                             title: 'Lepas Dokumentasi?',
-                            text: 'Lepas dokumentasi ini dari dokumen & laporan shift? Berkas asli di Studio tetap aman.',
+                            text: 'Lepas dokumentasi ini dari dokumen & laporan regu? Berkas asli di Studio tetap aman.',
                             showCancelButton: true,
                             confirmButtonText: 'Ya, Lepas',
                             cancelButtonText: 'Batal',
