@@ -2357,7 +2357,7 @@ TXT;
         && $okLapStart > 0 && $okLapEnd > 0
         && $labelStart1214 === 'H-2' && $labelEnd1214 === 'H+2'
         && str_contains($skIndex1214, 'id="skDateInput" value="<?= e($selectedDate) ?>" min="<?= e($periodeMinDate) ?>" max="<?= e($periodeMaxDate) ?>"')
-        && str_contains($skIndex1214, 'id="skLapTanggal" required value="<?= e($selectedDate) ?>" min="<?= e($periodeMinDate) ?>" max="<?= e($periodeMaxDate) ?>"')
+        && str_contains($skIndex1214, 'id="skLapTanggal" required value="<?= e($selectedDate) ?>" min="<?= e($lapMinDate) ?>" max="<?= e($periodeMaxDate) ?>"')
         && str_contains($skIndex1214, '$canPrevDate')
         && str_contains($skIndex1214, '$canNextDate')
         && str_contains($skJs1214, 'function isDateWithinPeriode(')
@@ -2656,6 +2656,211 @@ TXT;
         && str_contains($skJs16, 'function setWisataKepadatan(')
         && str_contains($skDokJs16, 'Laporan Baru (otomatis dibuat)'),
         'V12 #16: Kategori Objek Wisata/Pantai Wisata (4 tingkat kepadatan, keterangan umum tanpa waktu, agregasi, parser Regex/AI, edit inline 2-arah) & pembersihan label Shift -> Regu'
+    );
+
+    // === V12 #17: Pembatasan Akses Operator (Non-Admin) pada Siaga SAR Khusus ===
+    require_once ROOT_DIR . '/api/controllers/BaseApiController.php';
+    require_once ROOT_DIR . '/api/controllers/SiagaKhususApiController.php';
+
+    $today17 = SiagaKhususModel::todayDate();
+    $yesterday17 = date('Y-m-d', strtotime($today17 . ' -1 day'));
+    $tomorrow17 = date('Y-m-d', strtotime($today17 . ' +1 day'));
+
+    // 17a. Helper kebijakan & checkMutationRestriction (pure unit checks)
+    $allDailyActions17 = [
+        'save_laporan', 'delete_laporan', 'save_draft', 'publish_dokumen',
+        'manage_dokumentasi', 'save_kehadiran', 'reconcile_kehadiran',
+        'add_kehadiran', 'delete_kehadiran',
+    ];
+    $dailyBlocksOk = true;
+    foreach ($allDailyActions17 as $act17) {
+        if (SiagaKhususApiController::checkMutationRestriction($act17, ['tanggal' => $yesterday17], false, $today17) === null) {
+            $dailyBlocksOk = false;
+        }
+        if (SiagaKhususApiController::checkMutationRestriction($act17, ['tanggal' => $today17], false, $today17) !== null) {
+            $dailyBlocksOk = false;
+        }
+        if (SiagaKhususApiController::checkMutationRestriction($act17, ['tanggal' => $tomorrow17], false, $today17) !== null) {
+            $dailyBlocksOk = false;
+        }
+        if (SiagaKhususApiController::checkMutationRestriction($act17, ['tanggal' => $yesterday17], true, $today17) !== null) {
+            $dailyBlocksOk = false;
+        }
+    }
+    $moveFromPastBlocked = SiagaKhususApiController::checkMutationRestriction(
+        'save_laporan',
+        ['existing_tanggal' => $yesterday17, 'tanggal' => $today17],
+        false,
+        $today17
+    ) !== null;
+    $moveToPastBlocked = SiagaKhususApiController::checkMutationRestriction(
+        'save_laporan',
+        ['existing_tanggal' => $today17, 'tanggal' => $yesterday17],
+        false,
+        $today17
+    ) !== null;
+    $deletePubUserBlocked = SiagaKhususApiController::checkMutationRestriction('delete_published_doc', [], false, $today17) !== null;
+    $deletePubAdminAllowed = SiagaKhususApiController::checkMutationRestriction('delete_published_doc', [], true, $today17) === null;
+    $studioCtrlSrc17 = (string)file_get_contents(ROOT_DIR . '/api/controllers/OperasiDokumentasiApiController.php');
+
+    // 17b. Render views dalam 3 skenario: USER hari ini, USER hari lampau, ADMIN hari lampau
+    $idPer17 = SiagaKhususModel::savePeriode([
+        'nama_periode' => 'Test V1217 Access Control',
+        'judul_dokumen' => 'SIAGA SAR KHUSUS TEST V1217',
+        'tanggal_mulai' => date('Y-m-d', strtotime($today17 . ' -3 days')),
+        'tanggal_selesai' => date('Y-m-d', strtotime($today17 . ' +3 days')),
+    ], 'test_user');
+    $poskos17 = SiagaKhususModel::getPoskos($idPer17, true);
+    $pid17 = (int)$poskos17[0]['id_posko'];
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPer17, 'id_posko' => $pid17, 'tanggal' => $yesterday17,
+        'personil_regu' => 'REGU LAMA', 'tempat' => 'Bandara Halu Oleo', 'update_mode' => 'bandara',
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPer17, 'id_posko' => $pid17, 'tanggal' => $today17,
+        'personil_regu' => 'REGU HARI INI', 'tempat' => 'Bandara Halu Oleo', 'update_mode' => 'bandara',
+    ], 'test_user');
+    $pubPast17 = SiagaKhususPublisherService::publish($idPer17, $yesterday17, 'test_admin', 0);
+    $pubToday17 = SiagaKhususPublisherService::publish($idPer17, $today17, 'test_admin', 0);
+
+    $origSession17 = $_SESSION ?? [];
+    $dbUsers17 = $db->query("SELECT id, username, role, nama, password_hash FROM Users WHERE is_active = 1 AND UPPER(role) IN ('ADMIN', 'USER') ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+    $userRowsByRole17 = [];
+    foreach ($dbUsers17 as $ur17) {
+        $rKey17 = strtoupper((string)$ur17['role']);
+        if (!isset($userRowsByRole17[$rKey17])) {
+            $userRowsByRole17[$rKey17] = $ur17;
+        }
+    }
+    $applySessionForRole17 = static function (string $role) use ($userRowsByRole17): void {
+        $row = $userRowsByRole17[strtoupper($role)] ?? null;
+        if (!$row) {
+            throw new RuntimeException("Akun uji role {$role} tidak ditemukan di tabel Users.");
+        }
+        $_SESSION = [
+            'user_id' => (string)$row['id'],
+            'username' => (string)$row['username'],
+            'role' => strtoupper((string)$row['role']),
+            'nama' => (string)$row['nama'],
+            'cred_fp' => hash('sha256', (string)$row['password_hash']),
+            'auth_at' => time(),
+        ];
+    };
+    $renderIndex17 = static function (string $role, string $tgl) use ($idPer17, $poskos17, $applySessionForRole17): string {
+        $applySessionForRole17($role);
+        $activePeriode = SiagaKhususModel::getPeriodeById($idPer17);
+        $periodes = [$activePeriode];
+        $selectedDate = $tgl;
+        $labelHari = 'H';
+        $poskos = $poskos17;
+        $allLaporan = SiagaKhususModel::getLaporanByTanggal($idPer17, $tgl);
+        $waGabungan = SiagaKhususComposerService::formatWaGabungan($activePeriode, $tgl, $poskos, $allLaporan);
+        $docPreview = SiagaKhususComposerService::resolveDocument($idPer17, $tgl);
+        $latestTerbit = SiagaKhususDokumenModel::getLatestTerbit($idPer17, $tgl);
+        $statusMap = [];
+        $masterAlut = [];
+        $pejabatList = [];
+        $studioCollages = [];
+        $dailyAttendance = ['source_mode' => 'laporan', 'groups' => [], 'by_posko' => [], 'summary' => ['total_terjadwal' => 0, 'total_hadir' => 0, 'total_tidak_hadir' => 0]];
+        $waKehadiran = '';
+        $jadwalMatrix = ['dates' => [], 'regus' => [], 'cells' => []];
+        $aiStatus = ['configured' => false, 'provider' => '', 'provider_label' => '', 'model' => ''];
+        $dateClampedNotice = '';
+        ob_start();
+        include ROOT_DIR . '/views/siaga_khusus/index.php';
+        return (string)ob_get_clean();
+    };
+    $renderDok17 = static function (string $role, string $tgl) use ($idPer17, $poskos17, $applySessionForRole17): string {
+        $applySessionForRole17($role);
+        $periode = SiagaKhususModel::getPeriodeById($idPer17);
+        $idPeriode = $idPer17;
+        $tanggal = $tgl;
+        $doc = SiagaKhususComposerService::resolveDocument($idPer17, $tgl);
+        $draft = SiagaKhususDokumenModel::getDraft($idPer17, $tgl);
+        $draftSections = is_array($draft['konten']['sections'] ?? null) ? $draft['konten']['sections'] : [];
+        $rev = $draft ? (int)$draft['rev'] : 0;
+        $terbit = SiagaKhususDokumenModel::getLatestTerbit($idPer17, $tgl);
+        $versions = SiagaKhususDokumenModel::listVersions($idPer17, $tgl);
+        $belumTerbit = false;
+        $waGabungan = '';
+        $poskos = $poskos17;
+        $allLaporan = SiagaKhususModel::getLaporanByTanggal($idPer17, $tgl);
+        $studioCollages = [];
+        $verifyUrl = $terbit ? SiagaKhususPublisherService::verifyUrl($terbit) : null;
+        $publicUrl = $terbit ? SiagaKhususPublisherService::publicUrl((string)$terbit['token']) : null;
+        ob_start();
+        include ROOT_DIR . '/views/siaga_khusus/dokumen.php';
+        return (string)ob_get_clean();
+    };
+
+    try {
+        $htmlIdxUserToday = $renderIndex17('USER', $today17);
+        $htmlIdxUserPast = $renderIndex17('USER', $yesterday17);
+        $htmlIdxAdminPast = $renderIndex17('ADMIN', $yesterday17);
+        $htmlDokUserToday = $renderDok17('USER', $today17);
+        $htmlDokUserPast = $renderDok17('USER', $yesterday17);
+        $htmlDokAdminPast = $renderDok17('ADMIN', $yesterday17);
+    } finally {
+        $_SESSION = $origSession17;
+    }
+
+    assertSk(
+        $pubPast17 !== null && $pubToday17 !== null
+        && SiagaKhususModel::isPastDate($yesterday17, $today17)
+        && !SiagaKhususModel::isPastDate($today17, $today17)
+        && !SiagaKhususModel::isPastDate($tomorrow17, $today17)
+        && !SiagaKhususModel::canModifyDate($yesterday17, false, $today17)
+        && SiagaKhususModel::canModifyDate($today17, false, $today17)
+        && SiagaKhususModel::canModifyDate($yesterday17, true, $today17)
+        && !SiagaKhususModel::canDeletePublishedDocument(false)
+        && SiagaKhususModel::canDeletePublishedDocument(true)
+        && $dailyBlocksOk
+        && $moveFromPastBlocked
+        && $moveToPastBlocked
+        && $deletePubUserBlocked
+        && $deletePubAdminAllowed
+        && substr_count($studioCtrlSrc17, "SiagaKhususModel::canModifyDate(trim((string)(\$postData['sk_tanggal'] ?? '')))") === 2
+        // USER hari berjalan: bisa edit/hapus laporan, TIDAK bisa hapus dokumen terbit
+        && !str_contains($htmlIdxUserToday, 'id="btnSkDelLatestTerbit"')
+        && !str_contains($htmlIdxUserToday, 'id="skPastDateLockedBanner"')
+        && str_contains($htmlIdxUserToday, 'sk-btn-edit-shift')
+        && str_contains($htmlIdxUserToday, 'id="btnSkSaveKehadiran"')
+        && !str_contains($htmlDokUserToday, 'sk-btn-del-version')
+        && str_contains($htmlDokUserToday, 'id="btnSkSaveDraft"')
+        && str_contains($htmlDokUserToday, 'id="btnSkPublish"')
+        // USER hari lampau: terkunci penuh (banner + tombol mutasi & contenteditable hilang, namun WA/PDF tetap tampil)
+        && str_contains($htmlIdxUserPast, 'id="skPastDateLockedBanner"')
+        && !str_contains($htmlIdxUserPast, 'id="btnSkDelLatestTerbit"')
+        && !str_contains($htmlIdxUserPast, 'id="btnSkOpenSmartParse"')
+        && !str_contains($htmlIdxUserPast, 'id="btnSkAddShiftGeneric"')
+        && !str_contains($htmlIdxUserPast, 'sk-btn-edit-shift')
+        && !str_contains($htmlIdxUserPast, 'sk-btn-del-shift')
+        && !str_contains($htmlIdxUserPast, 'sk-btn-add-posko-shift')
+        && !str_contains($htmlIdxUserPast, 'id="btnSkAddPersonil"')
+        && !str_contains($htmlIdxUserPast, 'id="btnSkSaveKehadiran"')
+        && !str_contains($htmlIdxUserPast, 'id="btnSkReconcileAttendance"')
+        && !str_contains($htmlIdxUserPast, 'id="skDokTabUploadInput"')
+        && str_contains($htmlIdxUserPast, 'sk-btn-preview-unit')
+        && str_contains($htmlDokUserPast, 'id="skDokPastLockedBanner"')
+        && !str_contains($htmlDokUserPast, 'sk-btn-del-version')
+        && !str_contains($htmlDokUserPast, 'id="btnSkSaveDraft"')
+        && !str_contains($htmlDokUserPast, 'id="btnSkPublish"')
+        && !str_contains($htmlDokUserPast, 'id="skFloatingFormatBar"')
+        && !str_contains($htmlDokUserPast, 'contenteditable="plaintext-only"')
+        && str_contains($htmlDokUserPast, 'id="btnSkPrintDoc"')
+        && str_contains($htmlDokUserPast, 'id="btnSkDownloadFinal"')
+        // ADMIN hari lampau: akses penuh
+        && !str_contains($htmlIdxAdminPast, 'id="skPastDateLockedBanner"')
+        && str_contains($htmlIdxAdminPast, 'id="btnSkDelLatestTerbit"')
+        && str_contains($htmlIdxAdminPast, 'sk-btn-edit-shift')
+        && str_contains($htmlIdxAdminPast, 'sk-btn-del-shift')
+        && str_contains($htmlIdxAdminPast, 'id="btnSkSaveKehadiran"')
+        && !str_contains($htmlDokAdminPast, 'id="skDokPastLockedBanner"')
+        && str_contains($htmlDokAdminPast, 'sk-btn-del-version')
+        && str_contains($htmlDokAdminPast, 'id="btnSkSaveDraft"')
+        && str_contains($htmlDokAdminPast, 'id="btnSkPublish"')
+        && str_contains($htmlDokAdminPast, 'contenteditable="plaintext-only"'),
+        'V12 #17: Pembatasan operator non-admin (larangan hapus dokumen terbit & kunci penuh hari lampau di API/Studio/View), sementara Admin tetap akses penuh'
     );
 } finally {
     if ($initialSqlDump !== '') {

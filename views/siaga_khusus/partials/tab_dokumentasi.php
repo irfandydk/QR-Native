@@ -16,6 +16,9 @@ if (!defined('APP_NAME')) {
 }
 
 $dokCountInitial = count($docPreview['bagian_d'] ?? []);
+$canModifyDocDate = isset($canModifySelectedDate)
+    ? (bool)$canModifySelectedDate
+    : SiagaKhususModel::canModifyDate((string)$selectedDate);
 $returnToRel = '/siaga_khusus.php?id_periode=' . (int)$activeId . '&tanggal=' . rawurlencode($selectedDate) . '&tab=dokumentasi';
 $judulDefaultStudio = trim('Dok Giat Siaga SAR Khusus ' . ($labelHari !== '' ? $labelHari : 'H') . ' ' . ($activePeriode['nama_periode'] ?? ''));
 $firstPoskoId = !empty($poskos[0]['id_posko']) ? (int)$poskos[0]['id_posko'] : 0;
@@ -49,52 +52,60 @@ $studioCreateUrl = BASE_URL . '/dokumentasi.php?' . http_build_query($studioCrea
                     Unggah kolase manual, pilih dari Studio Foto, atau buat kolase gabungan baru. Seluruh item otomatis tersinkron ke laporan regu dan bagian <strong>D. DOKUMENTASI</strong> PDF/QR.
                 </p>
             </div>
-            <a id="btnSkDokTabCreateStudio"
-               href="<?= e($studioCreateUrl) ?>"
-               data-base-studio-url="<?= e(BASE_URL . '/dokumentasi.php') ?>"
-               data-hari="<?= e($labelHari !== '' ? $labelHari : 'SIAGA') ?>"
-               data-judul="<?= e($judulDefaultStudio) ?>"
-               data-return-to="<?= e($returnToRel) ?>"
-               class="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold shadow-sm transition no-underline shrink-0">
-                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m-7-7h14"/></svg>
-                <span>Buat Kolase di Studio</span>
-            </a>
+            <?php if ($canModifyDocDate): ?>
+                <a id="btnSkDokTabCreateStudio"
+                   href="<?= e($studioCreateUrl) ?>"
+                   data-base-studio-url="<?= e(BASE_URL . '/dokumentasi.php') ?>"
+                   data-hari="<?= e($labelHari !== '' ? $labelHari : 'SIAGA') ?>"
+                   data-judul="<?= e($judulDefaultStudio) ?>"
+                   data-return-to="<?= e($returnToRel) ?>"
+                   class="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold shadow-sm transition no-underline shrink-0">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m-7-7h14"/></svg>
+                    <span>Buat Kolase di Studio</span>
+                </a>
+            <?php endif; ?>
         </div>
 
-        <!-- Bar Kontrol Tambah Dokumentasi (Target Posko + Shift + Unggah Manual + Pilih Studio) -->
-        <div class="pt-3 border-t border-slate-200 dark:border-slate-700/80 grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-end text-xs">
-            <div class="lg:col-span-3">
-                <label for="skDokTabPoskoSelect" class="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">Target Tim / Posko</label>
-                <select id="skDokTabPoskoSelect" class="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    <?php foreach ($poskos as $pk): ?>
-                        <option value="<?= (int)$pk['id_posko'] ?>" data-lokasi="<?= e((string)($pk['lokasi_default'] ?: $pk['nama_unit_wa'])) ?>" data-unit="<?= e((string)$pk['nama_unit_wa']) ?>">
-                            <?= e(SiagaKhususComposerService::toRoman((int)$pk['urutan_wa']) . '. ' . $pk['nama_unit_wa']) ?>
-                        </option>
-                    <?php endforeach; ?>
-                </select>
+        <?php if ($canModifyDocDate): ?>
+            <!-- Bar Kontrol Tambah Dokumentasi (Target Posko + Regu + Unggah Manual + Pilih Studio) -->
+            <div class="pt-3 border-t border-slate-200 dark:border-slate-700/80 grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-end text-xs">
+                <div class="lg:col-span-3">
+                    <label for="skDokTabPoskoSelect" class="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">Target Tim / Posko</label>
+                    <select id="skDokTabPoskoSelect" class="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        <?php foreach ($poskos as $pk): ?>
+                            <option value="<?= (int)$pk['id_posko'] ?>" data-lokasi="<?= e((string)($pk['lokasi_default'] ?: $pk['nama_unit_wa'])) ?>" data-unit="<?= e((string)$pk['nama_unit_wa']) ?>">
+                                <?= e(SiagaKhususComposerService::toRoman((int)$pk['urutan_wa']) . '. ' . $pk['nama_unit_wa']) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="lg:col-span-2">
+                    <label for="skDokTabShiftSelect" class="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">Regu / Laporan Target</label>
+                    <select id="skDokTabShiftSelect" class="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        <option value="0">Laporan Baru (otomatis)</option>
+                    </select>
+                </div>
+                <div class="lg:col-span-3">
+                    <label for="skDokTabLokasiInput" class="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">Keterangan Lokasi (Opsional)</label>
+                    <input type="text" id="skDokTabLokasiInput" placeholder="Otomatis dari lokasi posko..." class="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 text-xs text-slate-900 dark:text-slate-100">
+                </div>
+                <div class="lg:col-span-4 flex flex-wrap sm:flex-nowrap items-center gap-2">
+                    <label class="flex-1 inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer transition whitespace-nowrap">
+                        <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/></svg>
+                        <span>Unggah Manual</span>
+                        <input type="file" id="skDokTabUploadInput" accept="image/jpeg,image/png,image/webp" multiple class="sr-only">
+                    </label>
+                    <button type="button" id="btnSkDokTabPickStudio" class="flex-1 inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border border-violet-300 dark:border-violet-500/50 bg-violet-50 dark:bg-violet-500/15 hover:bg-violet-100 dark:hover:bg-violet-500/25 text-violet-800 dark:text-violet-200 text-xs font-bold cursor-pointer transition whitespace-nowrap">
+                        <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 19.5h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5z"/></svg>
+                        <span>Pilih dari Studio</span>
+                    </button>
+                </div>
             </div>
-            <div class="lg:col-span-2">
-                <label for="skDokTabShiftSelect" class="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">Regu / Laporan Target</label>
-                <select id="skDokTabShiftSelect" class="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    <option value="0">Laporan Baru (otomatis)</option>
-                </select>
+        <?php else: ?>
+            <div class="pt-3 border-t border-slate-200 dark:border-slate-700/80 text-xs text-amber-800 dark:text-amber-200 font-medium">
+                Mode Lihat Saja: Dokumentasi pada hari yang sudah berlalu tidak dapat ditambah, diubah, atau dihapus oleh akun selain Administrator. Tombol <strong>Lihat</strong> dan <strong>Unduh</strong> tetap tersedia.
             </div>
-            <div class="lg:col-span-3">
-                <label for="skDokTabLokasiInput" class="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">Keterangan Lokasi (Opsional)</label>
-                <input type="text" id="skDokTabLokasiInput" placeholder="Otomatis dari lokasi posko..." class="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 text-xs text-slate-900 dark:text-slate-100">
-            </div>
-            <div class="lg:col-span-4 flex flex-wrap sm:flex-nowrap items-center gap-2">
-                <label class="flex-1 inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer transition whitespace-nowrap">
-                    <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/></svg>
-                    <span>Unggah Manual</span>
-                    <input type="file" id="skDokTabUploadInput" accept="image/jpeg,image/png,image/webp" multiple class="sr-only">
-                </label>
-                <button type="button" id="btnSkDokTabPickStudio" class="flex-1 inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl border border-violet-300 dark:border-violet-500/50 bg-violet-50 dark:bg-violet-500/15 hover:bg-violet-100 dark:hover:bg-violet-500/25 text-violet-800 dark:text-violet-200 text-xs font-bold cursor-pointer transition whitespace-nowrap">
-                    <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 19.5h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5z"/></svg>
-                    <span>Pilih dari Studio</span>
-                </button>
-            </div>
-        </div>
+        <?php endif; ?>
     </div>
 
     <!-- Bar Filter Posko -->

@@ -78,6 +78,33 @@ class SiagaKhususModel {
         };
     }
 
+    public static function todayDate(?string $nowDate = null): string {
+        if ($nowDate !== null && preg_match('/^\d{4}-\d{2}-\d{2}\z/', $nowDate)) {
+            return $nowDate;
+        }
+        return date('Y-m-d');
+    }
+
+    public static function isPastDate(string $tanggal, ?string $today = null): bool {
+        $tgl = trim($tanggal);
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}\z/', $tgl)) {
+            return false;
+        }
+        return $tgl < self::todayDate($today);
+    }
+
+    public static function canModifyDate(string $tanggal, ?bool $isAdmin = null, ?string $today = null): bool {
+        $admin = $isAdmin ?? (class_exists('AuthHelper') && AuthHelper::isAdmin());
+        if ($admin) {
+            return true;
+        }
+        return !self::isPastDate($tanggal, $today);
+    }
+
+    public static function canDeletePublishedDocument(?bool $isAdmin = null): bool {
+        return $isAdmin ?? (class_exists('AuthHelper') && AuthHelper::isAdmin());
+    }
+
     public static function ensureSchemaUpdated(bool $force = false): void {
         if (!$force) {
             return;

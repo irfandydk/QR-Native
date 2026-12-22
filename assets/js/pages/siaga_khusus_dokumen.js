@@ -13,7 +13,7 @@
     let rev = Number(root.dataset.rev || 0);
     let siagaMap = {};
     let waGabungan = '';
-    let BOOT = { baseUrl: BASE, waGabungan: '', poskos: [], allLaporan: [], studioCollages: [], sections: {}, styles: {} };
+    let BOOT = { baseUrl: BASE, waGabungan: '', poskos: [], allLaporan: [], studioCollages: [], sections: {}, styles: {}, canModifyDate: true, canDeletePublishedDoc: true };
     const dirtyCells = new Map();
     let sectionDirty = false;
     let stylesDirty = false;
@@ -785,7 +785,13 @@
         });
     });
 
+    const CAN_MODIFY_DATE = BOOT.canModifyDate !== false && root.dataset.canModifyDate !== '0';
+    const CAN_DELETE_PUBLISHED = BOOT.canDeletePublishedDoc !== false;
+
     async function saveDraft(silent = false) {
+        if (!CAN_MODIFY_DATE) {
+            throw new Error('Akun selain administrator tidak dapat mengubah draf pada hari yang sudah berlalu.');
+        }
         flushPendingText();
         const catatan = document.getElementById('skCatatanTambahan')?.value || '';
         const inlineEdits = collectInlineEdits();
@@ -880,6 +886,9 @@
     // --- Hapus Dokumen Terbit / Riwayat Versi ---
     document.querySelectorAll('.sk-btn-del-version').forEach((btn) => {
         btn.addEventListener('click', async () => {
+            if (!CAN_DELETE_PUBLISHED) {
+                return notify('warning', 'Akses Dibatasi', 'Hanya administrator yang dapat menghapus dokumen Siaga SAR Khusus yang telah terbit.');
+            }
             const idDokumen = Number(btn.dataset.idDokumen || 0);
             const versi = Number(btn.dataset.versi || 0);
             const status = btn.dataset.status || '';
@@ -1028,6 +1037,9 @@
 
         // Helper mutasi lampiran lalu simpan draf kertas jika ada perubahan sebelum muat ulang
         const mutateDokumentasi = async (payload, okTitle) => {
+            if (!CAN_MODIFY_DATE) {
+                throw new Error('Akun selain administrator tidak dapat mengubah dokumentasi pada hari yang sudah berlalu.');
+            }
             if (hasUnsavedChanges()) {
                 await saveDraft(true);
             }
@@ -1181,6 +1193,9 @@
     });
 
     document.getElementById('btnSkPublish')?.addEventListener('click', async () => {
+        if (!CAN_MODIFY_DATE) {
+            return notify('warning', 'Mode Lihat Saja', 'Akun selain administrator tidak dapat menerbitkan dokumen pada hari yang sudah berlalu.');
+        }
         if (typeof Swal !== 'undefined') {
             const ok = await Swal.fire({
                 icon: 'question',

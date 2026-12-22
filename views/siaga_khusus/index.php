@@ -48,6 +48,12 @@ $periodeMaxDate = (string)($activePeriode['tanggal_selesai'] ?? '');
 $canPrevDate = ($periodeMinDate === '' || $prevDate >= $periodeMinDate);
 $canNextDate = ($periodeMaxDate === '' || $nextDate <= $periodeMaxDate);
 $dateClampedNotice = isset($dateClampedNotice) ? (string)$dateClampedNotice : '';
+$isAdmin = AuthHelper::isAdmin();
+$todayDate = SiagaKhususModel::todayDate();
+$canDeletePublishedDoc = SiagaKhususModel::canDeletePublishedDocument($isAdmin);
+$canModifySelectedDate = SiagaKhususModel::canModifyDate($selectedDate, $isAdmin, $todayDate);
+$isReadOnlyPastDate = !$canModifySelectedDate;
+$lapMinDate = (!$isAdmin && ($periodeMinDate === '' || $todayDate > $periodeMinDate)) ? $todayDate : $periodeMinDate;
 $defaultDasar = SiagaKhususModel::defaultDasarKegiatan();
 $defaultFooter = SiagaKhususModel::defaultFooter();
 
@@ -81,6 +87,10 @@ $bootstrapPayload = [
     'waKehadiran' => (string)($waKehadiran ?? ''),
     'jadwalMatrix' => $jadwalMatrix ?? ['dates' => [], 'regus' => [], 'cells' => []],
     'aiStatus' => $aiStatus ?? ['configured' => false, 'provider' => '', 'provider_label' => '', 'model' => ''],
+    'isAdmin' => $isAdmin,
+    'todayDate' => $todayDate,
+    'canDeletePublishedDoc' => $canDeletePublishedDoc,
+    'canModifyDate' => $canModifySelectedDate,
 ];
 ?>
 
@@ -375,15 +385,17 @@ $bootstrapPayload = [
                             <span class="px-2.5 text-emerald-700 dark:text-emerald-300 text-xs font-bold whitespace-nowrap">
                                 TERBIT v<?= (int)$latestTerbit['versi'] ?>
                             </span>
-                            <button type="button"
-                                    id="btnSkDelLatestTerbit"
-                                    data-id-dokumen="<?= (int)$latestTerbit['id_dokumen'] ?>"
-                                    data-versi="<?= (int)$latestTerbit['versi'] ?>"
-                                    class="inline-flex items-center justify-center w-8 h-full border-l border-emerald-500/25 text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 transition cursor-pointer"
-                                    title="Hapus dokumen terbit v<?= (int)$latestTerbit['versi'] ?>"
-                                    aria-label="Hapus dokumen terbit v<?= (int)$latestTerbit['versi'] ?>">
-                                <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
-                            </button>
+                            <?php if ($canDeletePublishedDoc): ?>
+                                <button type="button"
+                                        id="btnSkDelLatestTerbit"
+                                        data-id-dokumen="<?= (int)$latestTerbit['id_dokumen'] ?>"
+                                        data-versi="<?= (int)$latestTerbit['versi'] ?>"
+                                        class="inline-flex items-center justify-center w-8 h-full border-l border-emerald-500/25 text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 transition cursor-pointer"
+                                        title="Hapus dokumen terbit v<?= (int)$latestTerbit['versi'] ?>"
+                                        aria-label="Hapus dokumen terbit v<?= (int)$latestTerbit['versi'] ?>">
+                                    <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
+                                </button>
+                            <?php endif; ?>
                         </span>
                     <?php else: ?>
                         <span class="inline-flex items-center h-9 px-2.5 rounded-xl bg-amber-500/15 border border-amber-500/25 text-amber-700 dark:text-amber-300 text-xs font-bold whitespace-nowrap">
@@ -394,13 +406,15 @@ $bootstrapPayload = [
 
                 <!-- Kanan: 2 Aksi Utama -->
                 <div class="flex flex-wrap items-center gap-2 shrink-0">
-                    <button type="button" id="btnSkOpenSmartParse" class="skp-accent-btn inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap">
-                        <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-                        <span>Smart Ekstrak WA</span>
-                    </button>
+                    <?php if ($canModifySelectedDate): ?>
+                        <button type="button" id="btnSkOpenSmartParse" class="skp-accent-btn inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap">
+                            <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                            <span>Smart Ekstrak WA</span>
+                        </button>
+                    <?php endif; ?>
                     <a href="<?= e($dokumenUrl) ?>" class="skp-ghost-btn inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-bold transition whitespace-nowrap no-underline">
                         <svg class="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z"/></svg>
-                        <span>Editor A4 &amp; PDF/QR</span>
+                        <span><?= $isReadOnlyPastDate ? 'Lihat A4 &amp; PDF/QR' : 'Editor A4 &amp; PDF/QR' ?></span>
                     </a>
                 </div>
             </div>
@@ -435,6 +449,13 @@ $bootstrapPayload = [
             <?php if ($dateClampedNotice !== ''): ?>
                 <div role="status" class="px-4 sm:px-5 py-2 border-t border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs font-medium">
                     <?= e($dateClampedNotice) ?>
+                </div>
+            <?php endif; ?>
+
+            <?php if ($isReadOnlyPastDate): ?>
+                <div id="skPastDateLockedBanner" role="status" class="px-4 sm:px-5 py-2.5 border-t border-amber-300/80 dark:border-amber-500/35 bg-amber-50 dark:bg-amber-500/10 text-amber-900 dark:text-amber-200 text-xs font-medium flex items-center gap-2">
+                    <svg class="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"/></svg>
+                    <span><strong>Mode Lihat Saja (Hari Berlalu):</strong> Laporan pada tanggal <strong><?= e($selectedDate) ?></strong> sudah berlalu dan tidak dapat ditambah, diubah, atau dihapus oleh akun selain Administrator. Anda tetap dapat melihat data, menyalin teks WA, serta mencetak/mengunduh PDF.</span>
                 </div>
             <?php endif; ?>
 
@@ -489,10 +510,12 @@ $bootstrapPayload = [
                             Belum Lapor (<?= $missingPosko ?>)
                         </button>
                     </div>
-                    <button type="button" id="btnSkAddShiftGeneric" class="skp-ghost-btn inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-bold text-orange-600 dark:text-orange-400 cursor-pointer transition">
-                        <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m-7-7h14"/></svg>
-                        <span>Input Laporan Regu</span>
-                    </button>
+                    <?php if ($canModifySelectedDate): ?>
+                        <button type="button" id="btnSkAddShiftGeneric" class="skp-ghost-btn inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-bold text-orange-600 dark:text-orange-400 cursor-pointer transition">
+                            <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m-7-7h14"/></svg>
+                            <span>Input Laporan Regu</span>
+                        </button>
+                    <?php endif; ?>
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5" id="skPoskoGrid">
@@ -565,13 +588,15 @@ $bootstrapPayload = [
                                                         <svg class="w-3 h-3 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z"/><circle cx="12" cy="12" r="3"/></svg>
                                                         <span>WA</span>
                                                     </button>
-                                                    <button type="button" class="sk-btn-edit-shift inline-flex items-center gap-1 h-7 px-2 rounded-md bg-slate-200/80 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 text-[10px] font-bold transition cursor-pointer" data-id="<?= $lid ?>">
-                                                        <svg class="w-3 h-3 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 7.125L18 8.625"/></svg>
-                                                        <span>Edit</span>
-                                                    </button>
-                                                    <button type="button" class="sk-btn-del-shift inline-flex items-center justify-center w-7 h-7 rounded-md text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 transition cursor-pointer" data-id="<?= $lid ?>" title="Hapus Laporan" aria-label="Hapus laporan <?= e($reguDisplay) ?>">
-                                                        <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
-                                                    </button>
+                                                    <?php if ($canModifySelectedDate): ?>
+                                                        <button type="button" class="sk-btn-edit-shift inline-flex items-center gap-1 h-7 px-2 rounded-md bg-slate-200/80 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 text-[10px] font-bold transition cursor-pointer" data-id="<?= $lid ?>">
+                                                            <svg class="w-3 h-3 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 7.125L18 8.625"/></svg>
+                                                            <span>Edit</span>
+                                                        </button>
+                                                        <button type="button" class="sk-btn-del-shift inline-flex items-center justify-center w-7 h-7 rounded-md text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 transition cursor-pointer" data-id="<?= $lid ?>" title="Hapus Laporan" aria-label="Hapus laporan <?= e($reguDisplay) ?>">
+                                                            <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
+                                                        </button>
+                                                    <?php endif; ?>
                                                 </div>
                                             </div>
                                         <?php endforeach; ?>
@@ -581,10 +606,12 @@ $bootstrapPayload = [
                                 <?php endif; ?>
                             </div>
 
-                            <button type="button" class="sk-btn-add-posko-shift w-full h-8 rounded-lg border border-dashed border-orange-400/70 hover:bg-orange-50 dark:hover:bg-orange-500/10 text-xs font-bold text-orange-600 dark:text-orange-400 transition cursor-pointer inline-flex items-center justify-center gap-1" data-posko-id="<?= $pid ?>">
-                                <svg class="w-3 h-3" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m-7-7h14"/></svg>
-                                <span>Tambah Laporan Regu</span>
-                            </button>
+                            <?php if ($canModifySelectedDate): ?>
+                                <button type="button" class="sk-btn-add-posko-shift w-full h-8 rounded-lg border border-dashed border-orange-400/70 hover:bg-orange-50 dark:hover:bg-orange-500/10 text-xs font-bold text-orange-600 dark:text-orange-400 transition cursor-pointer inline-flex items-center justify-center gap-1" data-posko-id="<?= $pid ?>">
+                                    <svg class="w-3 h-3" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m-7-7h14"/></svg>
+                                    <span>Tambah Laporan Regu</span>
+                                </button>
+                            <?php endif; ?>
                         </article>
                     <?php endforeach; ?>
                 </div>
@@ -811,10 +838,12 @@ $bootstrapPayload = [
                     </div>
 
                     <div class="pt-2.5 border-t border-slate-200/80 dark:border-slate-700/80 flex flex-wrap items-center gap-2 text-xs">
-                        <button type="button" id="btnSkAddPersonil" class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-bold cursor-pointer transition">
-                            <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m-7-7h14"/></svg>
-                            <span>Tambah Personil</span>
-                        </button>
+                        <?php if ($canModifySelectedDate): ?>
+                            <button type="button" id="btnSkAddPersonil" class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-bold cursor-pointer transition">
+                                <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m-7-7h14"/></svg>
+                                <span>Tambah Personil</span>
+                            </button>
+                        <?php endif; ?>
                         <button type="button" id="btnSkOpenWaKehadiranModal" class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer transition">
                             <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
                             <span>Lihat Laporan WA</span>
@@ -828,14 +857,16 @@ $bootstrapPayload = [
                             <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/></svg>
                             <span>Smart Analis Jadwal</span>
                         </button>
-                        <button type="button" id="btnSkReconcileAttendance" class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-semibold cursor-pointer transition">
-                            <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z"/></svg>
-                            <span>Smart Analis &amp; Rapikan</span>
-                        </button>
-                        <button type="button" id="btnSkSaveKehadiran" class="skp-accent-btn sm:ml-auto inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg font-bold cursor-pointer transition">
-                            <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5"/></svg>
-                            <span>Simpan Kehadiran</span>
-                        </button>
+                        <?php if ($canModifySelectedDate): ?>
+                            <button type="button" id="btnSkReconcileAttendance" class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-semibold cursor-pointer transition">
+                                <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z"/></svg>
+                                <span>Smart Analis &amp; Rapikan</span>
+                            </button>
+                            <button type="button" id="btnSkSaveKehadiran" class="skp-accent-btn sm:ml-auto inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg font-bold cursor-pointer transition">
+                                <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5"/></svg>
+                                <span>Simpan Kehadiran</span>
+                            </button>
+                        <?php endif; ?>
                     </div>
                 </div>
 
@@ -1102,7 +1133,7 @@ $bootstrapPayload = [
                 </div>
                 <div>
                     <label class="block font-bold mb-1" for="skLapTanggal">Tanggal *</label>
-                    <input type="date" id="skLapTanggal" required value="<?= e($selectedDate) ?>" min="<?= e($periodeMinDate) ?>" max="<?= e($periodeMaxDate) ?>" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">
+                    <input type="date" id="skLapTanggal" required value="<?= e($selectedDate) ?>" min="<?= e($lapMinDate) ?>" max="<?= e($periodeMaxDate) ?>" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">
                     <?php if ($periodeMinDate !== '' && $periodeMaxDate !== ''): ?>
                         <p class="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">Batas periode: <?= e($periodeMinDate) ?> s.d. <?= e($periodeMaxDate) ?></p>
                     <?php endif; ?>

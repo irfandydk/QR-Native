@@ -11,6 +11,10 @@
 
     const BOOT = JSON.parse(dataEl.textContent || '{}');
     const BASE = (window.BASE_URL || BOOT.baseUrl || '').replace(/\/+$/, '');
+    const IS_ADMIN = Boolean(BOOT.isAdmin);
+    const TODAY_DATE = String(BOOT.todayDate || '');
+    const CAN_MODIFY_DATE = BOOT.canModifyDate !== false;
+    const CAN_DELETE_PUBLISHED = BOOT.canDeletePublishedDoc !== false;
     let currentAttendance = BOOT.dailyAttendance || { groups: [], by_posko: {}, summary: { total_terjadwal: 0, total_hadir: 0, total_tidak_hadir: 0 } };
     let currentWaKehadiran = BOOT.waKehadiran || '';
     let currentMatrix = BOOT.jadwalMatrix || { dates: [], regus: [], cells: {} };
@@ -471,6 +475,9 @@
     }
 
     async function deleteAttendanceItems(items) {
+        if (!CAN_MODIFY_DATE) {
+            return notify('warning', 'Mode Lihat Saja', 'Akun selain administrator tidak dapat menghapus daftar hadir pada hari yang sudah berlalu.');
+        }
         if (!items || !items.length) return;
         const previewNames = items.slice(0, 6).map((x) => `<li><strong>${esc(x.nama)}</strong></li>`).join('');
         const extra = items.length > 6 ? `<li class="italic text-slate-500">...dan ${items.length - 6} personil lainnya</li>` : '';
@@ -504,6 +511,10 @@
     }
 
     async function quickAddAttendanceItems(items, opts = {}) {
+        if (!CAN_MODIFY_DATE) {
+            notify('warning', 'Mode Lihat Saja', 'Akun selain administrator tidak dapat menambah personil pada hari yang sudah berlalu.');
+            return false;
+        }
         const cleanList = (Array.isArray(items) ? items : []).filter((x) => x && String(x.nama || '').trim() !== '');
         if (!cleanList.length) {
             notify('warning', 'Belum Dipilih', 'Pilih minimal satu personil atau ketik nama terlebih dahulu.');
@@ -620,9 +631,9 @@
                 return it.check_status === scheduleRefFilter;
             });
             if (!matched.length) return '';
-            const hasMissingInGroup = matched.some((it) => it.check_status === 'BELUM_TERCATAT');
+            const hasMissingInGroup = CAN_MODIFY_DATE && matched.some((it) => it.check_status === 'BELUM_TERCATAT');
             const rows = matched.map((it) => {
-                const isMissing = it.check_status === 'BELUM_TERCATAT';
+                const isMissing = CAN_MODIFY_DATE && it.check_status === 'BELUM_TERCATAT';
                 return `<tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50">
                     <td class="px-2 py-1.5 w-9 text-center">
                         ${isMissing
@@ -876,7 +887,7 @@
                     data-raw-nama-db="${esc(it.raw_nama_db || '')}"
                     data-nama="${esc(it.nama)}">
                     <td class="px-2 py-1.5 text-center w-9">
-                        <input type="checkbox" class="skp-check sk-att-sel" aria-label="Pilih ${esc(it.nama)}">
+                        ${CAN_MODIFY_DATE ? `<input type="checkbox" class="skp-check sk-att-sel" aria-label="Pilih ${esc(it.nama)}">` : ''}
                     </td>
                     <td class="px-2.5 py-1.5">
                         <div class="font-semibold text-slate-900 dark:text-slate-100 leading-snug">${idx + 1}. ${esc(it.nama)}</div>
@@ -891,15 +902,15 @@
                         ${subLine ? `<div class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">${esc(subLine)}</div>` : ''}
                     </td>
                     <td class="px-2 py-1.5 w-36">
-                        <select class="sk-att-status w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2 text-[11px] font-semibold">
+                        <select class="sk-att-status w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2 text-[11px] font-semibold${CAN_MODIFY_DATE ? '' : ' opacity-70 cursor-not-allowed'}"${CAN_MODIFY_DATE ? '' : ' disabled'}>
                             ${['HADIR', 'SAKIT', 'CUTI', 'IZIN', 'DINAS_LUAR', 'TIDAK_HADIR'].map((st) => `<option value="${st}" ${it.status === st ? 'selected' : ''}>${st === 'HADIR' ? 'HADIR' : st.replace('_', ' ')}</option>`).join('')}
                         </select>
                     </td>
                     <td class="px-2 py-1.5 w-44">
-                        <input type="text" class="sk-att-ket w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 text-[11px]" placeholder="mis. sakit, Cuti..." value="${esc(it.keterangan || '')}">
+                        <input type="text" class="sk-att-ket w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 text-[11px]${CAN_MODIFY_DATE ? '' : ' opacity-70 cursor-not-allowed'}" placeholder="mis. sakit, Cuti..." value="${esc(it.keterangan || '')}"${CAN_MODIFY_DATE ? '' : ' disabled'}>
                     </td>
                     <td class="px-2 py-1.5 text-center w-11">
-                        <button type="button" class="sk-att-del-one inline-flex items-center justify-center w-7 h-7 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 cursor-pointer transition" title="Hapus ${esc(it.nama)}" aria-label="Hapus ${esc(it.nama)}">${TRASH_SVG}</button>
+                        ${CAN_MODIFY_DATE ? `<button type="button" class="sk-att-del-one inline-flex items-center justify-center w-7 h-7 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 cursor-pointer transition" title="Hapus ${esc(it.nama)}" aria-label="Hapus ${esc(it.nama)}">${TRASH_SVG}</button>` : ''}
                     </td>
                 </tr>`;
             }).join('');
@@ -928,7 +939,7 @@
                         <thead class="text-slate-600 dark:text-slate-400">
                             <tr>
                                 <th class="px-2 py-2 w-9 text-center">
-                                    <input type="checkbox" class="skp-check sk-att-sel-all" title="Pilih semua baris yang sedang tampil" aria-label="Pilih semua baris tampil">
+                                    ${CAN_MODIFY_DATE ? '<input type="checkbox" class="skp-check sk-att-sel-all" title="Pilih semua baris yang sedang tampil" aria-label="Pilih semua baris tampil">' : ''}
                                 </th>
                                 <th class="px-2.5 py-2 text-left">Nama Personil</th>
                                 <th class="px-2.5 py-2 text-left">Regu / Pos</th>
@@ -1237,6 +1248,9 @@
     });
 
     document.getElementById('btnSkSaveKehadiran')?.addEventListener('click', async () => {
+        if (!CAN_MODIFY_DATE) {
+            return notify('warning', 'Mode Lihat Saja', 'Akun selain administrator tidak dapat mengubah daftar hadir pada hari yang sudah berlalu.');
+        }
         const items = Array.from(document.querySelectorAll('.sk-att-row')).map((tr) => ({
             grup_hadir_no: Number(tr.dataset.grup || 1),
             id_regu: tr.dataset.reguId ? Number(tr.dataset.reguId) : null,
@@ -1268,6 +1282,9 @@
     });
 
     document.getElementById('btnSkReconcileAttendance')?.addEventListener('click', async () => {
+        if (!CAN_MODIFY_DATE) {
+            return notify('warning', 'Mode Lihat Saja', 'Akun selain administrator tidak dapat merapikan daftar hadir pada hari yang sudah berlalu.');
+        }
         const btn = document.getElementById('btnSkReconcileAttendance');
         setButtonLoading(btn, true, 'Menjalankan Smart Analis...');
         let okReconcile = false;
@@ -2350,7 +2367,8 @@
         const lapTglEl = document.getElementById('skLapTanggal');
         if (lapTglEl) {
             const { min, max } = getPeriodeBounds(BOOT.activePeriode);
-            if (min) lapTglEl.min = min; else lapTglEl.removeAttribute('min');
+            const effMin = (!IS_ADMIN && TODAY_DATE && (!min || TODAY_DATE > min)) ? TODAY_DATE : min;
+            if (effMin) lapTglEl.min = effMin; else lapTglEl.removeAttribute('min');
             if (max) lapTglEl.max = max; else lapTglEl.removeAttribute('max');
             if (!isNewCopy && lap.tanggal) lapTglEl.value = clampToPeriodeDate(lap.tanggal, BOOT.activePeriode);
             else if (lapTglEl.value) lapTglEl.value = clampToPeriodeDate(lapTglEl.value, BOOT.activePeriode);
@@ -2405,6 +2423,9 @@
     }
 
     function openNewShiftModal(poskoId, allowAutoSwitchPosko = false) {
+        if (!CAN_MODIFY_DATE) {
+            return notify('warning', 'Mode Lihat Saja', 'Akun selain administrator tidak dapat menambah atau mengubah laporan pada hari yang sudah berlalu.');
+        }
         const p = (BOOT.poskos || []).find((x) => Number(x.id_posko) === Number(poskoId)) || (BOOT.poskos || [])[0];
         document.getElementById('skModalLaporanTitle').textContent = 'Input Laporan Regu / Posko';
         document.getElementById('skRawWaText').value = '';
@@ -2636,6 +2657,9 @@
             const { min, max } = getPeriodeBounds(BOOT.activePeriode);
             return notify('warning', 'Tanggal di luar periode', `Tanggal laporan (${lapDateVal}) harus berada dalam rentang periode ${min} s.d. ${max}.`);
         }
+        if (!IS_ADMIN && TODAY_DATE && lapDateVal < TODAY_DATE) {
+            return notify('warning', 'Hari Sudah Berlalu', `Akun selain administrator tidak dapat menambah atau mengubah laporan pada tanggal ${lapDateVal}.`);
+        }
         const btn = document.getElementById('btnSkSaveLaporan');
         if (btn) btn.disabled = true;
 
@@ -2732,6 +2756,9 @@
 
     // Hapus dokumen terbit terbaru langsung dari badge header
     document.getElementById('btnSkDelLatestTerbit')?.addEventListener('click', async (e) => {
+        if (!CAN_DELETE_PUBLISHED) {
+            return notify('warning', 'Akses Dibatasi', 'Hanya administrator yang dapat menghapus dokumen Siaga SAR Khusus yang telah terbit.');
+        }
         const btn = e.currentTarget;
         const idDokumen = Number(btn.dataset.idDokumen || 0);
         const versi = Number(btn.dataset.versi || 0);
@@ -2938,9 +2965,9 @@
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5 shrink-0 pl-9 sm:pl-0">
                     <button type="button" class="sk-dok-card-preview inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-orange-500/10 hover:bg-orange-600 text-orange-700 dark:text-orange-300 hover:text-white border border-orange-500/25 text-[11px] font-semibold transition cursor-pointer" data-idx="${idx}">${EYE_SVG}<span>Lihat</span></button>
-                    <button type="button" class="sk-dok-card-edit inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold transition cursor-pointer" data-idx="${idx}">${EDIT_SVG}<span>Edit</span></button>
+                    ${CAN_MODIFY_DATE ? `<button type="button" class="sk-dok-card-edit inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold transition cursor-pointer" data-idx="${idx}">${EDIT_SVG}<span>Edit</span></button>` : ''}
                     <a href="${esc(it.url)}" download="${esc(safeDl)}" class="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold transition no-underline">${DOWNLOAD_SVG}<span>Unduh</span></a>
-                    <button type="button" class="sk-dok-card-rm inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white dark:bg-rose-500/15 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30 text-[11px] font-semibold transition cursor-pointer" data-idx="${idx}">${TRASH_SVG}<span>Hapus</span></button>
+                    ${CAN_MODIFY_DATE ? `<button type="button" class="sk-dok-card-rm inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white dark:bg-rose-500/15 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30 text-[11px] font-semibold transition cursor-pointer" data-idx="${idx}">${TRASH_SVG}<span>Hapus</span></button>` : ''}
                 </div>
             </div>`;
         }).join('');

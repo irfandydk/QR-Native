@@ -311,9 +311,58 @@ class SiagaKhususApiController extends BaseApiController {
         ]));
     }
 
+    public static function checkMutationRestriction(string $action, array $ctx = [], ?bool $isAdmin = null, ?string $today = null): ?string {
+        if ($action === 'delete_published_doc') {
+            return SiagaKhususModel::canDeletePublishedDocument($isAdmin)
+                ? null
+                : 'Akses ditolak: Hanya administrator yang dapat menghapus dokumen Siaga SAR Khusus yang telah terbit.';
+        }
+
+        $dailyActions = [
+            'save_laporan',
+            'delete_laporan',
+            'save_draft',
+            'publish_dokumen',
+            'manage_dokumentasi',
+            'save_kehadiran',
+            'reconcile_kehadiran',
+            'add_kehadiran',
+            'delete_kehadiran',
+        ];
+        if (!in_array($action, $dailyActions, true)) {
+            return null;
+        }
+
+        $label = trim((string)($ctx['label'] ?? 'data laporan'));
+        foreach (['existing_tanggal', 'tanggal'] as $dateKey) {
+            $tgl = trim((string)($ctx[$dateKey] ?? ''));
+            if ($tgl === '' || !preg_match('/^\d{4}-\d{2}-\d{2}\z/', $tgl)) {
+                continue;
+            }
+            if (!SiagaKhususModel::canModifyDate($tgl, $isAdmin, $today)) {
+                return "Akses ditolak: Akun selain administrator tidak dapat mengubah atau menghapus {$label} pada hari yang sudah berlalu ({$tgl}).";
+            }
+        }
+        return null;
+    }
+
+    private static function enforceMutationAccess(string $action, array $ctx = []): void {
+        $reason = self::checkMutationRestriction($action, $ctx);
+        if ($reason !== null) {
+            self::error($reason, 403, 'FORBIDDEN');
+        }
+    }
+
     private static function saveLaporan(array $input): void {
         self::requireAuth();
         try {
+            $id = (int)($input['id_laporan'] ?? 0);
+            $existing = $id > 0 ? SiagaKhususModel::getLaporanById($id) : null;
+            self::enforceMutationAccess('save_laporan', [
+                'tanggal' => trim((string)($input['tanggal'] ?? '')),
+                'existing_tanggal' => (string)($existing['tanggal'] ?? ''),
+                'label' => 'laporan regu',
+            ]);
             $user = AuthHelper::getCurrentUser();
             $id = SiagaKhususModel::saveLaporan($input, (string)($user['id'] ?? $user['username'] ?? ''));
             $laporan = SiagaKhususModel::getLaporanById($id);
@@ -375,6 +424,13 @@ class SiagaKhususApiController extends BaseApiController {
 
     private static function deleteLaporan(int $idLaporan): void {
         self::requireAuth();
+        $existing = $idLaporan > 0 ? SiagaKhususModel::getLaporanById($idLaporan) : null;
+        if ($existing) {
+            self::enforceMutationAccess('delete_laporan', [
+                'existing_tanggal' => (string)($existing['tanggal'] ?? ''),
+                'label' => 'laporan regu',
+            ]);
+        }
         $ok = SiagaKhususModel::deleteLaporan($idLaporan);
         self::json(['deleted' => $ok]);
     }
@@ -420,6 +476,12 @@ class SiagaKhususApiController extends BaseApiController {
             $tanggal = trim((string)($input['tanggal'] ?? ''));
             $idPosko = (int)($input['id_posko'] ?? 0);
             $idLaporan = !empty($input['id_laporan']) ? (int)$input['id_laporan'] : null;
+            $existingLap = ($idLaporan !== null && $idLaporan > 0) ? SiagaKhususModel::getLaporanById($idLaporan) : null;
+            self::enforceMutationAccess('manage_dokumentasi', [
+                'tanggal' => $tanggal,
+                'existing_tanggal' => (string)($existingLap['tanggal'] ?? ''),
+                'label' => 'dokumentasi laporan',
+            ]);
             $op = strtolower(trim((string)($input['op'] ?? 'attach')));
 
             $res = SiagaKhususModel::manageLaporanDokumentasi(
@@ -466,6 +528,10 @@ class SiagaKhususApiController extends BaseApiController {
             if ($idPeriode <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal)) {
                 throw new InvalidArgumentException('Parameter periode/tanggal tidak valid.');
             }
+            self::enforceMutationAccess('save_draft', [
+                'tanggal' => $tanggal,
+                'label' => 'draf dokumen dan laporan',
+            ]);
 
             $syncedPoskos = [];
             $waGabungan = null;
@@ -520,6 +586,10 @@ class SiagaKhususApiController extends BaseApiController {
         try {
             $idPeriode = (int)($input['id_periode'] ?? 0);
             $tanggal = trim((string)($input['tanggal'] ?? ''));
+            self::enforceMutationAccess('save_kehadiran', [
+                'tanggal' => $tanggal,
+                'label' => 'daftar hadir',
+            ]);
             $items = is_array($input['items'] ?? null) ? $input['items'] : [];
             $periode = SiagaKhususModel::getPeriodeById($idPeriode);
             if (!$periode) {
@@ -544,6 +614,10 @@ class SiagaKhususApiController extends BaseApiController {
             if ($idPeriode <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal)) {
                 self::error('Periode dan tanggal wajib valid.', 400);
             }
+            self::enforceMutationAccess('reconcile_kehadiran', [
+                'tanggal' => $tanggal,
+                'label' => 'daftar hadir',
+            ]);
             if (class_exists('AiHelper') && AiHelper::isConfigured()) {
                 self::checkAiRateLimit();
                 if (session_status() === PHP_SESSION_ACTIVE) {
@@ -564,6 +638,10 @@ class SiagaKhususApiController extends BaseApiController {
         try {
             $idPeriode = (int)($input['id_periode'] ?? 0);
             $tanggal = trim((string)($input['tanggal'] ?? ''));
+            self::enforceMutationAccess('add_kehadiran', [
+                'tanggal' => $tanggal,
+                'label' => 'daftar hadir',
+            ]);
             if (is_array($input['items'] ?? null) && !empty($input['items'])) {
                 $res = SiagaKhususJadwalService::addManualAttendanceBulk($idPeriode, $tanggal, $input['items']);
                 if (class_exists('AuditHelper')) {
@@ -599,6 +677,10 @@ class SiagaKhususApiController extends BaseApiController {
         try {
             $idPeriode = (int)($input['id_periode'] ?? 0);
             $tanggal = trim((string)($input['tanggal'] ?? ''));
+            self::enforceMutationAccess('delete_kehadiran', [
+                'tanggal' => $tanggal,
+                'label' => 'daftar hadir',
+            ]);
             $items = is_array($input['items'] ?? null) ? $input['items'] : [];
             $res = SiagaKhususJadwalService::deleteAttendanceEntries($idPeriode, $tanggal, $items);
             if (class_exists('AuditHelper')) {
@@ -752,6 +834,7 @@ class SiagaKhususApiController extends BaseApiController {
 
     private static function deletePublishedDokumen(int $idDokumen): void {
         self::requireAuth();
+        self::enforceMutationAccess('delete_published_doc');
         try {
             $res = SiagaKhususDokumenModel::deletePublishedVersion($idDokumen);
             if ($res === null) {
@@ -785,6 +868,10 @@ class SiagaKhususApiController extends BaseApiController {
             if ($idPeriode <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal)) {
                 throw new InvalidArgumentException('Parameter periode/tanggal tidak valid.');
             }
+            self::enforceMutationAccess('publish_dokumen', [
+                'tanggal' => $tanggal,
+                'label' => 'penerbitan dokumen',
+            ]);
             $res = SiagaKhususPublisherService::publish($idPeriode, $tanggal, $userId, $expectedRev);
             if ($res === null) {
                 self::error('Draf berubah sebelum diterbitkan. Muat ulang halaman lalu coba kembali.', 409, 'PUBLISH_CONFLICT');

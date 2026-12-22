@@ -14,6 +14,11 @@ if (!defined('APP_NAME')) {
 
 $meta = $doc['meta'] ?? [];
 $badgeText = $terbit ? 'TERBIT v' . (int)$terbit['versi'] : 'DRAF';
+$isAdmin = AuthHelper::isAdmin();
+$todayDate = SiagaKhususModel::todayDate();
+$canDeletePublishedDoc = SiagaKhususModel::canDeletePublishedDocument($isAdmin);
+$canModifyDate = SiagaKhususModel::canModifyDate($tanggal, $isAdmin, $todayDate);
+$isReadOnlyPastDate = !$canModifyDate;
 $backIndexUrl = BASE_URL . '/siaga_khusus.php?id_periode=' . (int)$idPeriode . '&tanggal=' . rawurlencode($tanggal);
 $printDraftUrl = BASE_URL . '/siaga_khusus.php?action=print&id_periode=' . (int)$idPeriode . '&tanggal=' . rawurlencode($tanggal) . '&draf=1';
 $printFinalUrl = BASE_URL . '/siaga_khusus.php?action=print&id_periode=' . (int)$idPeriode . '&tanggal=' . rawurlencode($tanggal);
@@ -26,6 +31,7 @@ $downloadFinalUrl = $printFinalUrl . '&format=pdf';
      data-id-periode="<?= (int)$idPeriode ?>"
      data-tanggal="<?= e($tanggal) ?>"
      data-rev="<?= (int)$rev ?>"
+     data-can-modify-date="<?= $canModifyDate ? '1' : '0' ?>"
      data-verify-url="<?= e((string)($verifyUrl ?? '')) ?>"
      data-public-url="<?= e((string)($publicUrl ?? '')) ?>"
      data-siaga-map='<?= jsonSafe($doc['siaga_khusus_map'] ?? []) ?>'>
@@ -39,6 +45,10 @@ $docStylesRaw = is_array($doc['styles'] ?? null) ? $doc['styles'] : [];
     'poskos' => $poskos ?? [],
     'allLaporan' => $allLaporan ?? [],
     'studioCollages' => $studioCollages ?? [],
+    'isAdmin' => $isAdmin,
+    'todayDate' => $todayDate,
+    'canDeletePublishedDoc' => $canDeletePublishedDoc,
+    'canModifyDate' => $canModifyDate,
     'sections' => [
         'catatan_penutup_map' => (object)(is_array($dsRaw['catatan_penutup_map'] ?? null) ? $dsRaw['catatan_penutup_map'] : []),
         'text_overrides' => (object)(is_array($dsRaw['text_overrides'] ?? null) ? $dsRaw['text_overrides'] : []),
@@ -78,21 +88,23 @@ $docStylesRaw = is_array($doc['styles'] ?? null) ? $doc['styles'] : [];
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
-                <span id="skInlineDirtyBadge" class="hidden items-center px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 text-[11px] font-bold">
-                    Perubahan kertas belum disimpan
-                </span>
-                <button type="button" id="btnSkToggleDokPanel" class="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition cursor-pointer">
-                    <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path stroke-linecap="round" stroke-linejoin="round" d="m21 15-3.086-3.086a2 2 0 00-2.828 0L6 21"/></svg>
-                    <span>Dokumentasi (<span class="tabular-nums"><?= count($doc['bagian_d'] ?? []) ?></span>)</span>
-                </button>
-                <button type="button" id="btnSkSaveDraft" class="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 transition cursor-pointer">
-                    <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5"/></svg>
-                    <span>Simpan Draf</span>
-                </button>
-                <button type="button" id="btnSkPublish" class="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold shadow-sm transition cursor-pointer">
-                    <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 4.875c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5A1.125 1.125 0 013.75 9.375v-4.5zM3.75 14.625c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5a1.125 1.125 0 01-1.125-1.125v-4.5zM13.5 4.875c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5A1.125 1.125 0 0113.5 9.375v-4.5z"/><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 14.625h2.25v2.25H13.5v-2.25zm4.5 0h2.25v2.25H18v-2.25zm-4.5 4.5h2.25v2.25H13.5v-2.25zm4.5 0h2.25v2.25H18v-2.25z"/></svg>
-                    <span>Terbitkan QR</span>
-                </button>
+                <?php if ($canModifyDate): ?>
+                    <span id="skInlineDirtyBadge" class="hidden items-center px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 text-[11px] font-bold">
+                        Perubahan kertas belum disimpan
+                    </span>
+                    <button type="button" id="btnSkToggleDokPanel" class="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition cursor-pointer">
+                        <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path stroke-linecap="round" stroke-linejoin="round" d="m21 15-3.086-3.086a2 2 0 00-2.828 0L6 21"/></svg>
+                        <span>Dokumentasi (<span class="tabular-nums"><?= count($doc['bagian_d'] ?? []) ?></span>)</span>
+                    </button>
+                    <button type="button" id="btnSkSaveDraft" class="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 transition cursor-pointer">
+                        <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5"/></svg>
+                        <span>Simpan Draf</span>
+                    </button>
+                    <button type="button" id="btnSkPublish" class="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold shadow-sm transition cursor-pointer">
+                        <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 4.875c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5A1.125 1.125 0 013.75 9.375v-4.5zM3.75 14.625c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5a1.125 1.125 0 01-1.125-1.125v-4.5zM13.5 4.875c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5A1.125 1.125 0 0113.5 9.375v-4.5z"/><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 14.625h2.25v2.25H13.5v-2.25zm4.5 0h2.25v2.25H18v-2.25zm-4.5 4.5h2.25v2.25H13.5v-2.25zm4.5 0h2.25v2.25H18v-2.25z"/></svg>
+                        <span>Terbitkan QR</span>
+                    </button>
+                <?php endif; ?>
                 <a id="btnSkPrintDoc" href="<?= e($terbit ? $printFinalUrl : $printDraftUrl) ?>" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold transition no-underline">
                     <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0110.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0l.229 2.523a1.125 1.125 0 01-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0021 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 00-1.913-.247M6.34 18H5.25A2.25 2.25 0 013 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.041 48.041 0 011.913-.247m10.5 0a48.536 48.536 0 00-10.5 0m10.5 0V3.375c0-.621-.504-1.125-1.125-1.125h-8.25c-.621 0-1.125.504-1.125 1.125v3.659M18 10.5h.008v.008H18V10.5zm-3 0h.008v.008H15V10.5z"/></svg>
                     <span>Cetak Dokumen</span>
@@ -123,6 +135,13 @@ $docStylesRaw = is_array($doc['styles'] ?? null) ? $doc['styles'] : [];
             </div>
         </div>
 
+        <?php if ($isReadOnlyPastDate): ?>
+            <div id="skDokPastLockedBanner" role="status" class="mt-2.5 pt-2.5 border-t border-amber-300/80 dark:border-amber-500/35 flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200 font-medium">
+                <svg class="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"/></svg>
+                <span><strong>Mode Lihat Saja (Hari Berlalu):</strong> Dokumen tanggal <strong><?= e($tanggal) ?></strong> terkunci bagi akun selain Administrator. Anda tetap dapat melihat, mencetak, dan mengunduh PDF.</span>
+            </div>
+        <?php endif; ?>
+
         <?php if (!empty($versions)): ?>
             <div class="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center gap-2 text-xs">
                 <span class="text-slate-500 dark:text-slate-400 font-semibold">Riwayat Versi:</span>
@@ -138,46 +157,55 @@ $docStylesRaw = is_array($doc['styles'] ?? null) ? $doc['styles'] : [];
                         <a href="<?= e($vUrl) ?>" target="_blank" rel="noopener" class="inline-flex items-center px-2.5 py-1 text-[11px] font-mono tabular-nums <?= $isCur ? 'text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-500/25' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700' ?>">
                             v<?= $vNo ?> (<?= e($vStatus) ?>)
                         </a>
-                        <button type="button"
-                                class="sk-btn-del-version inline-flex items-center justify-center px-1.5 py-1 border-l <?= $isCur ? 'border-emerald-300 dark:border-emerald-500/40' : 'border-slate-200 dark:border-slate-600' ?> text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-500/20 cursor-pointer"
-                                data-id-dokumen="<?= $vId ?>"
-                                data-versi="<?= $vNo ?>"
-                                data-status="<?= e($vStatus) ?>"
-                                title="Hapus dokumen terbit v<?= $vNo ?>"
-                                aria-label="Hapus dokumen terbit v<?= $vNo ?>">
-                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/></svg>
-                        </button>
+                        <?php if ($canDeletePublishedDoc): ?>
+                            <button type="button"
+                                    class="sk-btn-del-version inline-flex items-center justify-center px-1.5 py-1 border-l <?= $isCur ? 'border-emerald-300 dark:border-emerald-500/40' : 'border-slate-200 dark:border-slate-600' ?> text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-500/20 cursor-pointer"
+                                    data-id-dokumen="<?= $vId ?>"
+                                    data-versi="<?= $vNo ?>"
+                                    data-status="<?= e($vStatus) ?>"
+                                    title="Hapus dokumen terbit v<?= $vNo ?>"
+                                    aria-label="Hapus dokumen terbit v<?= $vNo ?>">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/></svg>
+                            </button>
+                        <?php endif; ?>
                     </span>
                 <?php endforeach; ?>
             </div>
         <?php endif; ?>
     </div>
 
-    <!-- Panel Kelola Dokumentasi Bagian D per Tim / Regu (Layar Saja, Tidak Ikut Cetak) -->
-    <section id="skDokBagianDPanel" class="no-print hidden rounded-2xl border border-violet-300/80 dark:border-violet-500/40 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
-        <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700/80 bg-violet-50/70 dark:bg-violet-500/10 flex flex-wrap items-center justify-between gap-2">
-            <div>
-                <h2 class="text-sm font-bold text-slate-900 dark:text-white">Kelola Dokumentasi Bagian D (Per Tim / Regu)</h2>
-                <p class="text-[11px] text-slate-600 dark:text-slate-400">Unggah kolase baru atau pilih dari Studio Dokumentasi langsung per Tim/Posko &amp; Regu. Perubahan otomatis tersinkron ke laporan regu dan halaman <strong>D. DOKUMENTASI</strong>.</p>
+    <?php if ($canModifyDate): ?>
+        <!-- Panel Kelola Dokumentasi Bagian D per Tim / Regu (Layar Saja, Tidak Ikut Cetak) -->
+        <section id="skDokBagianDPanel" class="no-print hidden rounded-2xl border border-violet-300/80 dark:border-violet-500/40 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700/80 bg-violet-50/70 dark:bg-violet-500/10 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-sm font-bold text-slate-900 dark:text-white">Kelola Dokumentasi Bagian D (Per Tim / Regu)</h2>
+                    <p class="text-[11px] text-slate-600 dark:text-slate-400">Unggah kolase baru atau pilih dari Studio Dokumentasi langsung per Tim/Posko &amp; Regu. Perubahan otomatis tersinkron ke laporan regu dan halaman <strong>D. DOKUMENTASI</strong>.</p>
+                </div>
+                <button type="button" id="btnSkCloseDokPanel" class="px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">Tutup Panel</button>
             </div>
-            <button type="button" id="btnSkCloseDokPanel" class="px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">Tutup Panel</button>
-        </div>
-        <div id="skDokPerTimList" class="p-4 space-y-3 text-xs"></div>
-    </section>
+            <div id="skDokPerTimList" class="p-4 space-y-3 text-xs"></div>
+        </section>
+    <?php endif; ?>
 
     <div class="rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-slate-100 dark:bg-slate-950/60 p-3 sm:p-5 overflow-x-auto">
         <p class="text-xs text-slate-600 dark:text-slate-400 mb-3 text-center">
-            Klik teks mana saja di kertas (kop, metadata, <strong>Tabel A &amp; B</strong>, catatan penutup, blok TTD, hingga lokasi <strong>Dokumentasi</strong>) untuk mengedit langsung, lalu gunakan <strong>toolbar format melayang</strong> di bawah layar untuk mengatur font, ukuran, perataan, dan undo/redo.
+            <?php if ($canModifyDate): ?>
+                Klik teks mana saja di kertas (kop, metadata, <strong>Tabel A &amp; B</strong>, catatan penutup, blok TTD, hingga lokasi <strong>Dokumentasi</strong>) untuk mengedit langsung, lalu gunakan <strong>toolbar format melayang</strong> di bawah layar untuk mengatur font, ukuran, perataan, dan undo/redo.
+            <?php else: ?>
+                Pratinjau dokumen terkunci (<strong>Mode Lihat Saja</strong>) untuk tanggal yang sudah berlalu.
+            <?php endif; ?>
         </p>
         <?php
-          $mode = 'editor';
+          $mode = $canModifyDate ? 'editor' : ($terbit ? 'final' : 'pratinjau');
           $qrUrl = $verifyUrl;
           $versiLabel = $badgeText;
           include __DIR__ . '/partials/dokumen_sheet.php';
         ?>
     </div>
 
-    <!-- Floating Format & Undo/Redo Toolbar (Layar Saja, Non-Intrusif) -->
+    <?php if ($canModifyDate): ?>
+        <!-- Floating Format & Undo/Redo Toolbar (Layar Saja, Non-Intrusif) -->
     <div id="skFloatingFormatBar"
          class="no-print fixed bottom-3 left-1/2 -translate-x-1/2 z-40 max-w-[96vw] rounded-2xl border border-slate-300/90 dark:border-slate-600/90 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-xl px-2.5 py-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto text-slate-700 dark:text-slate-200"
          role="toolbar"
@@ -288,5 +316,6 @@ $docStylesRaw = is_array($doc['styles'] ?? null) ? $doc['styles'] : [];
         <span class="font-serif font-extrabold text-orange-600 dark:text-orange-400">Aa</span>
         <span>Format</span>
     </button>
+    <?php endif; ?>
 </div>
 <script src="<?= assetUrl('assets/vendor/qrcode/qrcode.min.js') ?>"></script>

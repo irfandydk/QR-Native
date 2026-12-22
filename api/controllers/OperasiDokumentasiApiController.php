@@ -530,7 +530,7 @@ class OperasiDokumentasiApiController extends BaseApiController {
             if ($docId !== null) {
                 $updated = OperasiDokumentasiModel::update($docId, $targetOperasiId, $postData, $file, $thumb, $auditUid, $expectedOperasiId);
                 $skAttach = null;
-                if (class_exists('SiagaKhususModel') && (int)($postData['sk_id_periode'] ?? 0) > 0 && trim((string)($postData['sk_tanggal'] ?? '')) !== '') {
+                if (class_exists('SiagaKhususModel') && (int)($postData['sk_id_periode'] ?? 0) > 0 && trim((string)($postData['sk_tanggal'] ?? '')) !== '' && SiagaKhususModel::canModifyDate(trim((string)($postData['sk_tanggal'] ?? '')))) {
                     try {
                         $skAttach = SiagaKhususModel::attachFromStudioSave($postData, $updated, $auditUid);
                     } catch (Throwable $skErr) {
@@ -546,7 +546,7 @@ class OperasiDokumentasiApiController extends BaseApiController {
             } else {
                 $saved = OperasiDokumentasiModel::store($targetOperasiId, $postData, $file, $thumb, $auditUid);
                 $skAttach = null;
-                if (class_exists('SiagaKhususModel') && (int)($postData['sk_id_periode'] ?? 0) > 0 && trim((string)($postData['sk_tanggal'] ?? '')) !== '') {
+                if (class_exists('SiagaKhususModel') && (int)($postData['sk_id_periode'] ?? 0) > 0 && trim((string)($postData['sk_tanggal'] ?? '')) !== '' && SiagaKhususModel::canModifyDate(trim((string)($postData['sk_tanggal'] ?? '')))) {
                     try {
                         $skAttach = SiagaKhususModel::attachFromStudioSave($postData, $saved, $auditUid);
                     } catch (Throwable $skErr) {
