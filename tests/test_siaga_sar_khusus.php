@@ -2862,6 +2862,144 @@ TXT;
         && str_contains($htmlDokAdminPast, 'contenteditable="plaintext-only"'),
         'V12 #17: Pembatasan operator non-admin (larangan hapus dokumen terbit & kunci penuh hari lampau di API/Studio/View), sementara Admin tetap akses penuh'
     );
+
+    // 12.18 Regresi tabrakan nama roster Kamis 2026-12-24 (ABDUL RAHMAN vs LAODE ABD RAHMAN,
+    // RAHMAN vs RAHMAN HASAN, SUANDI vs SUSANDI PADLI) + pasangan rawan lain (FIRMAN S.I.P/S.Sos,
+    // ASEP/MUH. ASEP WAGE, KHAIDIR/ERNI KADIR, DAYAN/YAYAN LA IHU, ARIFIN/ALIFIN, RISMAN/ISMAN)
+    $idPer18 = SiagaKhususModel::savePeriode([
+        'nama_periode' => 'Uji Regresi Tabrakan Roster Kamis',
+        'tanggal_mulai' => '2026-12-18',
+        'tanggal_selesai' => '2027-01-05',
+        'tanggal_puncak' => '2026-12-25',
+    ], 'test_user');
+    SiagaKhususModel::seedDefaultPoskos($idPer18);
+    SiagaKhususJadwalService::seedNataru2026Preset($idPer18, true);
+    $tgl18 = '2026-12-24';
+    $poskos18 = SiagaKhususModel::getPoskos($idPer18, true);
+    $pk18 = static function (string $kw) use ($poskos18): int {
+        foreach ($poskos18 as $pk) {
+            if (stripos((string)$pk['nama_unit_wa'], $kw) !== false) return (int)$pk['id_posko'];
+        }
+        return 0;
+    };
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPer18, 'id_posko' => $pk18('KANTOR PENCARIAN'), 'tanggal' => $tgl18, 'shift_ke' => 1,
+        'shift_label' => 'BRAVO', 'tempat' => 'Pelabuhan Kendari', 'personil_regu' => 'BRAVO',
+        'personil_nama' => ['LAODE ABD RAHMAN', 'FIRMAN, S.I.P', 'MUH. ASEP WAGE', 'ERNI KADIR A.M.K.'],
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPer18, 'id_posko' => $pk18('BAU-BAU'), 'tanggal' => $tgl18, 'shift_ke' => 1,
+        'shift_label' => 'ALFA', 'tempat' => 'Pelabuhan Murhum', 'personil_regu' => 'ALFA',
+        'personil_nama' => ['YAYAN LA IHU, S.H'],
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPer18, 'id_posko' => $pk18('Wakatobi'), 'tanggal' => $tgl18, 'shift_ke' => 1,
+        'shift_label' => 'ALFA', 'tempat' => 'Pelabuhan Wanci', 'personil_regu' => 'ALFA',
+        'personil_nama' => ['SUSANDI PADLI', 'RAHMAN HASAN', 'ALIFIN'],
+    ], 'test_user');
+    SiagaKhususModel::saveLaporan([
+        'id_periode' => $idPer18, 'id_posko' => $pk18('Konawe Utara'), 'tanggal' => $tgl18, 'shift_ke' => 1,
+        'shift_label' => 'ALFA', 'tempat' => 'Pelabuhan Molawe', 'personil_regu' => 'ALFA',
+        'personil_nama' => ['ISMAN'],
+    ], 'test_user');
+
+    $add18 = SiagaKhususJadwalService::addManualAttendanceBulk($idPer18, $tgl18, [
+        ['grup_hadir_no' => 2, 'nama' => 'ABDUL RAHMAN', 'status' => 'HADIR'],
+        ['grup_hadir_no' => 5, 'nama' => 'RAHMAN', 'status' => 'HADIR'],
+        ['grup_hadir_no' => 5, 'nama' => 'SUANDI', 'status' => 'HADIR'],
+        ['grup_hadir_no' => 1, 'nama' => 'FIRMAN, S.Sos', 'status' => 'HADIR'],
+        ['grup_hadir_no' => 1, 'nama' => 'ASEP, S.I.P., M.P.W.K', 'status' => 'HADIR'],
+        ['grup_hadir_no' => 1, 'nama' => 'KHAIDIR', 'status' => 'HADIR'],
+        ['grup_hadir_no' => 4, 'nama' => 'DAYAN, S.H', 'status' => 'HADIR'],
+        ['grup_hadir_no' => 5, 'nama' => 'ARIFIN', 'status' => 'HADIR'],
+        ['grup_hadir_no' => 1, 'nama' => 'RISMAN', 'status' => 'HADIR'],
+    ]);
+    $expected18 = [
+        '1|Laode Abd Rahman', '1|Firman, S.I.P', '1|Muh. Asep Wage', '1|Erni Kadir, A.Mk.',
+        '1|Firman, S.Sos', '1|Asep, S.I.P., M.P.W.K', '1|Khaidir', '1|Risman',
+        '2|Abdul Rahman',
+        '4|Yayan La Ihu, S.H', '4|Dayan, S.H',
+        '5|Susandi Padli', '5|Rahman Hasan', '5|Alifin', '5|Rahman', '5|Suandi', '5|Arifin',
+        '6|Isman',
+    ];
+    $collectKeys18 = static function (array $da): array {
+        $keys = [];
+        foreach (($da['groups'] ?? []) as $gg) {
+            foreach ((array)($gg['items'] ?? []) as $it) {
+                $keys[] = (int)$gg['grup_hadir_no'] . '|' . (string)$it['nama'];
+            }
+        }
+        return $keys;
+    };
+    $hasAll18 = static function (array $keys) use ($expected18): bool {
+        if (count($keys) !== 18) return false;
+        foreach ($expected18 as $ek) {
+            if (!in_array($ek, $keys, true)) return false;
+        }
+        return true;
+    };
+
+    $da18AfterAdd = SiagaKhususJadwalService::getDailyAttendance($idPer18, $tgl18);
+    $keys18Add = $collectKeys18($da18AfterAdd);
+    $wa18 = SiagaKhususJadwalService::formatWaKehadiran(SiagaKhususModel::getPeriodeById($idPer18), $tgl18, $da18AfterAdd);
+
+    $refStatus18 = [];
+    foreach (($da18AfterAdd['schedule_reference']['groups'] ?? []) as $rg) {
+        foreach ((array)($rg['items'] ?? []) as $rit) {
+            $refStatus18[(int)$rg['grup_hadir_no'] . '|' . mb_strtolower((string)$rit['nama'])] = (string)$rit['check_status'];
+        }
+    }
+
+    // Simpan Kehadiran (simulasi tombol UI) harus mempertahankan seluruh 18 nama
+    $saveItems18 = [];
+    foreach (($da18AfterAdd['groups'] ?? []) as $gg) {
+        foreach ((array)($gg['items'] ?? []) as $it) {
+            $saveItems18[] = [
+                'grup_hadir_no' => (int)$gg['grup_hadir_no'],
+                'id_regu' => $it['id_regu'] ?? null,
+                'nama' => (string)$it['nama'],
+                'raw_nama_db' => (string)($it['raw_nama_db'] ?? ''),
+                'from_manual' => !empty($it['from_manual']),
+                'preserve_group' => true,
+                'status' => (string)$it['status'],
+                'keterangan' => (string)($it['keterangan'] ?? ''),
+                'is_included' => !empty($it['is_included']),
+            ];
+        }
+    }
+    SiagaKhususJadwalService::saveAttendanceBulk($idPer18, $tgl18, $saveItems18);
+    $keys18Save = $collectKeys18(SiagaKhususJadwalService::getDailyAttendance($idPer18, $tgl18));
+
+    // Rekonsiliasi (Smart Analis) harus mempertahankan seluruh 18 nama (ASEP != MUH. ASEP WAGE & baris manual tidak hilang)
+    $rec18 = SiagaKhususJadwalService::reconcileAttendanceWithAi($idPer18, $tgl18);
+    $keys18Rec = $collectKeys18($rec18['kehadiran'] ?? []);
+
+    $directFirmanDiff = SiagaKhususJadwalService::matchCanonicalPerson('FIRMAN, S.I.P', [['nama' => 'FIRMAN, S.Sos', 'grup_hadir_no' => 1]], 1);
+    $directLaodeDiff = SiagaKhususJadwalService::matchCanonicalPerson('ABDUL RAHMAN', [['nama' => 'LAODE ABD RAHMAN', 'grup_hadir_no' => 1]], 2);
+
+    assertSk(
+        (int)($add18['added_count'] ?? 0) === 9
+        && empty($add18['skipped_duplicates'])
+        && $hasAll18($keys18Add)
+        && $hasAll18($keys18Save)
+        && $hasAll18($keys18Rec)
+        && substr_count($wa18, 'Firman✅') === 2
+        && str_contains($wa18, 'Abdul Rahman✅')
+        && str_contains($wa18, 'Rahman✅')
+        && str_contains($wa18, 'Suandi✅')
+        && str_contains($wa18, 'Asep✅')
+        && str_contains($wa18, 'Muh. Asep Wage✅')
+        && str_contains($wa18, 'Khaidir✅')
+        && str_contains($wa18, 'Dayan✅')
+        && str_contains($wa18, 'Arifin✅')
+        && str_contains($wa18, 'Risman✅')
+        && ($refStatus18['2|abdul rahman'] ?? '') === 'SESUAI'
+        && ($refStatus18['5|rahman'] ?? '') === 'SESUAI'
+        && ($refStatus18['5|suandi'] ?? '') === 'SESUAI'
+        && $directFirmanDiff === null
+        && $directLaodeDiff === null,
+        'V12 #18: Regresi tabrakan roster Kamis (ABDUL RAHMAN/RAHMAN/SUANDI + FIRMAN/ASEP/KHAIDIR/DAYAN/ARIFIN/RISMAN) tahan tambah, simpan & rekonsiliasi'
+    );
 } finally {
     if ($initialSqlDump !== '') {
         try {

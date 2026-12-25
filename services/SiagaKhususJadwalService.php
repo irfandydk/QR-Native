@@ -529,8 +529,8 @@ class SiagaKhususJadwalService {
                 if ($inBaseLow !== '' && $inBaseLow === $cBaseLow && $inCount === 1) {
                     $inNoParen = trim((string)(preg_replace('/\([^)]*\)/u', '', $inProf['raw_clean']) ?? ''));
                     $cNoParen = trim((string)(preg_replace('/\([^)]*\)/u', '', $candName) ?? ''));
-                    $inSuffix = strtolower((string)(preg_replace('/[^a-z]+/', '', substr($inNoParen, strlen($inProf['base']))) ?? ''));
-                    $cSuffix = strtolower((string)(preg_replace('/[^a-z]+/', '', substr($cNoParen, strlen($cProf['base']))) ?? ''));
+                    $inSuffix = strtolower((string)(preg_replace('/[^a-z]+/i', '', substr($inNoParen, strlen($inProf['base']))) ?? ''));
+                    $cSuffix = strtolower((string)(preg_replace('/[^a-z]+/i', '', substr($cNoParen, strlen($cProf['base']))) ?? ''));
                     if ($inSuffix !== '' && $cSuffix !== '' && $inSuffix !== $cSuffix && !str_starts_with($inSuffix, $cSuffix) && !str_starts_with($cSuffix, $inSuffix)) {
                         continue;
                     }
@@ -639,6 +639,12 @@ class SiagaKhususJadwalService {
                         // Izinkan coverage 0.75 bila seluruh sisi cocok + minimal 1 token non-umum kuat + inisial (mis. "Isradjiman S" -> "Israjidman Sumala")
                         $passesCoverage = $coverage >= 0.78
                             || ($isFullSideSubset && $matchedNonPrefixSig >= 1 && $coverage >= 0.75 && $matchedSum >= 1.50);
+                        $isCrossGrup = ($preferredGrupNo !== null && isset($cand['grup_hadir_no']) && (int)$cand['grup_hadir_no'] !== $preferredGrupNo);
+                        $inHasMarga = in_array('laode', $inTokens, true) || in_array('waode', $inTokens, true);
+                        $cHasMarga = in_array('laode', $cTokens, true) || in_array('waode', $cTokens, true);
+                        if ($isCrossGrup && $inHasMarga !== $cHasMarga && $matchedNonPrefixSig <= 1) {
+                            $passesCoverage = false;
+                        }
                         if ($matchedNonPrefixSig >= 1 && $matchedCount >= 2 && $passesCoverage) {
                             $bonus = ($isFullSideSubset && $matchedNonPrefixSig >= 2) ? 91.5
                                 : ($isFullSideSubset ? 88.5 : 85.0);
@@ -1287,8 +1293,25 @@ class SiagaKhususJadwalService {
         foreach ($overrideRows as &$k) {
             $cleanOvName = self::cleanDisplayName((string)$k['nama_personil']);
             $k['_clean_nama'] = $cleanOvName;
+            $k['_roster_key'] = '';
+            $k['_roster_candidate'] = null;
             if ($cleanOvName === '') {
                 continue;
+            }
+            if (!empty($rosterCandidates)) {
+                $ovGrupNo = (int)$k['grup_hadir_no'];
+                $ovNameForId = $cleanOvName;
+                if ($ovGrupNo === 0 && preg_match('/^(.*?)\s*\(([^)]+)\)\s*$/u', $cleanOvName, $kpm) && trim($kpm[1]) !== '') {
+                    $maybeLow = mb_strtolower(trim($kpm[2]));
+                    if (!in_array($maybeLow, ['sakit', 'cuti', 'izin', 'ijin', 'dinas luar', 'dl', 'tidak hadir', 'hadir'], true)) {
+                        $ovNameForId = self::cleanDisplayName($kpm[1]);
+                    }
+                }
+                $ovId = self::resolveRosterIdentity($ovNameForId, $rosterCandidates, $ovGrupNo);
+                if ($ovId !== null) {
+                    $k['_roster_key'] = (string)$ovId['roster_key'];
+                    $k['_roster_candidate'] = $ovId['candidate'];
+                }
             }
             $key = (int)$k['grup_hadir_no'] . '|' . mb_strtolower($cleanOvName);
             if (!isset($overrides[$key])) {
@@ -1318,9 +1341,28 @@ class SiagaKhususJadwalService {
             }
         };
 
-        $matchOverride = static function (string $targetName, int $targetGrupNo) use (&$overrideRows, &$usedOverrideIds): ?array {
+        $matchOverride = static function (string $targetName, int $targetGrupNo, string $targetRosterKey = '') use (&$overrideRows, &$usedOverrideIds): ?array {
             $best = null;
             $targetLower = mb_strtolower(self::cleanDisplayName($targetName));
+            // 0. Exact roster_key match (grup sama terlebih dulu, lalu lintas grup)
+            if ($targetRosterKey !== '') {
+                foreach ([true, false] as $sameGrupOnly) {
+                    foreach ($overrideRows as $ov) {
+                        $oid = (int)($ov['id_kehadiran'] ?? 0);
+                        if (isset($usedOverrideIds[$oid])) continue;
+                        $ovGrup = (int)($ov['grup_hadir_no'] ?? 0);
+                        if ($sameGrupOnly && $ovGrup !== $targetGrupNo) continue;
+                        if ((string)($ov['_roster_key'] ?? '') === $targetRosterKey) {
+                            $best = $ov;
+                            $usedOverrideIds[$oid] = true;
+                            break 2;
+                        }
+                    }
+                }
+                if ($best !== null) {
+                    return $best;
+                }
+            }
             // 1. Exact clean match pada grup sama terlebih dulu, lalu lintas grup
             foreach ([true, false] as $sameGrupOnly) {
                 foreach ($overrideRows as $ov) {
@@ -1328,6 +1370,8 @@ class SiagaKhususJadwalService {
                     if (isset($usedOverrideIds[$oid])) continue;
                     $ovGrup = (int)($ov['grup_hadir_no'] ?? 0);
                     if ($sameGrupOnly && $ovGrup !== $targetGrupNo) continue;
+                    $ovRosterKey = (string)($ov['_roster_key'] ?? '');
+                    if ($targetRosterKey !== '' && $ovRosterKey !== '' && $ovRosterKey !== $targetRosterKey) continue;
                     if (mb_strtolower((string)($ov['_clean_nama'] ?? '')) === $targetLower) {
                         $best = $ov;
                         $usedOverrideIds[$oid] = true;
@@ -1343,6 +1387,9 @@ class SiagaKhususJadwalService {
             foreach ($overrideRows as $ov) {
                 $oid = (int)($ov['id_kehadiran'] ?? 0);
                 if (isset($usedOverrideIds[$oid])) continue;
+                $ovRosterKey = (string)($ov['_roster_key'] ?? '');
+                if ($targetRosterKey !== '' && $ovRosterKey !== '' && $ovRosterKey !== $targetRosterKey) continue;
+                if ((($targetRosterKey === '') !== ($ovRosterKey === '')) && (int)($ov['grup_hadir_no'] ?? 0) !== $targetGrupNo) continue;
                 $pool[] = [
                     'nama' => (string)($ov['_clean_nama'] ?? ''),
                     'grup_hadir_no' => (int)($ov['grup_hadir_no'] ?? 0),
@@ -1501,7 +1548,7 @@ class SiagaKhususJadwalService {
                         continue;
                     }
 
-                    $ov = $matchOverride($displayNama, $gNo);
+                    $ov = $matchOverride($displayNama, $gNo, $matchedRosterKey);
                     $status = $ov ? strtoupper((string)$ov['status']) : ($parsedNm['status'] ?? 'HADIR');
                     if (!in_array($status, self::VALID_STATUS, true)) {
                         $status = 'HADIR';
@@ -1537,21 +1584,38 @@ class SiagaKhususJadwalService {
                 $ovClean = (string)($ov['_clean_nama'] ?? '');
                 if ($ovClean === '' || empty($flatItems)) continue;
                 $ovRegu = $ov['id_regu'] !== null ? (int)$ov['id_regu'] : null;
+                $ovGrup = (int)$ov['grup_hadir_no'];
+                $ovRosterKey = (string)($ov['_roster_key'] ?? '');
                 $candPool = [];
+                $matchedFlatIdx = null;
                 foreach ($flatItems as $fi => $fv) {
+                    $fvKey = (string)($fv['_roster_key'] ?? '');
+                    if ($ovRosterKey !== '' && $fvKey !== '') {
+                        if ($ovRosterKey === $fvKey) {
+                            $matchedFlatIdx = $fi;
+                            break;
+                        }
+                        continue;
+                    }
                     if ($ovRegu !== null && $fv['id_regu'] !== null && (int)$fv['id_regu'] !== $ovRegu) {
+                        continue;
+                    }
+                    if ((($ovRosterKey === '') !== ($fvKey === '')) && (int)$fv['grup_hadir_no'] !== $ovGrup) {
                         continue;
                     }
                     $candPool[] = ['nama' => $fv['nama'], 'grup_hadir_no' => $fv['grup_hadir_no'], '_idx' => $fi];
                 }
-                if (empty($candPool)) continue;
-                $m = self::matchCanonicalPerson($ovClean, $candPool, (int)$ov['grup_hadir_no']);
-                if ($m !== null) {
+                if ($matchedFlatIdx === null && !empty($candPool)) {
+                    $m = self::matchCanonicalPerson($ovClean, $candPool, $ovGrup);
+                    if ($m !== null) {
+                        $matchedFlatIdx = (int)$m['candidate']['_idx'];
+                    }
+                }
+                if ($matchedFlatIdx !== null) {
                     $usedOverrideIds[$oid] = true;
-                    $idx = (int)$m['candidate']['_idx'];
-                    $flatItems[$idx] = $mergeOverrideStatus($flatItems[$idx], $ov);
-                    if ($flatItems[$idx]['_roster_key'] === '') {
-                        $flatItems[$idx]['nama'] = self::pickCleanerDisplayName($flatItems[$idx]['nama'], $ovClean);
+                    $flatItems[$matchedFlatIdx] = $mergeOverrideStatus($flatItems[$matchedFlatIdx], $ov);
+                    if ($flatItems[$matchedFlatIdx]['_roster_key'] === '') {
+                        $flatItems[$matchedFlatIdx]['nama'] = self::pickCleanerDisplayName($flatItems[$matchedFlatIdx]['nama'], $ovClean);
                     }
                 }
             }
@@ -1601,13 +1665,14 @@ class SiagaKhususJadwalService {
                     if (isset($seen[$normKey])) continue;
                     $seen[$normKey] = true;
 
-                    $ov = $matchOverride($nama, $gNo);
+                    $schedRosterKey = $idRegu . '|' . mb_strtolower($nama);
+                    $ov = $matchOverride($nama, $gNo, $schedRosterKey);
                     $status = $ov ? strtoupper((string)$ov['status']) : 'HADIR';
                     if (!in_array($status, self::VALID_STATUS, true)) {
                         $status = 'HADIR';
                     }
                     $item = [
-                        '_roster_key' => $idRegu . '|' . mb_strtolower($nama),
+                        '_roster_key' => $schedRosterKey,
                         'nama' => $nama,
                         'peran' => trim((string)($ang['peran'] ?? '')),
                         'id_regu' => $idRegu,
@@ -1628,6 +1693,15 @@ class SiagaKhususJadwalService {
                     foreach ($overrideRows as $extraOv) {
                         $eoid = (int)($extraOv['id_kehadiran'] ?? 0);
                         if (isset($usedOverrideIds[$eoid])) continue;
+                        $eoKey = (string)($extraOv['_roster_key'] ?? '');
+                        if ($eoKey !== '' && $eoKey !== $item['_roster_key']) {
+                            continue;
+                        }
+                        if ($eoKey === $item['_roster_key']) {
+                            $usedOverrideIds[$eoid] = true;
+                            $item = $mergeOverrideStatus($item, $extraOv);
+                            continue;
+                        }
                         $extraMatch = self::matchCanonicalPerson((string)($extraOv['_clean_nama'] ?? ''), [['nama' => $nama, 'grup_hadir_no' => $gNo, 'is_scheduled_today' => true]], $gNo);
                         if ($extraMatch !== null) {
                             $usedOverrideIds[$eoid] = true;
@@ -1688,9 +1762,13 @@ class SiagaKhususJadwalService {
             }
 
             // Selesaikan identitas roster SEBELUM dedup agar dua orang berbeda (mis. Asmar vs Aswar Anas, Amiruddin vs Amirudin) tidak tertelan
-            $ovIdentity = !empty($rosterCandidates) ? self::resolveRosterIdentity($displayOvNama, $rosterCandidates, $gNo) : null;
-            $ovRosterKey = $ovIdentity['roster_key'] ?? '';
-            $matchedCand = $ovIdentity['candidate'] ?? null;
+            $ovRosterKey = (string)($ov['_roster_key'] ?? '');
+            $matchedCand = $ov['_roster_candidate'] ?? null;
+            if ($ovRosterKey === '' && $displayOvNama !== $cleanOvName && !empty($rosterCandidates)) {
+                $ovIdentity = self::resolveRosterIdentity($displayOvNama, $rosterCandidates, $gNo);
+                $ovRosterKey = $ovIdentity['roster_key'] ?? '';
+                $matchedCand = $ovIdentity['candidate'] ?? null;
+            }
 
             $allExistingPool = [];
             $exactRosterDupTarget = null;
@@ -1837,8 +1915,10 @@ class SiagaKhususJadwalService {
             $g['kategori'] = $cat;
             $g['kategori_label'] = self::categoryLabel($cat);
             foreach ($g['items'] as &$it) {
+                $itRosterKeyForAudit = (string)($it['_roster_key'] ?? '');
                 unset($it['_roster_key']);
                 $actualFlatForAudit[] = [
+                    'roster_key' => $itRosterKeyForAudit,
                     'nama' => $it['nama'],
                     'grup_hadir_no' => (int)$g['grup_hadir_no'],
                     'grup_hadir_nama' => (string)$g['grup_hadir_nama'],
@@ -1875,13 +1955,30 @@ class SiagaKhususJadwalService {
                 $spRegu = (int)$sp['id_regu'];
                 $matchedActual = null;
                 foreach ($actualFlatForAudit as $af) {
-                    if (!empty($af['id_regu']) && (int)$af['id_regu'] === $spRegu && mb_strtolower(self::stripAcademicTitles($af['nama'], false)) === mb_strtolower(self::stripAcademicTitles($sp['nama'], false))) {
+                    if ($sp['roster_key'] !== '' && $af['roster_key'] === $sp['roster_key']) {
                         $matchedActual = $af;
                         break;
                     }
                 }
                 if ($matchedActual === null) {
-                    $mAct = self::matchCanonicalPerson($sp['nama'], array_values(array_filter($actualFlatForAudit, static fn(array $af): bool => empty($af['id_regu']) || (int)$af['id_regu'] === $spRegu)), $spGrup, $sp['nama_regu']);
+                    foreach ($actualFlatForAudit as $af) {
+                        if (!empty($af['id_regu']) && (int)$af['id_regu'] === $spRegu && mb_strtolower(self::stripAcademicTitles($af['nama'], false)) === mb_strtolower(self::stripAcademicTitles($sp['nama'], false))) {
+                            $matchedActual = $af;
+                            break;
+                        }
+                    }
+                }
+                if ($matchedActual === null) {
+                    $mAct = self::matchCanonicalPerson(
+                        $sp['nama'],
+                        array_values(array_filter(
+                            $actualFlatForAudit,
+                            static fn(array $af): bool => ($af['roster_key'] === '' || $af['roster_key'] === $sp['roster_key'])
+                                && (empty($af['id_regu']) || (int)$af['id_regu'] === $spRegu)
+                        )),
+                        $spGrup,
+                        $sp['nama_regu']
+                    );
                     if ($mAct !== null) {
                         $matchedActual = $mAct['candidate'];
                     }
@@ -1906,6 +2003,8 @@ class SiagaKhususJadwalService {
                     foreach ($overrideRows as $ov) {
                         $ovSt = strtoupper((string)($ov['status'] ?? 'HADIR'));
                         if ($ovSt === 'HADIR') continue;
+                        $ovRk = (string)($ov['_roster_key'] ?? '');
+                        if ($ovRk !== '' && $ovRk !== $sp['roster_key']) continue;
                         $mOv = self::matchCanonicalPerson((string)($ov['_clean_nama'] ?? ''), [['nama' => $sp['nama'], 'grup_hadir_no' => $spGrup, 'is_scheduled_today' => true]], $spGrup);
                         if ($mOv !== null) {
                             $checkStatus = 'BERHALANGAN';
@@ -2760,6 +2859,37 @@ class SiagaKhususJadwalService {
         }
 
         $roster = self::buildRosterCandidates($idPeriode, $tanggal);
+        $lapRows = SiagaKhususModel::getLaporanByTanggal($idPeriode, $tanggal);
+        $poskos = SiagaKhususModel::getPoskos($idPeriode, false);
+        $regusAll = self::getRegus($idPeriode);
+        $poskoGrupMap = [];
+        foreach ($poskos as $pk) {
+            $poskoGrupMap[(int)$pk['id_posko']] = self::resolvePoskoAttendanceGroup($pk, $regusAll)['grup_no'];
+        }
+        $hasReportPersReconcile = false;
+        $reportedRosterKeys = [];
+        foreach ($lapRows as $lrPre) {
+            $pidPre = (int)($lrPre['id_posko'] ?? 0);
+            $gNoPre = $poskoGrupMap[$pidPre] ?? 1;
+            $rawShiftPre = trim((string)($lrPre['shift_label'] ?? ''));
+            $reguHintPre = trim((string)($lrPre['personil_regu'] ?: (!SiagaKhususModel::isGenericShiftLabel($rawShiftPre) ? $rawShiftPre : '')));
+            foreach ((array)($lrPre['personil_nama'] ?? []) as $rnPre) {
+                $parsedPre = self::extractInlineAttendanceStatus((string)$rnPre);
+                $nmPre = $parsedPre['nama'];
+                if ($nmPre === '') continue;
+                $hasReportPersReconcile = true;
+                if (!empty($roster)) {
+                    $nmMatchPre = $nmPre;
+                    if (preg_match('/^(.*?)\s*(\([^)]+\))\s*$/u', $nmPre, $rpmPre) && trim($rpmPre[1]) !== '') {
+                        $nmMatchPre = trim($rpmPre[1]);
+                    }
+                    $mPre = self::resolveRosterIdentity($nmMatchPre, $roster, $gNoPre, $reguHintPre);
+                    if ($mPre !== null && $mPre['roster_key'] !== '') {
+                        $reportedRosterKeys[$mPre['roster_key']] = true;
+                    }
+                }
+            }
+        }
         $kStmt = $db->prepare('SELECT * FROM SiagaKhususKehadiran WHERE id_periode = ? AND tanggal = ? ORDER BY id_kehadiran ASC');
         $kStmt->execute([$idPeriode, $tanggal]);
         $rows = $kStmt->fetchAll(PDO::FETCH_ASSOC);
@@ -2771,12 +2901,21 @@ class SiagaKhususJadwalService {
         $matchedCount = 0;
         $mergedCount = 0;
 
-        $addOrMerge = static function (array $rec, string $origName, int $origId) use (&$canonicalItems, &$idsToDelete, &$mergedCount, &$changes, $roster): void {
+        $addOrMerge = static function (array $rec, string $origName, int $origId) use (&$canonicalItems, &$idsToDelete, &$mergedCount, &$changes, $roster, $hasReportPersReconcile, $reportedRosterKeys): void {
             $gNo = (int)$rec['grup_hadir_no'];
             $nm = (string)$rec['nama'];
+            $recKey = (string)($rec['roster_key'] ?? '');
 
             $existingIdx = null;
             foreach ($canonicalItems as $ci => $cv) {
+                $cvKey = (string)($cv['roster_key'] ?? '');
+                if ($recKey !== '' && $cvKey !== '') {
+                    if ($recKey === $cvKey) {
+                        $existingIdx = $ci;
+                        break;
+                    }
+                    continue;
+                }
                 if ($cv['grup_hadir_no'] === $gNo && mb_strtolower($cv['nama']) === mb_strtolower($nm)) {
                     $existingIdx = $ci;
                     break;
@@ -2785,6 +2924,10 @@ class SiagaKhususJadwalService {
             if ($existingIdx === null && !empty($canonicalItems)) {
                 $pool = [];
                 foreach ($canonicalItems as $ci => $cv) {
+                    $cvKey = (string)($cv['roster_key'] ?? '');
+                    if ($recKey !== '' && $cvKey !== '' && $recKey !== $cvKey) {
+                        continue;
+                    }
                     if ($rec['id_regu'] !== null && $cv['id_regu'] !== null && $cv['id_regu'] !== $rec['id_regu']) {
                         continue;
                     }
@@ -2811,6 +2954,13 @@ class SiagaKhususJadwalService {
                 } elseif ($cur['keterangan'] === '' && $rec['keterangan'] !== '') {
                     $cur['keterangan'] = $rec['keterangan'];
                 }
+                if (($cur['roster_key'] ?? '') === '' && $recKey !== '') {
+                    $cur['roster_key'] = $recKey;
+                }
+                $effKey = (string)($cur['roster_key'] ?? $recKey);
+                if ($hasReportPersReconcile && $cur['status'] === 'HADIR' && $effKey !== '' && !isset($reportedRosterKeys[$effKey]) && ($cur['id_regu'] === null || $rec['id_regu'] === null)) {
+                    $cur['id_regu'] = null;
+                }
                 $changes[] = "Gabung duplikat: \"{$origName}\" → \"{$cur['nama']}\"";
                 unset($cur);
                 return;
@@ -2834,17 +2984,20 @@ class SiagaKhususJadwalService {
             $inc = (int)($row['is_included'] ?? 1);
 
             if (!empty($roster)) {
-                $m = self::matchCanonicalPerson($cleaned, $roster, $gNo);
+                $m = self::resolveRosterIdentity($cleaned, $roster, $gNo);
                 if ($m !== null) {
                     $c = $m['candidate'];
+                    $rk = (string)$m['roster_key'];
                     if (mb_strtolower($origName) !== mb_strtolower((string)$c['nama'])) {
                         $matchedCount++;
                         $changes[] = "Cocokkan (lokal): \"{$origName}\" → \"{$c['nama']}\"";
                     }
+                    $keepNullRegu = ($idRegu === null && $hasReportPersReconcile && (int)$c['grup_hadir_no'] !== 0 && !isset($reportedRosterKeys[$rk]));
                     $addOrMerge([
                         'nama' => (string)$c['nama'],
                         'grup_hadir_no' => (int)$c['grup_hadir_no'],
-                        'id_regu' => (int)$c['id_regu'],
+                        'id_regu' => $keepNullRegu ? null : (int)$c['id_regu'],
+                        'roster_key' => $rk,
                         'status' => $status,
                         'keterangan' => $ket,
                         'is_included' => $inc,
@@ -2869,6 +3022,7 @@ class SiagaKhususJadwalService {
                     'nama' => $cleaned,
                     'grup_hadir_no' => $gNo,
                     'id_regu' => $idRegu,
+                    'roster_key' => '',
                     'status' => $status,
                     'keterangan' => $ket,
                     'is_included' => $inc,
@@ -2915,12 +3069,15 @@ class SiagaKhususJadwalService {
                     }
                     if ($canonName !== null && isset($rosterByLower[mb_strtolower($canonName)])) {
                         $rc = $rosterByLower[mb_strtolower($canonName)];
+                        $rk = (int)$rc['id_regu'] . '|' . mb_strtolower(self::cleanDisplayName((string)$rc['nama']));
+                        $keepNullRegu = ($u['id_regu'] === null && $hasReportPersReconcile && (int)$rc['grup_hadir_no'] !== 0 && !isset($reportedRosterKeys[$rk]));
                         $matchedCount++;
                         $changes[] = "Cocokkan (AI): \"{$u['orig_name']}\" → \"{$rc['nama']}\"";
                         $addOrMerge([
                             'nama' => (string)$rc['nama'],
                             'grup_hadir_no' => (int)$rc['grup_hadir_no'],
-                            'id_regu' => (int)$rc['id_regu'],
+                            'id_regu' => $keepNullRegu ? null : (int)$rc['id_regu'],
+                            'roster_key' => $rk,
                             'status' => $u['status'],
                             'keterangan' => $u['keterangan'],
                             'is_included' => $u['is_included'],
@@ -2930,6 +3087,7 @@ class SiagaKhususJadwalService {
                             'nama' => $u['clean_name'],
                             'grup_hadir_no' => $u['grup_hadir_no'],
                             'id_regu' => $u['id_regu'],
+                            'roster_key' => '',
                             'status' => $u['status'],
                             'keterangan' => $u['keterangan'],
                             'is_included' => $u['is_included'],
@@ -3003,13 +3161,6 @@ class SiagaKhususJadwalService {
 
         // Perbarui juga personil_nama di SiagaKhususLaporan pada tanggal yang sama (mempertahankan suffix peran/status)
         $laporanUpdatedCount = 0;
-        $lapRows = SiagaKhususModel::getLaporanByTanggal($idPeriode, $tanggal);
-        $poskos = SiagaKhususModel::getPoskos($idPeriode, false);
-        $regusAll = self::getRegus($idPeriode);
-        $poskoGrupMap = [];
-        foreach ($poskos as $pk) {
-            $poskoGrupMap[(int)$pk['id_posko']] = self::resolvePoskoAttendanceGroup($pk, $regusAll)['grup_no'];
-        }
         $aiLapCache = [];
         if (!empty($roster) && !empty($lapRows)) {
             $rosterByLower = [];
