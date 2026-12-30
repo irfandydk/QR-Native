@@ -298,7 +298,7 @@ $peng = $doc['pengesahan'] ?? [];
     .page-sheet.renops-smeac .table-dinas th, .page-sheet.renops-smeac .table-dinas td {
         border: 0.75pt solid #000000 !important; color: #000000 !important; padding: 3pt 5pt !important; font-size: 9.5pt !important;
         line-height: var(--renops-line-height); vertical-align: top !important; text-align: left; text-transform: none !important;
-        word-wrap: break-word; overflow-wrap: break-word; white-space: pre-line;
+        word-wrap: break-word; overflow-wrap: break-word;
     }
     .page-sheet.renops-smeac .table-dinas th { background: #ffffff !important; color: #000000 !important; font-weight: bold !important; text-align: center !important; vertical-align: middle !important; }
     .page-sheet.renops-smeac .table-dinas td.c { text-align: center; }
