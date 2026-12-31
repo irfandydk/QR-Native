@@ -815,7 +815,7 @@ INSTRUCTION;
         $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($modelName) . ':generateContent';
 
         $lowerModel = strtolower($modelName);
-        $maxOut = isset($options['max_output_tokens']) ? max(256, (int)$options['max_output_tokens']) : 4096;
+        $maxOut = isset($options['max_output_tokens']) ? max(256, (int)$options['max_output_tokens']) : 8192;
         if (str_starts_with($lowerModel, 'gemini-2.0-') && $maxOut > 8192) {
             $maxOut = 8192;
         }
@@ -1162,11 +1162,14 @@ INSTRUCTION;
             . (!empty($rosterHintsClean) ? "\nReferensi Nama Personil Roster:\n" . json_encode(array_slice($rosterHintsClean, 0, 200), JSON_UNESCAPED_UNICODE) : '')
             . "\n\nTeks WA:\n" . $rawText;
 
+        // Smart Ekstrak: teks WA panjang + skema JSON besar. Model reasoning (deepseek-flash) bisa
+        // memakai >4000 token thinking sebelum menulis JSON (terbukti finish_reason=length di 4096),
+        // jadi anggaran token & waktu harus longgar agar tidak jatuh ke regex parser.
         $aiRes = self::callConfiguredAi($sysPrompt, $userPrompt, $plan, [
-            'timeout' => 35,
+            'timeout' => 60,
             'temperature' => 0.1,
-            'max_output_tokens' => 8192,
-            'deepseek_max_tokens' => 4096,
+            'max_output_tokens' => 16384,
+            'deepseek_max_tokens' => 8192,
             'response_mime_type' => 'application/json',
         ]);
         if (!$aiRes || empty($aiRes['text'])) {
