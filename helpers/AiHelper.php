@@ -269,8 +269,8 @@ INSTRUCTION;
         // thinking sebelum menulis jawaban; batas kecil membuat content kosong/terpotong.
         $response = self::callConfiguredAi($systemInstruction, $userPrompt, $plan, [
             'temperature' => 0.2,
-            'max_output_tokens' => 8192,
-            'deepseek_max_tokens' => 4096,
+            'max_output_tokens' => 16384,
+            'deepseek_max_tokens' => 8192,
         ]);
         if ($response !== null && !empty($response['text'])) {
             $cleaned = self::cleanHumanizer($response['text']);
@@ -383,8 +383,8 @@ INSTRUCTION;
         // thinking sebelum menulis jawaban; batas kecil membuat content kosong/terpotong.
         $response = self::callConfiguredAi($systemInstruction, $userPrompt, $plan, [
             'temperature' => 0.2,
-            'max_output_tokens' => 8192,
-            'deepseek_max_tokens' => 4096,
+            'max_output_tokens' => 16384,
+            'deepseek_max_tokens' => 8192,
         ]);
         if ($response !== null && !empty($response['text'])) {
             $cleaned = self::cleanHumanizer($response['text']);
@@ -476,8 +476,8 @@ INSTRUCTION;
 
         $response = self::callConfiguredAi($systemInstruction, $userPrompt, $plan, [
             'temperature' => 0.2,
-            'max_output_tokens' => 8192,
-            'deepseek_max_tokens' => 4096,
+            'max_output_tokens' => 16384,
+            'deepseek_max_tokens' => 8192,
         ]);
         if ($response !== null && !empty($response['text'])) {
             $cleaned = self::cleanHumanizer($response['text']);
@@ -887,7 +887,7 @@ INSTRUCTION;
             if ($text !== '') {
                 $partial = $text;
             }
-            $retryCap = str_starts_with($lowerModel, 'gemini-2.0-') ? 8192 : 16384;
+            $retryCap = str_starts_with($lowerModel, 'gemini-2.0-') ? 8192 : 32768;
             if ($attempt === 0 && $lastFinish === 'MAX_TOKENS' && $maxTry < $retryCap) {
                 $maxTry = min($retryCap, max(8192, $maxTry * 2));
                 continue;
@@ -925,9 +925,9 @@ INSTRUCTION;
         $modelName = trim($modelName) !== '' ? trim($modelName) : 'deepseek-chat';
         $url = 'https://api.deepseek.com/chat/completions';
 
-        // Default 4096 (bukan 2048): model reasoning seperti deepseek-flash menghabiskan ribuan token
-        // untuk reasoning_content sebelum menulis content; batas kecil membuat content kosong.
-        $maxTokens = isset($options['deepseek_max_tokens']) ? max(256, (int)$options['deepseek_max_tokens']) : 4096;
+        // Default 8192: model reasoning seperti deepseek-flash menghabiskan ribuan token untuk
+        // reasoning_content sebelum menulis content; batas kecil membuat content kosong.
+        $maxTokens = isset($options['deepseek_max_tokens']) ? max(256, (int)$options['deepseek_max_tokens']) : 8192;
         $temp = isset($options['temperature']) ? (float)$options['temperature'] : 0.25;
         $isReasoner = str_contains(strtolower($modelName), 'reasoner');
 

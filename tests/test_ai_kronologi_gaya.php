@@ -92,8 +92,8 @@ try {
         && str_contains($usr, 'Waktu Laporan Diterima: Rabu, 30 Desember 2026 pukul 07.05 WITA')
         && str_contains($usr, 'Pelapor: Darwin (Ketua PAP)'),
         'User prompt modal refine membawa konteks form lengkap: data korban (nama/umur/JK/status/alamat), jenis kejadian, POB, waktu, pelapor');
-    assertGaya(($p['temperature'] ?? null) === 0.2 && ($p['max_tokens'] ?? null) === 4096 && ($p['top_p'] ?? null) === 0.85,
-        'Parameter DeepSeek kronologi: temperature 0.2, top_p 0.85, max_tokens 4096 (cukup untuk model reasoning)');
+    assertGaya(($p['temperature'] ?? null) === 0.2 && ($p['max_tokens'] ?? null) === 8192 && ($p['top_p'] ?? null) === 0.85,
+        'Parameter DeepSeek kronologi: temperature 0.2, top_p 0.85, max_tokens 8192 (2x, cukup untuk teks panjang & model reasoning)');
 
     // ---------- 2. Quick draft dengan extra korban ----------
     AiHelper::setHttpClient(function (string $url, array $headers, array $payload) use (&$captured): array {
@@ -137,8 +137,8 @@ try {
         'Kontrak Garis Waktu memuat contoh & kewajiban hasil pencarian + status operasi sore hari');
     assertGaya(str_contains($usr3, 'Ringkasan') === false && str_contains($usr3, 'SITREP/LAPBANG gaya Garis Waktu') && str_contains($usr3, 'Status Hasil Korban: NIHIL'),
         'User prompt SITREP meminta format Garis Waktu dengan data hasil/kendala');
-    assertGaya(($p3['temperature'] ?? null) === 0.2 && ($p3['max_tokens'] ?? null) === 4096,
-        'Parameter DeepSeek SITREP: temperature 0.2, max_tokens 4096');
+    assertGaya(($p3['temperature'] ?? null) === 0.2 && ($p3['max_tokens'] ?? null) === 8192,
+        'Parameter DeepSeek SITREP: temperature 0.2, max_tokens 8192');
     assertGaya(str_contains($rSit['text'], "• 07.00 WITA — ") && str_contains($rSit['text'], "\n• 10.30 WITA — ") && substr_count($rSit['text'], "\n• ") >= 2,
         'Hasil SITREP mempertahankan baris poin "• waktu — peristiwa" (multi-baris)');
 
@@ -164,8 +164,8 @@ try {
     assertGaya(($rGem['provider'] ?? '') === 'gemini' && ($rGem['used_fallback'] ?? false) === true, 'Fallback otomatis ke Gemini saat DeepSeek 429');
     assertGaya($dsSys !== '' && $dsSys === $gemSys && $dsUsr !== '' && $dsUsr === $gemUsr,
         'System & user prompt kronologi IDENTIK dikirim ke DeepSeek dan Google Gemini (kontrak gaya sama)');
-    assertGaya(($gemPayload['generationConfig']['temperature'] ?? null) === 0.2 && ($gemPayload['generationConfig']['maxOutputTokens'] ?? null) === 8192,
-        'Parameter Gemini kronologi seragam: temperature 0.2, maxOutputTokens 8192');
+    assertGaya(($gemPayload['generationConfig']['temperature'] ?? null) === 0.2 && ($gemPayload['generationConfig']['maxOutputTokens'] ?? null) === 16384,
+        'Parameter Gemini kronologi seragam: temperature 0.2, maxOutputTokens 16384 (2x)');
 
     // ---------- 4b. Model reasoning: jawaban kosong/terpotong karena token thinking habis → retry otomatis ----------
     $retryCalls = [];
@@ -188,8 +188,8 @@ try {
     });
     $rRetryDs = AiHelper::refineRawDraft('perahu terbalik satu hilang');
     assertGaya(($rRetryDs['provider'] ?? '') === 'deepseek' && str_contains((string)($rRetryDs['text'] ?? ''), 'Perairan Kamaru')
-        && count($retryCalls) === 2 && ($retryCalls[0]['payload']['max_tokens'] ?? 0) === 4096 && ($retryCalls[1]['payload']['max_tokens'] ?? 0) === 8192,
-        'DeepSeek finish_reason=length + content kosong (thinking habis) → retry otomatis sekali dengan max_tokens 8192 dan berhasil');
+        && count($retryCalls) === 2 && ($retryCalls[0]['payload']['max_tokens'] ?? 0) === 8192 && ($retryCalls[1]['payload']['max_tokens'] ?? 0) === 16384,
+        'DeepSeek finish_reason=length + content kosong (thinking habis) → retry otomatis sekali 8192→16384 dan berhasil');
 
     $gemCalls = [];
     AiHelper::setHttpClient(function (string $url, array $headers, array $payload) use (&$gemCalls): array {
@@ -211,9 +211,9 @@ try {
     $rRetryGem = AiHelper::refineRawDraft('perahu terbalik satu hilang');
     assertGaya(($rRetryGem['provider'] ?? '') === 'gemini' && str_contains((string)($rRetryGem['text'] ?? ''), 'Perairan Kamaru')
         && count($gemCalls) === 2
-        && ($gemCalls[0]['payload']['generationConfig']['maxOutputTokens'] ?? 0) === 8192
-        && ($gemCalls[1]['payload']['generationConfig']['maxOutputTokens'] ?? 0) === 16384,
-        'Gemini finishReason=MAX_TOKENS (token thinking habis) → retry otomatis sekali (8192→16384) dan berhasil');
+        && ($gemCalls[0]['payload']['generationConfig']['maxOutputTokens'] ?? 0) === 16384
+        && ($gemCalls[1]['payload']['generationConfig']['maxOutputTokens'] ?? 0) === 32768,
+        'Gemini finishReason=MAX_TOKENS (token thinking habis) → retry otomatis sekali (16384→32768) dan berhasil');
 
     // ---------- 5. Fallback template kronologi ikut ringkas (tanpa AI) ----------
     AiHelper::setHttpClient(null);
