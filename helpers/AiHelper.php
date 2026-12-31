@@ -265,10 +265,12 @@ INSTRUCTION;
         $promptParts[] = "Susun ulang laporan mentah di atas menjadi kronologi Ringkas Dinas (1 paragraf, 3–4 kalimat, 60–80 kata) sekarang:";
         $userPrompt = implode("\n", $promptParts);
 
+        // Token cukup longgar: model reasoning (deepseek-flash, gemini-4-helium) memakai ribuan token
+        // thinking sebelum menulis jawaban; batas kecil membuat content kosong/terpotong.
         $response = self::callConfiguredAi($systemInstruction, $userPrompt, $plan, [
             'temperature' => 0.2,
-            'max_output_tokens' => 800,
-            'deepseek_max_tokens' => 500,
+            'max_output_tokens' => 8192,
+            'deepseek_max_tokens' => 4096,
         ]);
         if ($response !== null && !empty($response['text'])) {
             $cleaned = self::cleanHumanizer($response['text']);
@@ -377,10 +379,12 @@ INSTRUCTION;
         $promptParts[] = "Tulis narasi kronologi kejadian sesuai kontrak gaya Ringkas Dinas di atas (1 paragraf, 3–4 kalimat, 60–80 kata), memenuhi 5W+1H, sekarang:";
         $userPrompt = implode("\n", $promptParts);
 
+        // Token cukup longgar: model reasoning (deepseek-flash, gemini-4-helium) memakai ribuan token
+        // thinking sebelum menulis jawaban; batas kecil membuat content kosong/terpotong.
         $response = self::callConfiguredAi($systemInstruction, $userPrompt, $plan, [
             'temperature' => 0.2,
-            'max_output_tokens' => 800,
-            'deepseek_max_tokens' => 500,
+            'max_output_tokens' => 8192,
+            'deepseek_max_tokens' => 4096,
         ]);
         if ($response !== null && !empty($response['text'])) {
             $cleaned = self::cleanHumanizer($response['text']);
@@ -472,8 +476,8 @@ INSTRUCTION;
 
         $response = self::callConfiguredAi($systemInstruction, $userPrompt, $plan, [
             'temperature' => 0.2,
-            'max_output_tokens' => 900,
-            'deepseek_max_tokens' => 600,
+            'max_output_tokens' => 8192,
+            'deepseek_max_tokens' => 4096,
         ]);
         if ($response !== null && !empty($response['text'])) {
             $cleaned = self::cleanHumanizer($response['text']);
@@ -848,8 +852,19 @@ INSTRUCTION;
             'x-goog-api-key: ' . $apiKey,
         ];
 
-        $resp = self::requestJson('POST', $url, $headers, $payload, $timeout);
-        if ($resp['http_code'] === 200 && $resp['body'] !== '') {
+        // Model thinking (gemini-3.x/4.x) memakai sebagian maxOutputTokens untuk berpikir; bila habis
+        // (finishReason MAX_TOKENS) jawaban terpotong/kosong → ulangi sekali dengan anggaran token penuh.
+        $maxTry = $maxOut;
+        $partial = '';
+        $lastFinish = '';
+        $lastResp = ['http_code' => 0, 'body' => '', 'error' => ''];
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $payload['generationConfig']['maxOutputTokens'] = $maxTry;
+            $resp = self::requestJson('POST', $url, $headers, $payload, $timeout);
+            $lastResp = $resp;
+            if ($resp['http_code'] !== 200 || $resp['body'] === '') {
+                break;
+            }
             $data = json_decode($resp['body'], true);
             $parts = $data['candidates'][0]['content']['parts'] ?? [];
             $chunks = [];
@@ -861,19 +876,38 @@ INSTRUCTION;
                 }
             }
             $text = trim(implode("\n", $chunks));
-            if ($text !== '') {
+            $lastFinish = (string)($data['candidates'][0]['finishReason'] ?? '');
+            if ($text !== '' && $lastFinish !== 'MAX_TOKENS') {
                 return [
                     'ok' => true,
                     'text' => $text,
                     'model' => (string)($data['modelVersion'] ?? $modelName),
                 ];
             }
-            return ['ok' => false, 'error' => 'Respons Gemini kosong (tanpa kandidat teks).'];
+            if ($text !== '') {
+                $partial = $text;
+            }
+            $retryCap = str_starts_with($lowerModel, 'gemini-2.0-') ? 8192 : 16384;
+            if ($attempt === 0 && $lastFinish === 'MAX_TOKENS' && $maxTry < $retryCap) {
+                $maxTry = min($retryCap, max(8192, $maxTry * 2));
+                continue;
+            }
+            break;
+        }
+        if ($partial !== '') {
+            return [
+                'ok' => true,
+                'text' => $partial,
+                'model' => (string)($modelName),
+            ];
+        }
+        if ($lastResp['http_code'] === 200 && $lastResp['body'] !== '') {
+            return ['ok' => false, 'error' => "Respons Gemini kosong (finishReason={$lastFinish}; token habis untuk thinking — naikkan maxOutputTokens)."];
         }
 
         return [
             'ok' => false,
-            'error' => self::extractApiError('Gemini', $resp),
+            'error' => self::extractApiError('Gemini', $lastResp),
         ];
     }
 
@@ -891,7 +925,9 @@ INSTRUCTION;
         $modelName = trim($modelName) !== '' ? trim($modelName) : 'deepseek-chat';
         $url = 'https://api.deepseek.com/chat/completions';
 
-        $maxTokens = isset($options['deepseek_max_tokens']) ? max(256, (int)$options['deepseek_max_tokens']) : 2048;
+        // Default 4096 (bukan 2048): model reasoning seperti deepseek-flash menghabiskan ribuan token
+        // untuk reasoning_content sebelum menulis content; batas kecil membuat content kosong.
+        $maxTokens = isset($options['deepseek_max_tokens']) ? max(256, (int)$options['deepseek_max_tokens']) : 4096;
         $temp = isset($options['temperature']) ? (float)$options['temperature'] : 0.25;
         $isReasoner = str_contains(strtolower($modelName), 'reasoner');
 
@@ -919,23 +955,56 @@ INSTRUCTION;
             'Authorization: Bearer ' . $apiKey,
         ];
 
-        $resp = self::requestJson('POST', $url, $headers, $payload, $timeout);
-        if ($resp['http_code'] === 200 && $resp['body'] !== '') {
+        // Model reasoning (deepseek-flash/reasoner) bisa menghabiskan max_tokens untuk reasoning_content
+        // sehingga content kosong/terpotong (finish_reason=length) → ulangi sekali dengan token lebih besar.
+        $maxTry = $maxTokens;
+        $partial = '';
+        $lastFinish = '';
+        $lastReasoning = 0;
+        $lastResp = ['http_code' => 0, 'body' => '', 'error' => ''];
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $payload['max_tokens'] = $maxTry;
+            $resp = self::requestJson('POST', $url, $headers, $payload, $timeout);
+            $lastResp = $resp;
+            if ($resp['http_code'] !== 200 || $resp['body'] === '') {
+                break;
+            }
             $data = json_decode($resp['body'], true);
-            $text = trim((string)($data['choices'][0]['message']['content'] ?? ''));
-            if ($text !== '') {
+            $choice = $data['choices'][0] ?? [];
+            $message = $choice['message'] ?? [];
+            $text = trim((string)($message['content'] ?? ''));
+            $lastFinish = (string)($choice['finish_reason'] ?? '');
+            $lastReasoning = strlen((string)($message['reasoning_content'] ?? ''));
+            if ($text !== '' && $lastFinish !== 'length') {
                 return [
                     'ok' => true,
                     'text' => $text,
                     'model' => (string)($data['model'] ?? $modelName),
                 ];
             }
-            return ['ok' => false, 'error' => 'Respons DeepSeek kosong.'];
+            if ($text !== '') {
+                $partial = $text;
+            }
+            if ($attempt === 0 && ($lastFinish === 'length' || $text === '') && $maxTry < 16384) {
+                $maxTry = min(16384, max(8192, $maxTry * 2));
+                continue;
+            }
+            break;
+        }
+        if ($partial !== '') {
+            return [
+                'ok' => true,
+                'text' => $partial,
+                'model' => (string)$modelName,
+            ];
+        }
+        if ($lastResp['http_code'] === 200 && $lastResp['body'] !== '') {
+            return ['ok' => false, 'error' => "Respons DeepSeek kosong (finish_reason={$lastFinish}, reasoning={$lastReasoning} karakter; token habis untuk reasoning — naikkan max_tokens)."];
         }
 
         return [
             'ok' => false,
-            'error' => self::extractApiError('DeepSeek', $resp),
+            'error' => self::extractApiError('DeepSeek', $lastResp),
         ];
     }
 

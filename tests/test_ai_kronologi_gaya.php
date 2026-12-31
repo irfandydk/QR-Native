@@ -92,8 +92,8 @@ try {
         && str_contains($usr, 'Waktu Laporan Diterima: Rabu, 30 Desember 2026 pukul 07.05 WITA')
         && str_contains($usr, 'Pelapor: Darwin (Ketua PAP)'),
         'User prompt modal refine membawa konteks form lengkap: data korban (nama/umur/JK/status/alamat), jenis kejadian, POB, waktu, pelapor');
-    assertGaya(($p['temperature'] ?? null) === 0.2 && ($p['max_tokens'] ?? null) === 500 && ($p['top_p'] ?? null) === 0.85,
-        'Parameter DeepSeek kronologi: temperature 0.2, top_p 0.85, max_tokens 500');
+    assertGaya(($p['temperature'] ?? null) === 0.2 && ($p['max_tokens'] ?? null) === 4096 && ($p['top_p'] ?? null) === 0.85,
+        'Parameter DeepSeek kronologi: temperature 0.2, top_p 0.85, max_tokens 4096 (cukup untuk model reasoning)');
 
     // ---------- 2. Quick draft dengan extra korban ----------
     AiHelper::setHttpClient(function (string $url, array $headers, array $payload) use (&$captured): array {
@@ -137,8 +137,8 @@ try {
         'Kontrak Garis Waktu memuat contoh & kewajiban hasil pencarian + status operasi sore hari');
     assertGaya(str_contains($usr3, 'Ringkasan') === false && str_contains($usr3, 'SITREP/LAPBANG gaya Garis Waktu') && str_contains($usr3, 'Status Hasil Korban: NIHIL'),
         'User prompt SITREP meminta format Garis Waktu dengan data hasil/kendala');
-    assertGaya(($p3['temperature'] ?? null) === 0.2 && ($p3['max_tokens'] ?? null) === 600,
-        'Parameter DeepSeek SITREP: temperature 0.2, max_tokens 600');
+    assertGaya(($p3['temperature'] ?? null) === 0.2 && ($p3['max_tokens'] ?? null) === 4096,
+        'Parameter DeepSeek SITREP: temperature 0.2, max_tokens 4096');
     assertGaya(str_contains($rSit['text'], "• 07.00 WITA — ") && str_contains($rSit['text'], "\n• 10.30 WITA — ") && substr_count($rSit['text'], "\n• ") >= 2,
         'Hasil SITREP mempertahankan baris poin "• waktu — peristiwa" (multi-baris)');
 
@@ -164,8 +164,56 @@ try {
     assertGaya(($rGem['provider'] ?? '') === 'gemini' && ($rGem['used_fallback'] ?? false) === true, 'Fallback otomatis ke Gemini saat DeepSeek 429');
     assertGaya($dsSys !== '' && $dsSys === $gemSys && $dsUsr !== '' && $dsUsr === $gemUsr,
         'System & user prompt kronologi IDENTIK dikirim ke DeepSeek dan Google Gemini (kontrak gaya sama)');
-    assertGaya(($gemPayload['generationConfig']['temperature'] ?? null) === 0.2 && ($gemPayload['generationConfig']['maxOutputTokens'] ?? null) === 800,
-        'Parameter Gemini kronologi seragam: temperature 0.2, maxOutputTokens 800');
+    assertGaya(($gemPayload['generationConfig']['temperature'] ?? null) === 0.2 && ($gemPayload['generationConfig']['maxOutputTokens'] ?? null) === 8192,
+        'Parameter Gemini kronologi seragam: temperature 0.2, maxOutputTokens 8192');
+
+    // ---------- 4b. Model reasoning: jawaban kosong/terpotong karena token thinking habis → retry otomatis ----------
+    $retryCalls = [];
+    AiHelper::setHttpClient(function (string $url, array $headers, array $payload) use (&$retryCalls): array {
+        $retryCalls[] = ['url' => $url, 'payload' => $payload];
+        $n = count($retryCalls);
+        if (str_contains($url, 'api.deepseek.com')) {
+            if ($n === 1) {
+                return ['http_code' => 200, 'body' => json_encode([
+                    'model' => 'deepseek-flash',
+                    'choices' => [['finish_reason' => 'length', 'message' => ['content' => '', 'reasoning_content' => str_repeat('x', 1771)]]],
+                ]), 'error' => ''];
+            }
+            return ['http_code' => 200, 'body' => json_encode([
+                'model' => 'deepseek-flash',
+                'choices' => [['finish_reason' => 'stop', 'message' => ['content' => 'Pada Selasa, 29 Desember 2026 pukul 16.00 WITA, perahu La Bo dan Fadil terbalik di Perairan Kamaru; La Bo selamat, Fadil hilang.', 'reasoning_content' => 'analisis']]],
+            ]), 'error' => ''];
+        }
+        return ['http_code' => 500, 'body' => '', 'error' => 'x'];
+    });
+    $rRetryDs = AiHelper::refineRawDraft('perahu terbalik satu hilang');
+    assertGaya(($rRetryDs['provider'] ?? '') === 'deepseek' && str_contains((string)($rRetryDs['text'] ?? ''), 'Perairan Kamaru')
+        && count($retryCalls) === 2 && ($retryCalls[0]['payload']['max_tokens'] ?? 0) === 4096 && ($retryCalls[1]['payload']['max_tokens'] ?? 0) === 8192,
+        'DeepSeek finish_reason=length + content kosong (thinking habis) → retry otomatis sekali dengan max_tokens 8192 dan berhasil');
+
+    $gemCalls = [];
+    AiHelper::setHttpClient(function (string $url, array $headers, array $payload) use (&$gemCalls): array {
+        if (str_contains($url, 'api.deepseek.com')) {
+            return ['http_code' => 429, 'body' => json_encode(['error' => ['message' => 'rate limit']]), 'error' => ''];
+        }
+        $gemCalls[] = ['payload' => $payload];
+        if (count($gemCalls) === 1) {
+            return ['http_code' => 200, 'body' => json_encode([
+                'modelVersion' => 'gemini-4-helium',
+                'candidates' => [['finishReason' => 'MAX_TOKENS', 'content' => ['parts' => [['thought' => true, 'text' => 'berpikir...']]]]],
+            ]), 'error' => ''];
+        }
+        return ['http_code' => 200, 'body' => json_encode([
+            'modelVersion' => 'gemini-4-helium',
+            'candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => 'Pada Selasa, 29 Desember 2026 pukul 16.00 WITA, perahu La Bo dan Fadil terbalik di Perairan Kamaru; La Bo selamat, Fadil hilang.']]]]],
+        ]), 'error' => ''];
+    });
+    $rRetryGem = AiHelper::refineRawDraft('perahu terbalik satu hilang');
+    assertGaya(($rRetryGem['provider'] ?? '') === 'gemini' && str_contains((string)($rRetryGem['text'] ?? ''), 'Perairan Kamaru')
+        && count($gemCalls) === 2
+        && ($gemCalls[0]['payload']['generationConfig']['maxOutputTokens'] ?? 0) === 8192
+        && ($gemCalls[1]['payload']['generationConfig']['maxOutputTokens'] ?? 0) === 16384,
+        'Gemini finishReason=MAX_TOKENS (token thinking habis) → retry otomatis sekali (8192→16384) dan berhasil');
 
     // ---------- 5. Fallback template kronologi ikut ringkas (tanpa AI) ----------
     AiHelper::setHttpClient(null);
