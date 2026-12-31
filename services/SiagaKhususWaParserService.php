@@ -343,10 +343,16 @@ class SiagaKhususWaParserService {
         // Parse UPDATE adaptif (bandara / pelabuhan / wisata / terminal)
         $updateText = implode("\n", $buckets['update']);
         $wisataHintHaystack = trim($result['tempat'] . "\n" . $updateText);
-        if (preg_match('/KEDATANGAN|KEBERANGKATAN|EXTRA\s*FLIGHT|Pesawat/iu', $updateText)) {
+        // Penanda kuat pelabuhan: nama kapal/armada & istilah pelabuhan. "Kedatangan"/"Keberangkatan"
+        // saja TIDAK cukup untuk bandara — laporan kapal sering menulis "Kedatangan : 07.30" atau
+        // header "Keberangkatan Kapal"/"Kedatangan Kapal" sehingga dulu salah diklasifikasi bandara.
+        $strongShipHint = preg_match('/\b(?:KMP|KM|MV|M\.?V\.?|Kapal|Speed\s*Boat|Rubber\s*Boat|Ferry|Feri|ASDP|Dermaga|Pelabuhan|Sandar|Lintasan)\b/iu', $updateText);
+        $aviationHint = preg_match('/\b(?:Pesawat|EXTRA\s*FLIGHT|FLIGHT|Penerbangan|Bandara)\b/iu', $updateText)
+            || preg_match('/KEDATANGAN|KEBERANGKATAN/iu', $updateText);
+        if ($aviationHint && !$strongShipHint) {
             $result['update_mode'] = 'bandara';
             $result['update'] = self::parseUpdateBandara($buckets['update']);
-        } elseif (preg_match('/\b(?:KM|KMP|EXPRES|EXPRESS|CANTIKA|BAHARI|PRICILIA|PRISCILIA|BATAM|Kapal|Nama\s*Kapal|Kapal\s+Berangkat|Kapal\s+Tiba|Sandar|PNP|Rute|Naik|Turun)\b/iu', $updateText)) {
+        } elseif ($strongShipHint || preg_match('/\b(?:EXPRES|EXPRESS|CANTIKA|BAHARI|PRICILIA|PRISCILIA|BATAM|Nama\s*Kapal|Kapal\s+Berangkat|Kapal\s+Tiba|PNP|Rute|Naik|Turun)\b/iu', $updateText)) {
             $result['update_mode'] = 'pelabuhan';
             $result['update'] = self::parseUpdatePelabuhan($buckets['update']);
         } elseif (
@@ -468,6 +474,7 @@ class SiagaKhususWaParserService {
         $current = null;
         $notes = [];
         $sectionStatus = 'Berangkat';
+        $expectShipName = false;
 
         $cleanQtyNum = static fn(string $v): string => (string)preg_replace('/[.,](?=\d{3}\b)/', '', trim($v));
 
@@ -510,6 +517,10 @@ class SiagaKhususWaParserService {
                 $rest = trim($m[1]);
                 if ($rest !== '' && !preg_match('/^(?:NIHIL|-)$/iu', $rest)) {
                     $current = $makeShip($rest, 'Berangkat');
+                    $expectShipName = false;
+                } else {
+                    // Header "Keberangkatan Kapal" tanpa nama inline: nama kapal di baris berikutnya
+                    $expectShipName = true;
                 }
                 continue;
             }
@@ -519,8 +530,23 @@ class SiagaKhususWaParserService {
                 $rest = trim($m[1]);
                 if ($rest !== '' && !preg_match('/^(?:NIHIL|-)$/iu', $rest)) {
                     $current = $makeShip($rest, 'Tiba');
+                    $expectShipName = false;
+                } else {
+                    $expectShipName = true;
                 }
                 continue;
+            }
+
+            // Setelah header "Keberangkatan/Kedatangan Kapal", baris berikutnya adalah nama kapal
+            // (mis. "- MV. Batam Line 2 (Wanci-lasalimu)") meski prefix armada tidak dikenal.
+            if ($expectShipName) {
+                $expectShipName = false;
+                if ($c !== '' && !preg_match('/^(?:NIHIL|-)$/iu', $c)
+                    && !preg_match('/^(?:Nama\s+Kapal|Kapal)\s*[:=]/iu', $c)) {
+                    $flush();
+                    $current = $makeShip($c, $sectionStatus);
+                    continue;
+                }
             }
 
             // Format bullet key-value: "Nama Kapal: KMP. Rajawali Nusantara"
@@ -534,7 +560,7 @@ class SiagaKhususWaParserService {
             }
 
             // Baris nama kapal langsung: "KMP. ..." / "KM. ..." / dll.
-            if (preg_match('/^(?:Kapal\s+)?((?:KMP|KM|EXPRESS|EXPRES|BAHARI|CANTIKA|BATAM|JETLINER|SABUK\s+NUSANTARA|TILONGKABILA|DHARMA|FERRY|SPEEDBOAT|TB)\b[^:\n]*)$/iu', $c, $m)) {
+            if (preg_match('/^(?:Kapal\s+)?((?:KMP|KM|MV|M\.?V\.?|EXPRESS|EXPRES|BAHARI|CANTIKA|BATAM|JETLINER|SABUK\s+NUSANTARA|TILONGKABILA|DHARMA|FERRY|SPEEDBOAT|TB)\b[^:\n]*)$/iu', $c, $m)) {
                 $flush();
                 $current = $makeShip($m[1], $sectionStatus);
                 continue;
@@ -553,7 +579,7 @@ class SiagaKhususWaParserService {
                 $current['jam'] = (string)preg_replace('/\s*[:\.]\s*/', '.', $m[1]);
                 continue;
             }
-            if (preg_match('/^(Berangkat|Tiba|Sandar)\b(.*)$/iu', $c, $m)) {
+            if (preg_match('/^(Berangkat|Tiba|Sandar|Kedatangan|Datang)\b(.*)$/iu', $c, $m)) {
                 $stWord = strtolower($m[1]);
                 $current['status'] = $stWord === 'berangkat' ? 'Berangkat' : 'Tiba';
                 if (preg_match('/(\d{1,2}\s*[:\.]\s*\d{2})/u', $m[2], $tm)) {
