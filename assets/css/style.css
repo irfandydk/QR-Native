@@ -1041,6 +1041,9 @@ code, pre, .font-mono {
   width: 100%;
   max-width: 100vw;
   overflow-x: hidden;
+  /* clip: potong luapan horizontal TANPA membentuk scroll container — overflow-x:hidden membuat
+     position:sticky anak (header editor RENOPS/Siaga Khusus) mati karena ikut ter-scroll. */
+  overflow-x: clip;
 }
 
 .sidebar {
@@ -1281,6 +1284,7 @@ html.sidebar-is-collapsed .sidebar .sidebar-footer-user {
   background-color: var(--bg-body);
   transition: margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1), max-width 0.3s cubic-bezier(0.4, 0, 0.2, 1), width 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .main-content.sidebar-collapsed,
