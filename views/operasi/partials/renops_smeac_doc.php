@@ -80,8 +80,15 @@ $badge = function (string $key) use ($draft, $edited): string {
 $col = fn(string $c): string => $draft ? ' data-col="' . $c . '"' : '';
 $row = $draft ? ' data-row' : '';
 
+/**
+ * Baris baru -> <br> saja, TANPA karakter newline sisa nl2br(). Sel tabel / .sec-body bisa menjadi
+ * contenteditable (plaintext-only) yang UA-nya memakai white-space: pre-wrap; newline sisa nl2br()
+ * akan dihitung lagi sebagai baris baru => jarak ganda dan innerText editor menggandakan baris
+ * (suntingan "hapus paragraf" ikut tersimpan ganda lalu tampak kembali).
+ */
+$br = static fn(string $t): string => str_replace("\n", '', nl2br(e(str_replace(["\r\n", "\r"], "\n", $t))));
 /** Teks multi-paragraf: paragraf dipisah baris kosong, baris tunggal jadi <br>. */
-$paras = function (string $t): string {
+$paras = function (string $t) use ($br): string {
     $clean = str_replace(["\r\n", "\r"], "\n", $t);
     $clean = implode("\n", array_map('rtrim', explode("\n", $clean)));
     $clean = (string)preg_replace('/\n{3,}/', "\n\n", trim($clean));
@@ -93,11 +100,11 @@ $paras = function (string $t): string {
     if (empty($parts)) {
         return '<p></p>';
     }
-    return implode('', array_map(function ($trimmed) {
+    return implode('', array_map(function ($trimmed) use ($br) {
         if (preg_match('/^Hari\s+(Pertama|Kedua|Ketiga|Keempat|Kelima|Keenam|Ketujuh|ke-[\d\s\+]+)\s*(\([^\)]+\))?$/ui', $trimmed)) {
             return '<p class="hari">' . e($trimmed) . '</p>';
         }
-        return '<p>' . nl2br(e($trimmed)) . '</p>';
+        return '<p>' . $br($trimmed) . '</p>';
     }, $parts));
 };
 $text = function (string $key, string $class = '', string $label = '') use ($S, $sec, $badge, $paras, $styleAttr): string {
@@ -117,7 +124,7 @@ $list = function (string $key, string $style, string $label = '') use ($S, $sec,
         . ($items ? '' : '<p class="sec-empty">-</p>') . '</div>';
 };
 /** Baris tabel: $cols = [kolom => kelas sel]; kolom berkelas 'hidden' hanya ada di draft (kolom kontrak tak tampil). */
-$rows = function (array $data, array $cols, bool $nomor = false, string $tableKey = '', string $tableLabel = '', array $justifyCols = [], int $rowOffset = 0) use ($col, $row, $draft, $styleAttr): string {
+$rows = function (array $data, array $cols, bool $nomor = false, string $tableKey = '', string $tableLabel = '', array $justifyCols = [], int $rowOffset = 0) use ($col, $row, $draft, $styleAttr, $br): string {
     $out = '';
     foreach ($data as $i => $r) {
         $absIdx = $rowOffset + (int)$i;
@@ -129,7 +136,7 @@ $rows = function (array $data, array $cols, bool $nomor = false, string $tableKe
             }
             $cellCls = trim($cls . (in_array($c, $justifyCols, true) ? ' cell-j' : ''));
             $sa = $tableKey !== '' ? $styleAttr('tbl_' . $tableKey . '_' . $absIdx . '_' . $c, ($tableLabel ?: $tableKey) . ' B' . ($absIdx + 1) . ' ' . $c) : '';
-            $out .= '<td class="' . $cellCls . '"' . $col($c) . $sa . '>' . nl2br(e((string)($r[$c] ?? ''))) . '</td>';
+            $out .= '<td class="' . $cellCls . '"' . $col($c) . $sa . '>' . $br((string)($r[$c] ?? '')) . '</td>';
         }
         $out .= '</tr>';
     }

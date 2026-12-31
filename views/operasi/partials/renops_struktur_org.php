@@ -14,8 +14,11 @@ $orgStaf = [
     'staf_intelijen' => 'STAF INTELIJEN', 'staf_humas' => 'STAF HUMAS', 'staf_komunikasi' => 'STAF KOMUNIKASI',
 ];
 $orgStyle = isset($styleAttr) && is_callable($styleAttr) ? $styleAttr : static fn(string $k, string $l = ''): string => '';
+// <br> saja tanpa newline sisa nl2br(): kotak .ob dapat menjadi contenteditable (plaintext-only,
+// UA white-space: pre-wrap) sehingga newline sisa akan menggandakan baris.
+$orgBr = static fn(string $t): string => str_replace("\n", '', nl2br(e(str_replace(["\r\n", "\r"], "\n", $t))));
 $orgBox = fn(string $judul, string $key): string => '<div class="org-box"><div class="oh">' . e($judul) . '</div><div class="ob"'
-    . $col($key) . $orgStyle('str_' . $key, 'Struktur: ' . $judul) . '>' . nl2br(e((string)($orgData[$key] ?? ''))) . '</div></div>';
+    . $col($key) . $orgStyle('str_' . $key, 'Struktur: ' . $judul) . '>' . $orgBr((string)($orgData[$key] ?? '')) . '</div></div>';
 $orgSru = $orgData['sru'] ?? [];
 ?>
 <style>
@@ -70,7 +73,7 @@ $orgSru = $orgData['sru'] ?? [];
                 <div class="org-sru"<?= $row ?>>
                     <div class="org-box">
                         <div class="oh"<?= $col('nama') ?>><?= e((string)($orgS['nama'] ?? '')) ?></div>
-                        <div class="ob"<?= $col('keterangan') . $orgStyle('str_sru_' . $orgSruIdx, 'Keterangan SRU #' . ((int)$orgSruIdx + 1)) ?>><?= nl2br(e((string)($orgS['keterangan'] ?? ''))) ?></div>
+                        <div class="ob"<?= $col('keterangan') . $orgStyle('str_sru_' . $orgSruIdx, 'Keterangan SRU #' . ((int)$orgSruIdx + 1)) ?>><?= $orgBr((string)($orgS['keterangan'] ?? '')) ?></div>
                     </div>
                 </div>
             <?php endforeach; ?>

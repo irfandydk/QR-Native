@@ -1,16 +1,23 @@
 <?php
 /**
- * Test regresi: jarak paragraf ganda pada sel tabel dokumen RENOPS (SMEAC).
+ * Test regresi: jarak paragraf ganda pada dokumen RENOPS (SMEAC).
  *
  * Gejala yang dilindungi:
- *  - Teks multi-baris di sel tabel tampil dengan jarak ganda (bug paragraf).
- *  - Setelah disunting & simpan draf, jarak paragraf "muncul kembali" (nilai sundutan tidak
- *    bertahan saat render) karena sel dirender dengan dua sumber pemisah baris sekaligus:
- *    nl2br() (membuat <br />) DAN CSS white-space: pre-line (memperlakukan baris baru
- *    dalam teks hasil nl2br sebagai baris tambahan) => setiap baris baru menjadi 2 baris.
+ *  - Teks multi-baris di sel tabel / paragraf tampil dengan jarak ganda (bug paragraf).
+ *  - Setelah sunting "hapus baris kosong" & simpan draf, jarak paragraf muncul kembali.
  *
- * Kontrak yang dijaga: sel tabel (data_kejadian/aset/sru) hanya punya SATU sumber pemisah
- * baris, sehingga round-trip editor (innerText -> simpan -> render) idempoten.
+ * Akar masalah (dua lapis):
+ *  1. CSS `.table-dinas td` sempat memakai `white-space: pre-line` bersamaan dengan nl2br() → tiap
+ *     baris baru dirender dua kali (sudah dihapus; satu sumber pemisah = <br>).
+ *  2. nl2br() menyisipkan `<br />` TETAPI mempertahankan karakter newline sesudahnya. Di halaman
+ *     editor, sel tabel/.sec-body berubah menjadi contenteditable (plaintext-only) yang UA-nya
+ *     memakai `white-space: pre-wrap` → newline sisa itu dihitung lagi sebagai baris baru, sehingga
+ *     `innerText` editor menggandakan baris. Saat disimpan, data jadi berisi baris kosong ganda
+ *     (atau `\n\n\n\n`) dan tampak "kembali seperti semula" setiap kali reload.
+ *
+ * Kontrak yang dijaga: pemisah baris hanya `<br />` TANPA newline literal sesudahnya, sehingga
+ * render non-editor (white-space normal) dan editor (pre-wrap, contenteditable) identik dan
+ * round-trip innerText -> simpan -> render stabil.
  */
 
 declare(strict_types=1);
@@ -31,9 +38,12 @@ function assertCondition(bool $cond, string $message): void {
     }
 }
 
-echo "=== TEST RENOPS SEL TABEL: JARAK PARAGRAF ===\n\n";
+echo "=== TEST RENOPS SEL/PARAGRAF: JARAK PARAGRAF ===\n\n";
 
 $partial = ROOT_DIR . '/views/operasi/partials/renops_smeac_doc.php';
+$struktur = ROOT_DIR . '/views/operasi/partials/renops_struktur_org.php';
+$partialSrc = (string)file_get_contents($partial);
+$strukturSrc = (string)file_get_contents($struktur);
 
 $render = function (array $doc, string $mode = 'draft') use ($partial): string {
     $qrUrl = null;
@@ -62,8 +72,8 @@ $doc = [
         'closed' => false, 'source_hash' => str_repeat('a', 64),
     ],
     'sections' => [
-        'awareness' => 'Pada tanggal 28 September 2025 pukul 20.00 WITA, Kantor Pencarian dan Pertolongan Kendari menerima informasi.',
-        'kronologi' => "Pada hari Kamis, 25 September 2025, sekitar pukul 16.00 WITA, Sdr. Nurdin berangkat.\n\nKeluarga dan warga setempat telah melakukan pencarian.",
+        'awareness' => "Baris awal.\nBaris sambungan.",
+        'kronologi' => "Paragraf satu baris satu\nbaris dua\n\nParagraf dua.",
         'jenis_operasi' => 'Kondisi Membahayakan Manusia (KMM)',
         'data_kejadian' => [
             ['label' => 'Jenis Musibah', 'value' => 'Kondisi Membahayakan Manusia'],
@@ -87,10 +97,10 @@ $doc = [
         'administrasi' => ['Buku jurnal catatan pergerakan unsur;'],
         'logistik' => ['Makanan darurat;'],
         'struktur' => [
-            'sc' => 'KEPALA BADAN NASIONAL PENCARIAN DAN PERTOLONGAN', 'smc' => 'Amiruddin A.S, S.Sos', 'osc' => 'Haeruddin, S.H.',
+            'sc' => "KEPALA BADAN NASIONAL PENCARIAN DAN PERTOLONGAN\nMARSEKAL MADYA TNI MOHAMMAD SYAFII", 'smc' => 'Amiruddin A.S, S.Sos', 'osc' => 'Haeruddin, S.H.',
             'staf_operasi' => 'Syaiful Wijanarta, S.E.', 'staf_admin' => 'Irfandy Dwi Kusuma', 'staf_logistik' => 'Finshar Simuru',
             'staf_intelijen' => 'I Kadek Wiryawan, S.Sos.', 'staf_humas' => 'Wahyudi, A.Md', 'staf_komunikasi' => 'Nurhayati',
-            'sru' => [['nama' => 'Keluarga dan Warga Setempat', 'keterangan' => 'Potensi SAR dan Masyarakat Setempat']],
+            'sru' => [['nama' => 'Keluarga dan Warga Setempat', 'keterangan' => "Potensi SAR\nMasyarakat Setempat"]],
         ],
     ],
     'edited' => [],
@@ -103,36 +113,56 @@ $doc = [
 try {
     $html = $render($doc, 'draft');
 
-    // 1. Akar masalah: aturan CSS sel tabel tidak boleh memakai white-space: pre-line/pre-wrap
-    //    karena baris baru sudah dirender menjadi <br /> oleh nl2br().
+    // 1. Akar masalah lapis pertama: CSS sel tabel tidak memakai white-space pre-line/pre-wrap.
     $ruleOk = false;
     if (preg_match('/\.page-sheet\.renops-smeac \.table-dinas th, \.page-sheet\.renops-smeac \.table-dinas td\s*\{([^}]*)\}/s', $html, $m)) {
         $ruleOk = !preg_match('/white-space\s*:\s*(pre-line|pre-wrap)/i', $m[1]);
-        assertCondition($ruleOk, 'CSS sel tabel .table-dinas td tidak memakai white-space: pre-line (satu sumber pemisah baris: nl2br)');
+        assertCondition($ruleOk, 'CSS sel tabel .table-dinas td tanpa white-space pre-line/pre-wrap');
     } else {
         assertCondition(false, 'Aturan CSS .table-dinas th/td ditemukan');
     }
 
-    // 2. Render sel multi-baris: setiap baris baru = satu <br />, tanpa penggandaan.
-    $tdBaris = '<td class="" data-col="value">Identitas Korban:<br />' . "\n" . 'Nama: Nurdin<br />' . "\n" . 'Umur: 31 tahun</td>';
-    $hasTdBaris = str_contains($html, $tdBaris) || str_contains($html, nl2br(e($nilaiBaris)));
-    assertCondition($hasTdBaris, 'Sel tabel multi-baris dirender nl2br sekali (tanpa <br /> berlebih)');
-    assertCondition(!str_contains($html, "Nama: Nurdin<br />\n<br />"), 'Tidak ada baris kosong palsu di antara baris teks sel');
+    // 2. Akar masalah lapis kedua: TIDAK ADA `<br />` yang diikuti newline literal (pemicu baris
+    //    ganda di contenteditable plaintext-only / white-space: pre-wrap milik halaman editor).
+    assertCondition(preg_match_all('/<br\s*\/?>\R/', $html) === 0, 'Tidak ada <br /> diikuti newline literal (aman di render normal & editor pre-wrap)');
+    assertCondition(str_contains($html, 'Identitas Korban:<br />Nama: Nurdin<br />Umur: 31 tahun'), 'Sel tabel multi-baris: <br /> rapat tanpa newline sisa');
+    assertCondition(str_contains($html, 'Paragraf pertama.<br /><br />Paragraf kedua.'), 'Sel tabel dengan baris kosong: dua <br /> (satu baris kosong), bukan empat');
+    assertCondition(str_contains($html, '<p>Paragraf satu baris satu<br />baris dua</p><p>Paragraf dua.</p>'), 'Paragraf .sec-body: baris tunggal <br />, paragraf dipisah <p>');
+    assertCondition(str_contains($html, '<p>Baris awal.<br />Baris sambungan.</p>'), 'Teks satu paragraf dua baris dirender <br /> rapat');
+    assertCondition(str_contains($html, '>KEPALA BADAN NASIONAL PENCARIAN DAN PERTOLONGAN<br />MARSEKAL MADYA TNI MOHAMMAD SYAFII<'), 'Kotak struktur organisasi: <br /> rapat');
+    assertCondition(str_contains($html, '>Potensi SAR<br />Masyarakat Setempat<'), 'Keterangan SRU (struktur): <br /> rapat');
 
-    // 3. Paragraf (baris kosong) di sel: tepat 2 <br /> (satu baris kosong), bukan 4.
-    $paragrafTd = $nilaiParagraf; // "Paragraf pertama.\n\nParagraf kedua."
-    $hasParagraf = str_contains($html, nl2br(e($paragrafTd)));
-    assertCondition($hasParagraf, 'Sel dengan baris kosong (paragraf) dirender nl2br apa adanya');
-    assertCondition(!str_contains($html, nl2br(e("Paragraf pertama.\n\n\n"))), 'Tidak ada penggandaan baris kosong (nl2br tidak dobel)');
+    // 3. Kontrak helper: semua pemisah baris memakai $br / $orgBr (str_replace newline sesudah nl2br).
+    $brHelper = <<<'TXT'
+$br = static fn(string $t): string => str_replace("\n", '', nl2br(e(str_replace(["\r\n", "\r"], "\n", $t))));
+TXT;
+    assertCondition(str_contains($partialSrc, $brHelper)
+        && !str_contains($partialSrc, "'<p>' . nl2br(e(") && !str_contains($partialSrc, "'>' . nl2br(e("),
+        'Partial: helper $br dipakai untuk sel tabel & $paras (tanpa nl2br() langsung)');
+    $orgHelper = <<<'TXT'
+$orgBr = static fn(string $t): string => str_replace("\n", '', nl2br(e(str_replace(["\r\n", "\r"], "\n", $t))));
+TXT;
+    $orgUse1 = <<<'TXT'
+$orgBr((string)($orgData[$key] ?? ''))
+TXT;
+    $orgUse2 = <<<'TXT'
+$orgBr((string)($orgS['keterangan'] ?? ''))
+TXT;
+    assertCondition(str_contains($strukturSrc, $orgHelper)
+        && str_contains($strukturSrc, $orgUse1)
+        && str_contains($strukturSrc, $orgUse2)
+        && !str_contains($strukturSrc, 'nl2br(e((string)($orgData'),
+        'Partial struktur organisasi: helper $orgBr dipakai untuk kotak .ob');
 
-    // 4. Round-trip editor: nl2br() menyisipkan <br /> SEBELUM baris baru asli, sehingga
-    //    membuang tag <br /> dari HTML sel mengembalikan teks asli byte-per-byte
-    //    (innerText sel di browser = teks asli -> simpan draf -> render ulang stabil).
-    $roundTrip = str_replace('<br />', '', nl2br(e($nilaiParagraf)));
-    assertCondition($roundTrip === e($nilaiParagraf), 'Round-trip nl2br -> innerText mengembalikan teks sel persis sama (idempoten, nilai suntingan bertahan)');
+    // 4. Round-trip yang dijaga: innerText editor (browser: <br> -> "\n") mengembalikan teks persis
+    //    seperti yang disimpan, lalu render ulang menghasilkan markup sama (idempoten).
+    $cellHtml = 'Identitas Korban:<br />Nama: Nurdin<br />Umur: 31 tahun';
+    $innerText = str_replace('<br />', "\n", $cellHtml);
+    assertCondition($innerText === $nilaiBaris, 'Round-trip: markup <br> -> innerText editor = teks tersimpan persis (tanpa baris ganda)');
+    $parasHtml = 'Paragraf satu baris satu<br />baris dua<br />Paragraf dua.';
+    assertCondition(str_replace('<br />', "\n", $parasHtml) === "Paragraf satu baris satu\nbaris dua\nParagraf dua.", 'Round-trip paragraf: hapus baris kosong tetap satu baris setelah simpan & render ulang');
 
-    // 5. Editor di browser (plaintext-only) menghasilkan teks polos; normalisasi server tidak
-    //    mengubah satu baris baru menjadi dua (preg_replace /\n{3,}/ -> \n\n hanya membatasi).
+    // 5. Normalisasi server mempertahankan jarak paragraf apa adanya (hanya membatasi >2 baris kosong).
     $norm = (string)preg_replace('/\n{3,}/', "\n\n", str_replace(["\r\n", "\r"], "\n", trim($nilaiParagraf)));
     assertCondition($norm === $nilaiParagraf, 'Normalisasi server mempertahankan jarak paragraf (tidak menambah/menghapus baris)');
 } catch (Throwable $e) {
