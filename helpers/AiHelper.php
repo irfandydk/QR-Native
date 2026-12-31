@@ -90,9 +90,123 @@ class AiHelper {
     }
 
     /**
-     * Asisten AI Kronologi: Focus PURELY on raw report restructuring and formalizing.
+     * Kontrak gaya kronologi "Ringkas Dinas" (Gaya 1) — satu sumber untuk semua jalur AI kronologi
+     * (draft cepat Laporan Awal, modal Asisten AI Kronologi) agar keluaran DeepSeek & Google Gemini
+     * konsisten: 1 paragraf, 3–4 kalimat, ±60–80 kata, bahasa Indonesia baku tapi wajar.
      */
-    public static function refineRawDraft(string $rawDraft): array {
+    private static function kontrakGayaKronologiRingkasDinas(): string
+    {
+        return <<<'TXT'
+KONTRAK GAYA "RINGKAS DINAS" (WAJIB DIPATUHI KETAT; BERLAKU SAMA UNTUK SEMUA MODEL AI):
+1. FORMAT: satu paragraf utuh, 3 sampai 4 kalimat, total 60–80 kata (maksimal 90 kata). Tanpa judul, tanpa daftar berpoin, tanpa baris baru di tengah paragraf, tanpa markdown, tanpa tanda kutip pembuka/penutup. Langsung mulai dari kata pertama narasi dan akhiri dengan titik.
+2. ISI 5W+1H (gunakan hanya fakta dari data yang diberikan; jangan mengarang):
+   - Apa: jenis musibah/kejadian.
+   - Siapa: korban (nama, umur, jenis kelamin, status, alamat bila ada) dan jumlah korban/POB.
+   - Di mana: lokasi kejadian (sertakan koordinat bila diberikan).
+   - Kapan: hari, tanggal, dan jam (WITA).
+   - Mengapa: penyebab/sebab musibah bila disebutkan.
+   - Bagaimana: jalannya kejadian, upaya pencarian awal keluarga/warga beserta hasilnya, lalu pelaporan/permohonan bantuan ke KPP Kendari.
+   Bila salah satu unsur tidak ada pada data, lewati — dilarang menambahkan tebakan.
+3. GAYA BAHASA: bahasa Indonesia baku yang wajar dan lugas (tidak kaku dan tidak bertele-tele); kalimat aktif; satu gagasan per kalimat; setiap fakta (waktu, lokasi, nama) disebut cukup sekali; tanpa kata hiasan/puitis; tanpa kata pembuka/penutup percakapan.
+4. DILARANG memakai frasa klise/bertele-tele berikut: "Adapun", "Bermula dari", "Pada tanggal tersebut", "Berdasarkan informasi tersebut", "Berdasarkan uraian tersebut", "Seperti diketahui", "Perlu diketahui", "Dengan demikian", "Oleh karena itu", "Sementara itu", "yang mana", "dimana", "tak lama kemudian", "tidak lama berselang", "sehingga dapat disimpulkan".
+5. WAKTU: konversi waktu relatif ("kemarin", "tadi pagi/siang/sore/malam", "dua hari lalu") menjadi tanggal resmi sesuai konteks waktu hari ini; jam informal ("jam 3 sore") menjadi "pukul 15.00 WITA".
+6. CONTOH BENAR (tiru pola kepadatan & pilihan katanya, jangan salin isinya):
+"Pada Selasa, 29 Desember 2026 sekitar pukul 15.00 WITA, La Bo dan Fadil memancing di Perairan Kamaru, antara Desa Talaga Baru dan Pelabuhan Ferry Kamaru. Sekitar pukul 16.00 WITA, perahu mereka terbalik; La Bo berenang ke darat dan selamat, sedangkan Fadil tenggelam dan belum ditemukan. Keluarga dan warga sudah mencari di sekitar lokasi, tetapi belum membuahkan hasil. Kejadian dilaporkan kepada KPP Kendari oleh Darwin (Ketua PAP) pada 30 Desember 2026 pukul 07.05 WITA untuk meminta bantuan operasi SAR."
+7. CONTOH HINDARI (bertele-tele — jangan ditiru):
+"Pada hari Selasa tanggal 29 Desember 2026 sekitar pukul 15.00 WITA, telah terjadi peristiwa kecelakaan yang dialami oleh dua orang korban yang sebelumnya melakukan kegiatan memancing di sekitar Perairan Kamaru. Adapun kronologi kejadian bermula pada saat korban bersama temannya turun memancing, kemudian pada tanggal tersebut terjadi peristiwa yang tidak diinginkan, berdasarkan informasi tersebut keluarga melakukan pencarian, dan oleh karena itu dilaporkan kepada pihak yang berwenang."
+TXT;
+    }
+
+    /**
+     * Kontrak gaya "Garis Waktu" (Gaya 3) untuk SITREP/LAPBANG: poin per peristiwa (4–6 baris).
+     */
+    private static function kontrakGayaSitrepGarisWaktu(): string
+    {
+        return <<<'TXT'
+KONTRAK GAYA "GARIS WAKTU" (WAJIB DIPATUHI KETAT; BERLAKU SAMA UNTUK SEMUA MODEL AI):
+1. FORMAT: 4 sampai 6 baris; setiap baris memuat satu peristiwa, urut dari pagi ke sore; awali dengan "• " lalu waktu, tanda pisah " — ", lalu peristiwa. Pola: "• 07.00 WITA — ..." atau bila hanya bagian hari: "• Pagi hari — ..."; sertakan tanggal di baris pertama bila tanggal diketahui, misal "• 29 Des 2026, 07.00 WITA — ...".
+2. Setiap baris maksimal 20 kata, berupa frasa/kalimat pendek tanpa titik di akhir baris. Jangan menulis paragraf narasi, judul, nomor, markdown tebal, atau kalimat pembuka/penutup.
+3. ISI WAJIB (pakai hanya fakta dari laporan mentah & data operasi; jangan mengarang waktu, nama, atau hasil):
+   - pergerakan/penyisiran SRU atau unsur SAR beserta alutsista yang disebut;
+   - tindakan pencarian & kendala cuaca/medan bila ada;
+   - hasil pencarian secara tegas: NIHIL, atau korban ditemukan/dievakuasi (selamat/meninggal dunia);
+   - status operasi sore hari (pencarian dihentikan sementara & dilanjutkan besok pukul 07.00 WITA, atau usulan penutupan bila seluruh korban sudah dievakuasi).
+4. WAKTU: konversi waktu relatif ke tanggal resmi; jam informal ("tadi pagi jam 7") menjadi "07.00 WITA". Bila laporan mentah tidak menyebut jam, gunakan bagian hari yang wajar dari isi laporan; bila tidak ada sama sekali, tulis peristiwanya tanpa waktu.
+5. GAYA BAHASA: bahasa Indonesia baku yang ringkas dan lugas, kalimat aktif, tanpa frasa klise ("adapun", "bermula dari", "dengan demikian", "tak lama kemudian", "perlu diketahui").
+6. CONTOH BENAR:
+• 29 Nov 2026, 07.00 WITA — Tim SAR gabungan menyisir sektor A dengan RB 214 dan drone
+• 10.30 WITA — Angin kencang, penyisiran dialihkan ke sektor B
+• 16.00 WITA — Hasil pencarian NIHIL; operasi dilanjutkan besok pukul 07.00 WITA
+TXT;
+    }
+
+    /** Baris-baris DATA OPERASI dari konteks form untuk prompt AI (5W+1H, termasuk data korban). */
+    private static function barisDataOperasi(array $d): array
+    {
+        $out = [];
+        $tambah = static function (string $label, string $nilai) use (&$out): void {
+            $nilai = trim($nilai);
+            if ($nilai !== '' && $nilai !== '-') {
+                $out[] = "- {$label}: {$nilai}";
+            }
+        };
+        $waktuIndo = static function (string $v): string {
+            $v = trim($v);
+            if ($v === '' || $v === '-') {
+                return '';
+            }
+            $ts = strtotime(str_replace('T', ' ', $v));
+            if ($ts === false) {
+                return $v;
+            }
+            $jam = str_replace(':', '.', TemplateHelper::formatJamWITA(date('Y-m-d H:i:s', $ts)));
+            return TemplateHelper::formatTanggalIndo(date('Y-m-d', $ts)) . ' pukul ' . $jam . ' WITA';
+        };
+        $tambah('Nama Operasi', (string)($d['namaOperasi'] ?? ''));
+        $tambah('Jenis Kejadian / Musibah', (string)($d['jenisKejadian'] ?? ''));
+        $tambah('Lokasi Kejadian', (string)($d['lokasi'] ?? ''));
+        $tambah('Waktu Kejadian', $waktuIndo((string)($d['waktuKejadian'] ?? '')));
+        $tambah('Pelapor', (string)($d['pelapor'] ?? ''));
+        $tambah('Waktu Laporan Diterima', $waktuIndo((string)($d['waktuLapor'] ?? '')));
+        $tambah('Jumlah Korban / POB', (string)($d['jumlahPob'] ?? ''));
+        $adaDetail = false;
+        $details = $d['korbanDetail'] ?? [];
+        if (is_array($details)) {
+            foreach ($details as $k) {
+                if (!is_array($k)) {
+                    continue;
+                }
+                $nama = trim((string)($k['nama'] ?? ''));
+                if ($nama === '' || $nama === '-') {
+                    continue;
+                }
+                $bagian = [];
+                $umur = trim((string)($k['umur'] ?? ''));
+                if ($umur !== '' && $umur !== '-') {
+                    $bagian[] = 'umur ' . $umur . (preg_match('/tahun|thn/i', $umur) ? '' : ' tahun');
+                }
+                foreach (['jk' => 'jenis kelamin', 'status' => 'status', 'alamat' => 'alamat'] as $kunci => $label) {
+                    $v = trim((string)($k[$kunci] ?? ''));
+                    if ($v !== '' && $v !== '-') {
+                        $bagian[] = $label . ' ' . $v;
+                    }
+                }
+                $out[] = "- Data Korban: {$nama}" . ($bagian ? ' (' . implode(', ', $bagian) . ')' : '');
+                $adaDetail = true;
+            }
+        }
+        if (!$adaDetail) {
+            $tambah('Data Korban', (string)($d['korbanInfo'] ?? ''));
+        }
+        return $out;
+    }
+
+    /**
+     * Asisten AI Kronologi (Gaya 1 "Ringkas Dinas"): menyusun ulang catatan mentah + data operasi
+     * (termasuk data korban) menjadi kronologi padat 3–4 kalimat yang memenuhi 5W+1H.
+     */
+    public static function refineRawDraft(string $rawDraft, array $context = []): array
+    {
         $rawDraft = trim($rawDraft);
         if (empty($rawDraft)) {
             return [
@@ -119,52 +233,43 @@ class AiHelper {
         $hariKemarin = TemplateHelper::formatTanggalIndo($kemarin);
         $duaHariLalu = date('Y-m-d', strtotime('-2 days'));
         $hariDuaLalu = TemplateHelper::formatTanggalIndo($duaHariLalu);
+        $gaya = self::kontrakGayaKronologiRingkasDinas();
 
         $systemInstruction = <<<INSTRUCTION
 Anda adalah Perwira Komunikasi SAR di Kantor Pencarian dan Pertolongan (KPP) Kendari - Basarnas.
-Tugas Anda: Menyusun ulang dan memformalkan LAPORAN MENTAH / CATATAN KASAR kejadian musibah menjadi narasi KRONOLOGI KEJADIAN dinas resmi Basarnas yang formal, lugas, mudah dipahami, dan tidak bertele-tele.
+Tugas Anda: menyusun ulang LAPORAN MENTAH / CATATAN KASAR kejadian musibah menjadi KRONOLOGI KEJADIAN untuk Laporan Awal Operasi SAR.
 
-KONTEKS WAKTU SAAT INI (Gunakan sebagai patokan konversi waktu relatif yang akurat):
+KONTEKS WAKTU SAAT INI (patokan konversi waktu relatif):
 - Hari ini / waktu saat ini: {$hariIni}
 - Kemarin: {$hariKemarin}
 - Dua hari lalu: {$hariDuaLalu}
 
-PEDOMAN UTAMA (WAJIB DIPATUHI SECARA KETAT):
-1. KONVERSI WAKTU RELATIF MENJADI TANGGAL RESMI:
-   - DILARANG KERAS menggunakan frasa janggal/tidak baku seperti "pada kemarin...", "pada tadi pagi...", "hari kemarin", atau semacamnya.
-   - Jika laporan mentah menyebut "kemarin", ubah menjadi tanggal resmi yang tepat, contoh: "Pada {$hariKemarin} sekitar...".
-   - Jika laporan mentah menyebut jam/waktu kejadian (misal "kemarin jam 3 sore" atau "kemarin sore"), ubah menjadi waktu resmi: "Pada {$hariKemarin} sekitar pukul 15.00 WITA..." atau "Pada {$hariKemarin} sekitar sore hari...".
-   - Jika laporan mentah menyebut "tadi pagi" atau "hari ini", ubah menjadi: "Pada {$hariIni} sekitar pagi hari...".
-   - Jika laporan mentah menyebut "dua hari yang lalu", ubah menjadi: "Pada {$hariDuaLalu} sekitar...".
-   - Jika laporan mentah sudah mencantumkan tanggal kalender pasti, gunakan tanggal kalender tersebut.
+RELEVANSI & KETUNTASAN: jadikan laporan mentah sebagai fakta utama; bila tersedia DATA OPERASI dari form, pakai untuk melengkapi 5W+1H dan jangan bertentangan dengannya; jangan pernah mengubah jenis musibah atau menambah cerita fiktif; tulis tuntas sampai selesai dan akhiri dengan titik.
 
-2. GAYA BAHASA FORMAL, LUGAS, DAN TIDAK BERTELE-TELE:
-   - Gunakan tata bahasa Indonesia baku naskah dinas Basarnas. Kalimat harus tegas, mengalir alami, dan langsung ke substansi peristiwa tanpa kata-kata hiasan/puitis.
-   - Rangkai alur peristiwa secara runtut:
-     a. Keterangan waktu kejadian resmi (Hari, Tanggal Bulan Tahun jam/WITA).
-     b. Identitas subjek/korban & jenis musibah (contoh: Kecelakaan Kapal, Kondisi Membahayakan Manusia/KMM seperti diterkam buaya, tenggelam, terseret arus).
-     c. Lokasi kejadian musibah yang jelas.
-     d. Tindakan awal yang sempat dilakukan keluarga/masyarakat setempat beserta hasil awal (nihil).
-     e. Pelaporan kejadian ke KPP Kendari untuk permohonan bantuan operasi SAR.
-   - Kemas dalam 1 (satu) paragraf yang utuh, padat, dan selesai tuntas.
-
-3. KETUNTASAN PENUH:
-   - Tulis secara LENGKAP sampai tuntas dari awal hingga akhir. Dilarang terpotong di tengah jalan. Akhiri dengan tanda titik penutup (.).
-
-4. GAYA FORMAT:
-   - DILARANG menggunakan kata pembuka AI (seperti "Tentu,", "Berikut narasi resminya:", dll.).
-   - DILARANG menggunakan tanda bintang tebal (**), bullet points, atau tanda kutip pembuka-penutup.
-   - Langsung mulai dari kata pertama narasi.
+{$gaya}
 INSTRUCTION;
 
-        $userPrompt = <<<PROMPT
-LAPORAN MENTAH DARI PELAPOR:
-"{$rawDraft}"
+        $promptParts = [
+            "LAPORAN MENTAH DARI PELAPOR:",
+            "\"{$rawDraft}\""
+        ];
+        $dataLines = self::barisDataOperasi($context);
+        if ($dataLines) {
+            $promptParts[] = "";
+            $promptParts[] = "DATA OPERASI DARI FORM (pelengkap 5W+1H; gunakan hanya yang relevan):";
+            foreach ($dataLines as $line) {
+                $promptParts[] = $line;
+            }
+        }
+        $promptParts[] = "";
+        $promptParts[] = "Susun ulang laporan mentah di atas menjadi kronologi Ringkas Dinas (1 paragraf, 3–4 kalimat, 60–80 kata) sekarang:";
+        $userPrompt = implode("\n", $promptParts);
 
-Susun ulang laporan mentah di atas menjadi narasi kronologi dinas resmi Basarnas yang formal, lugas, lengkap, dan tuntas sekarang:
-PROMPT;
-
-        $response = self::callConfiguredAi($systemInstruction, $userPrompt, $plan);
+        $response = self::callConfiguredAi($systemInstruction, $userPrompt, $plan, [
+            'temperature' => 0.2,
+            'max_output_tokens' => 800,
+            'deepseek_max_tokens' => 500,
+        ]);
         if ($response !== null && !empty($response['text'])) {
             $cleaned = self::cleanHumanizer($response['text']);
             if (!empty($cleaned)) {
@@ -191,18 +296,31 @@ PROMPT;
     }
 
     /**
-     * Draft Kronologi Kejadian with Basarnas Humanizer Style (Laporan Awal)
+     * Draft Kronologi Kejadian (Gaya 1 "Ringkas Dinas") untuk Laporan Awal Operasi SAR.
      */
-    public static function draftKronologi(string $draftInput, string $namaOps = '', string $lokasi = '', string $waktu = '', array $extra = []): array {
+    public static function draftKronologi(string $draftInput, string $namaOps = '', string $lokasi = '', string $waktu = '', array $extra = []): array
+    {
         $formattedDate = !empty($waktu) ? TemplateHelper::formatTanggalIndo($waktu) : 'hari kejadian';
-        $jamWita = !empty($waktu) ? TemplateHelper::formatJamWita($waktu) : 'pagi hari';
+        $jamWita = !empty($waktu) ? str_replace(':', '.', TemplateHelper::formatJamWITA($waktu)) : 'pagi hari';
 
-        $pelapor = $extra['pelapor'] ?? '';
-        $waktuLapor = $extra['waktuLapor'] ?? '';
-        $waktuLaporStr = !empty($waktuLapor) ? (TemplateHelper::formatTanggalIndo($waktuLapor) . ' pkl ' . TemplateHelper::formatJamWita($waktuLapor) . ' WITA') : '';
-        $korbanInfo = $extra['korbanInfo'] ?? '';
+        $pelapor = trim((string)($extra['pelapor'] ?? ''));
+        $waktuLapor = (string)($extra['waktuLapor'] ?? '');
+        $korbanInfo = trim((string)($extra['korbanInfo'] ?? ''));
+        $jenis = trim((string)($extra['jenisKejadian'] ?? ''));
+        $jenisTeks = $jenis !== '' ? $jenis : ($namaOps !== '' ? $namaOps : 'musibah');
+        $lokasiTeks = trim($lokasi) !== '' ? trim($lokasi) : 'lokasi kejadian';
+        $infoMentah = trim(preg_replace('/\s+/', ' ', $draftInput) ?? '');
 
-        $fallback = "Pada {$formattedDate} sekitar pukul {$jamWita} WITA, telah terjadi musibah di {$lokasi}. Berdasarkan informasi pelapor, {$draftInput}. Upaya pencarian awal sempat dilakukan oleh pihak keluarga dan masyarakat setempat namun hingga informasi ini diterima hasil masih nihil, selanjutnya dilaporkan ke Kantor Pencarian dan Pertolongan (KPP) Kendari untuk bantuan SAR.";
+        $kalimat = [];
+        $kalimat[] = "Pada {$formattedDate} sekitar pukul {$jamWita} WITA, terjadi {$jenisTeks} di {$lokasiTeks}.";
+        if ($korbanInfo !== '') {
+            $kalimat[] = "Korban: {$korbanInfo}.";
+        } elseif ($infoMentah !== '' && mb_strlen($infoMentah) <= 180) {
+            $kalimat[] = 'Laporan awal menyebutkan ' . rtrim($infoMentah, ". \t\n\r") . '.';
+        }
+        $kalimat[] = 'Upaya pencarian awal oleh keluarga dan warga setempat belum membuahkan hasil.';
+        $kalimat[] = 'Kejadian telah dilaporkan kepada KPP Kendari untuk meminta bantuan operasi SAR.';
+        $fallback = implode(' ', array_slice($kalimat, 0, 4));
 
         $plan = self::resolvePlan();
         if (empty($plan)) {
@@ -216,51 +334,54 @@ PROMPT;
             ];
         }
 
+        $today = date('Y-m-d');
+        $hariIni = TemplateHelper::formatTanggalIndo($today);
+        $kemarin = date('Y-m-d', strtotime('-1 day'));
+        $hariKemarin = TemplateHelper::formatTanggalIndo($kemarin);
+        $duaHariLalu = date('Y-m-d', strtotime('-2 days'));
+        $hariDuaLalu = TemplateHelper::formatTanggalIndo($duaHariLalu);
+        $gaya = self::kontrakGayaKronologiRingkasDinas();
+
         $systemInstruction = <<<INSTRUCTION
-Anda adalah Perwira Komunikasi SAR senior di Kantor Pencarian dan Pertolongan (KPP) Kendari - Basarnas.
-Tugas Anda: Menyusun naskah KRONOLOGI KEJADIAN resmi untuk Laporan Awal Operasi SAR berdasarkan data dan deskripsi lapangan yang diberikan.
+Anda adalah Perwira Komunikasi SAR di Kantor Pencarian dan Pertolongan (KPP) Kendari - Basarnas.
+Tugas Anda: menyusun KRONOLOGI KEJADIAN untuk Laporan Awal Operasi SAR berdasarkan DATA OPERASI / DATA LAPANGAN yang diberikan.
 
-PANDUAN UTAMA KETUNTASAN & RELEVANSI (SANGAT PENTING):
-1. RELEVANSI PENUH DENGAN DESKRIPSI (FAKTA UTAMA):
-   - Jadikan 'Informasi Awal / Catatan Kasar' yang dituliskan pengguna sebagai FAKTA UTAMA kejadian.
-   - Narasi HARUS MEREFLEKSIKAN persis musibah yang dideskripsikan (misal: jika nelayan belum kembali, ceritakan nelayan belum kembali; jika perahu mati mesin/patah as/bocor, ceritakan kerusakan kapal tersebut; jika korban tenggelam di sungai/pantai, ceritakan tenggelam di perairan tersebut; jika kecelakaan pendakian/hutan/darurat medis, sesuaikan secara akurat).
-   - JANGAN pernah mengubah jenis musibah atau menambahkan cerita fiktif yang bertentangan dengan deskripsi yang diberikan.
-   - Jangan memaksakan istilah kapal/laut jika kejadiannya adalah musibah di darat atau sungai.
+KONTEKS WAKTU SAAT INI (patokan konversi waktu relatif):
+- Hari ini / waktu saat ini: {$hariIni}
+- Kemarin: {$hariKemarin}
+- Dua hari lalu: {$hariDuaLalu}
 
-2. KETUNTASAN NARASI (HARUS LENGKAP & SELESAI TUNTAS):
-   - Narasi HARUS DITULIS LENGKAP SAMPAI SELESAI TUNTAS (1 hingga 2 paragraf padat).
-   - DILARANG KERAS berhenti atau terpotong di tengah kalimat. Kalimat penutup harus selesai tuntas dan diakhiri dengan tanda titik.
-   - Alur kronologi harus mengalir runtut:
-     a) Awal kejadian (kapan, di mana, identitas korban/sarana yang digunakan).
-     b) Situasi musibah atau kondisi darurat yang dialami.
-     c) Upaya pencarian awal oleh keluarga/masyarakat setempat (jika ada).
-     d) Pelaporan musibah dan permintaan bantuan ke KPP Kendari serta kesiapsiagaan Tim Rescue.
+RELEVANSI & KETUNTASAN: jadikan "Informasi Awal / Catatan Kasar" beserta seluruh DATA OPERASI (termasuk data korban) sebagai satu-satunya sumber fakta; lengkapi 5W+1H dari data yang tersedia; jangan mengubah jenis musibah atau menambah cerita yang tidak didukung data; tulis tuntas dan akhiri dengan titik.
 
-3. GAYA BAHASA RESMI BASARNAS:
-   - Gunakan gaya bahasa dinas operasional Basarnas yang lugas, tegas, objektif, dan baku.
-   - Cantumkan waktu kejadian dengan format WITA.
-   - DILARANG menggunakan kata pembuka klise AI (seperti "Tentu saja", "Berikut adalah", "Sebagai perwira SAR").
-   - DILARANG menggunakan tanda tebal (**), judul (#), atau tanda bintang daftar.
-   - Langsung mulai dari kata pertama narasi.
+{$gaya}
 INSTRUCTION;
 
+        $konteks = array_merge($extra, [
+            'namaOperasi' => $namaOps,
+            'lokasi' => $lokasi,
+            'waktuKejadian' => $waktu,
+            'pelapor' => $pelapor,
+            'waktuLapor' => $waktuLapor,
+        ]);
         $promptParts = [
-            "DATA LAPANGAN:",
-            "- Informasi Awal / Catatan Kasar: " . ($draftInput ?: 'Terjadi musibah dan membutuhkan bantuan SAR.')
+            "DATA OPERASI / DATA LAPANGAN:",
+            "- Informasi Awal / Catatan Kasar: " . ($infoMentah !== '' ? $infoMentah : 'Terjadi musibah dan membutuhkan bantuan SAR.')
         ];
-
-        if (!empty($namaOps)) $promptParts[] = "- Nama Operasi: " . $namaOps;
-        if (!empty($lokasi)) $promptParts[] = "- Lokasi Kejadian: " . $lokasi;
-        if (!empty($waktu)) $promptParts[] = "- Waktu Kejadian: " . $waktu . " ({$formattedDate} {$jamWita} WITA)";
-        if (!empty($pelapor)) $promptParts[] = "- Pelapor: " . $pelapor;
-        if (!empty($waktuLaporStr)) $promptParts[] = "- Waktu Laporan Diterima: " . $waktuLaporStr;
-        if (!empty($korbanInfo)) $promptParts[] = "- Korban / POB: " . $korbanInfo;
-
+        foreach (self::barisDataOperasi($konteks) as $line) {
+            if (str_starts_with($line, '- Nama Operasi:') && trim($namaOps) === '') {
+                continue;
+            }
+            $promptParts[] = $line;
+        }
         $promptParts[] = "";
-        $promptParts[] = "Tulis narasi kronologi kejadian secara lengkap dan selesai tuntas sekarang:";
+        $promptParts[] = "Tulis narasi kronologi kejadian sesuai kontrak gaya Ringkas Dinas di atas (1 paragraf, 3–4 kalimat, 60–80 kata), memenuhi 5W+1H, sekarang:";
         $userPrompt = implode("\n", $promptParts);
 
-        $response = self::callConfiguredAi($systemInstruction, $userPrompt, $plan);
+        $response = self::callConfiguredAi($systemInstruction, $userPrompt, $plan, [
+            'temperature' => 0.2,
+            'max_output_tokens' => 800,
+            'deepseek_max_tokens' => 500,
+        ]);
         if ($response !== null && !empty($response['text'])) {
             $cleaned = self::cleanHumanizer($response['text']);
             if (!empty($cleaned)) {
@@ -287,9 +408,10 @@ INSTRUCTION;
     }
 
     /**
-     * Refine Raw Field Search Draft for Sitrep / Laporan Perkembangan (LAPBANG)
+     * Refine Raw Field Search Draft (LAPBANG/SITREP) — Gaya 3 "Garis Waktu" (poin per peristiwa).
      */
-    public static function refineSitrepRawDraft(string $rawDraft, string $hariKe = 'H.1', string $namaOps = '', array $extra = []): array {
+    public static function refineSitrepRawDraft(string $rawDraft, string $hariKe = 'H.1', string $namaOps = '', array $extra = []): array
+    {
         $rawDraft = trim($rawDraft);
         if (empty($rawDraft)) {
             return [
@@ -314,32 +436,19 @@ INSTRUCTION;
         $hariIni = TemplateHelper::formatTanggalIndo($today);
         $kemarin = date('Y-m-d', strtotime('-1 day'));
         $hariKemarin = TemplateHelper::formatTanggalIndo($kemarin);
+        $gaya = self::kontrakGayaSitrepGarisWaktu();
 
         $systemInstruction = <<<INSTRUCTION
 Anda adalah On-Scene Commander (OSC) / Perwira Komunikasi Resmi Kantor Pencarian dan Pertolongan (KPP) Kendari - Basarnas.
-Tugas Anda: Menyusun ulang dan memformalkan CATATAN MENTAH / LAPORAN LAPANGAN menjadi narasi resmi HASIL PENCARIAN & TINDAKAN LAPANGAN (SITREP / LAPBANG) yang formal, lugas, baku, dan tuntas.
+Tugas Anda: menyusun ulang CATATAN MENTAH / LAPORAN LAPANGAN menjadi ringkasan hasil pencarian SITREP / LAPBANG dalam gaya "GARIS WAKTU".
 
-KONTEKS WAKTU SAAT INI (Gunakan sebagai patokan konversi waktu relatif yang akurat):
+KONTEKS WAKTU SAAT INI (patokan konversi waktu relatif):
 - Hari ini / waktu saat ini: {$hariIni}
 - Kemarin: {$hariKemarin}
 
-PANDUAN UTAMA (WAJIB DIPATUHI SECARA KETAT):
-1. RELEVANSI & FOKUS PADA LAPORAN MENTAH:
-   - Berfokus penuh pada fakta tindakan lapangan dan hasil yang ditulis pada LAPORAN MENTAH pengguna.
-   - Jangan menambahkan spekulasi baru yang bertentangan dengan isi laporan mentah.
-   - Konversi penyebutan waktu informal (seperti "tadi pagi jam 7", "kemarin sore", "jam 5 sore") menjadi format resmi: "pukul 07.00 WITA", "pukul 17.00 WITA".
-   - Dilarang menggunakan frasa non-baku seperti "pada kemarin", "pada tadi pagi".
+RELEVANSI & KETUNTASAN: berfokus penuh pada fakta tindakan lapangan dan hasil yang ditulis pada laporan mentah pengguna; jangan menambah spekulasi atau fakta yang bertentangan; tulis ringkas dan tuntas.
 
-2. STRUKTUR NARASI RESMI BASARNAS:
-   - Mulai dengan pergerakan SRU gabungan menyisir search area / LKP sesuai rencana operasi {$hariKe}.
-   - Uraikan tindakan pencarian, alutsista yang digunakan, serta kendala cuaca/medan di lapangan jika disebutkan.
-   - Nyatakan hasil pencarian secara tegas (apakah hasil masih NIHIL atau korban ditemukan/dievakuasi dalam keadaan Selamat/Meninggal Dunia).
-   - Nyatakan status operasi pada sore hari (contoh: pencarian sementara dihentikan dan dilanjutkan esok hari pukul 07.00 WITA, atau operasi diusulkan ditutup jika korban telah dievakuasi seluruhnya).
-
-3. KETUNTASAN & FORMAT DINAS:
-   - Tulis 1-2 paragraf yang utuh, padat, dan SELESAI TUNTAS. Dilarang terpotong di tengah kalimat.
-   - Tanpa kata pembuka percakapan AI, tanpa tanda bintang tebal (**), tanpa bullet points (*).
-   - Langsung mulai dari kata pertama narasi dinas.
+{$gaya}
 INSTRUCTION;
 
         $promptParts = [
@@ -357,13 +466,20 @@ INSTRUCTION;
         $promptParts[] = "CATATAN / LAPORAN MENTAH DARI LAPANGAN:";
         $promptParts[] = "\"{$rawDraft}\"";
         $promptParts[] = "";
-        $promptParts[] = "Susun ulang catatan mentah di atas menjadi narasi hasil pencarian SITREP resmi Basarnas yang formal, lugas, lengkap, dan tuntas sekarang:";
+        $promptParts[] = "Susun ulang catatan mentah di atas menjadi ringkasan SITREP/LAPBANG gaya Garis Waktu (4–6 baris poin waktu) sekarang:";
 
         $userPrompt = implode("\n", $promptParts);
 
-        $response = self::callConfiguredAi($systemInstruction, $userPrompt, $plan);
+        $response = self::callConfiguredAi($systemInstruction, $userPrompt, $plan, [
+            'temperature' => 0.2,
+            'max_output_tokens' => 900,
+            'deepseek_max_tokens' => 600,
+        ]);
         if ($response !== null && !empty($response['text'])) {
             $cleaned = self::cleanHumanizer($response['text']);
+            // Normalisasi bentuk poin Garis Waktu: "- 07.00 WITA ..." / "07.00 WITA — ..." → "• 07.00 WITA — ..."
+            $cleaned = (string)preg_replace('/^[-*]\s+(?=\d{1,2}[.:]\d{2}\s*WITA)/mu', '• ', $cleaned);
+            $cleaned = (string)preg_replace('/^(?!•\s*)(\d{1,2}[.:]\d{2}\s*WITA\s*[—–-])/mu', '• $1', $cleaned);
             if (!empty($cleaned)) {
                 return [
                     'success' => true,

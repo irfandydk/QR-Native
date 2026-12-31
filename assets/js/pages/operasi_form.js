@@ -2793,7 +2793,7 @@ function openAiKronologiModal() {
   openModal('modal-ai-kronologi');
 }
 
-// Helper to gather rich form context for AI
+// Helper to gather rich form context for AI (5W+1H termasuk data korban lengkap)
 function getAiKronologiFormContext() {
   const namaOps = document.getElementById('nama_operasi')?.value.trim() || '';
   const lokasi = document.getElementById('lokasi_kejadian')?.value.trim() || '';
@@ -2802,25 +2802,63 @@ function getAiKronologiFormContext() {
   const hubPelapor = document.getElementById('hubungan_pelapor')?.value.trim() || '';
   const pelapor = namaPelapor ? (namaPelapor + (hubPelapor ? ' (' + hubPelapor + ')' : '')) : '';
   const waktuLapor = document.getElementById('waktu_lapor')?.value || '';
+  const jumlahPob = document.getElementById('jumlah_pob')?.value.trim() || '';
 
-  // Extract korban list from table if any
+  // Jenis kejadian: ambil dari select (kecuali opsi "lainnya") atau input teks manual.
+  const jenisSelect = document.getElementById('jenis_kejadian_select');
+  const jenisInput = document.getElementById('jenis_kejadian');
+  let jenisKejadian = '';
+  if (jenisSelect && jenisSelect.value && jenisSelect.value !== '__LAINNYA__') {
+    const opt = jenisSelect.selectedOptions && jenisSelect.selectedOptions[0];
+    jenisKejadian = ((opt ? opt.textContent : jenisSelect.value) || '').trim();
+  }
+  if (!jenisKejadian && jenisInput) jenisKejadian = jenisInput.value.trim();
+
+  // Data korban lengkap: nama, umur, jenis kelamin, status, alamat (dari baris tabel korban).
   const korbanRows = document.querySelectorAll('.korban-row');
-  let korbanArr = [];
+  const korbanDetail = [];
+  const korbanArr = [];
   korbanRows.forEach(r => {
     const kName = r.querySelector('input[name*="[nama_korban]"]')?.value.trim();
-    const kUmur = r.querySelector('input[name*="[umur]"]')?.value.trim();
-    if (kName && kName !== '-') {
-      korbanArr.push(`${kName}${kUmur && kUmur !== '-' ? ' (' + kUmur + ' thn)' : ''}`);
-    }
+    if (!kName || kName === '-') return;
+    const kUmurRaw = r.querySelector('input[name*="[umur]"]')?.value.trim() || '';
+    const kUmur = kUmurRaw && kUmurRaw !== '-' ? kUmurRaw : '';
+    const jkSel = r.querySelector('select[name*="[jk]"]');
+    const statusSel = r.querySelector('select[name*="[status_korban]"]');
+    const kAlamatRaw = r.querySelector('input[name*="[alamat]"]')?.value.trim() || '';
+    const kAlamat = kAlamatRaw && kAlamatRaw !== '-' ? kAlamatRaw : '';
+    const jkOpt = jkSel && jkSel.selectedOptions ? jkSel.selectedOptions[0] : null;
+    const stOpt = statusSel && statusSel.selectedOptions ? statusSel.selectedOptions[0] : null;
+    const jk = jkSel ? ((jkOpt ? jkOpt.textContent : jkSel.value) || '').trim() : '';
+    const status = statusSel ? ((stOpt ? stOpt.textContent : statusSel.value) || '').trim() : '';
+    const detail = {
+      nama: kName,
+      umur: kUmur,
+      jk: jk && jk !== '-' ? jk : '',
+      status: status && status !== '-' ? status : '',
+      alamat: kAlamat
+    };
+    korbanDetail.push(detail);
+    const ringkas = [
+      kName,
+      kUmur ? kUmur + (/tahun|thn/i.test(kUmur) ? '' : ' thn') : '',
+      detail.jk,
+      detail.status,
+      kAlamat
+    ].filter(Boolean).join(', ');
+    korbanArr.push(ringkas);
   });
 
   return {
     namaOperasi: namaOps,
+    jenisKejadian,
     lokasi,
     waktuKejadian: waktu,
     pelapor,
     waktuLapor,
-    korbanInfo: korbanArr.length > 0 ? korbanArr.join(', ') : ''
+    jumlahPob,
+    korbanInfo: korbanArr.length > 0 ? korbanArr.join('; ') : '',
+    korbanDetail
   };
 }
 
@@ -2832,8 +2870,15 @@ async function quickDraftAiKronologi(btn) {
 
   let draftInput = existingKronologi;
   if (!draftInput) {
-    if (ctx.namaOperasi || ctx.lokasi) {
-      draftInput = `Terjadi musibah sesuai data operasi ${ctx.namaOperasi} di lokasi ${ctx.lokasi}. Korban membutuhkan pertolongan SAR segera.`;
+    const rincian = [];
+    if (ctx.jenisKejadian) rincian.push(ctx.jenisKejadian);
+    if (ctx.lokasi) rincian.push('lokasi ' + ctx.lokasi);
+    if (ctx.jumlahPob) rincian.push('POB ' + ctx.jumlahPob + ' orang');
+    if (ctx.korbanInfo) rincian.push('korban ' + ctx.korbanInfo);
+    if (rincian.length) {
+      draftInput = 'Terjadi ' + rincian.join('; ') + '.';
+    } else if (ctx.namaOperasi) {
+      draftInput = 'Terjadi musibah pada operasi ' + ctx.namaOperasi + ' yang memerlukan pertolongan SAR segera.';
     } else {
       draftInput = 'Korban dilaporkan mengalami musibah saat beraktivitas dan memerlukan pertolongan SAR segera.';
     }
@@ -2918,7 +2963,8 @@ async function generateAiKronologi() {
       body: JSON.stringify({
         csrf_token: csrfToken,
         rawDraft: draftInput,
-        mode: 'refine_raw'
+        mode: 'refine_raw',
+        ...getAiKronologiFormContext()
       })
     });
     const json = await res.json();
