@@ -753,6 +753,227 @@ foreach ($fotoPages as $pageIdx => $fotoChunk):
         }
     }
 
+    // ---- Pemecah tabel lintas lembar: tabel panjang mengisi sisa ruang lembar berjalan, sisanya
+    // dipindah ke lembar berikutnya (header kolom diulang, tanpa caption lanjutan). Semua node
+    // asli (baris/tr) hanya dipindah, bukan disalin, lalu dipulihkan tiap paginasi diulang. ----
+    var splitRecords = [];
+
+    function sanitizeCloneEl(el) {
+        var attrs = ['data-sec', 'data-sec-cont', 'data-kind', 'data-col', 'data-row', 'data-style-key', 'data-style-label', 'id', 'contenteditable', 'data-foto-ket'];
+        for (var i = 0; i < attrs.length; i++) {
+            if (el.removeAttribute) el.removeAttribute(attrs[i]);
+        }
+        return el;
+    }
+
+    function collectTableRows(tb) {
+        var out = [];
+        var bodies = tb.querySelectorAll('tbody');
+        for (var b = 0; b < bodies.length; b++) {
+            for (var r = 0; r < bodies[b].children.length; r++) {
+                var tr = bodies[b].children[r];
+                if (tr.tagName === 'TR' && !tr.classList.contains('row-empty')) out.push(tr);
+            }
+        }
+        return out;
+    }
+
+    function blockHasSplittableTable(block) {
+        if (!block || !block.querySelectorAll) return false;
+        var tbs = block.querySelectorAll('table.table-dinas');
+        for (var i = 0; i < tbs.length; i++) {
+            if (collectTableRows(tbs[i]).length > 1) return true;
+        }
+        return false;
+    }
+
+    function recordMovedNodes(parent, after, nodes) {
+        if (parent && nodes && nodes.length) splitRecords.push({ parent: parent, after: after || null, nodes: nodes });
+    }
+
+    function isNonContentSibling(el) {
+        if (el.nodeType !== 1) return false;
+        return el.classList.contains('no-print') || el.classList.contains('sec-ctl') || el.classList.contains('sec-reset')
+            || el.classList.contains('sec-badge') || el.classList.contains('doc-aksi') || el.classList.contains('sec-empty');
+    }
+
+    // Salinan kerangka (pembungkus + thead + colgroup) untuk lanjutan; baris tabel yang tersisa
+    // dan sibling konten sesudah tabel dipindah sebagai node asli agar tetap bisa disunting.
+    function buildSplitTail(origEl, chain, idx, splitTable, rows, keep) {
+        if (origEl === splitTable) {
+            var tClone = sanitizeCloneEl(origEl.cloneNode(false));
+            var src = origEl.children;
+            for (var c = 0; c < src.length; c++) {
+                var tag = src[c].tagName;
+                if (tag === 'COLGROUP' || tag === 'THEAD') {
+                    var kc = src[c].cloneNode(true);
+                    var inner = kc.querySelectorAll('*');
+                    for (var d = 0; d < inner.length; d++) sanitizeCloneEl(inner[d]);
+                    tClone.appendChild(sanitizeCloneEl(kc));
+                }
+            }
+            var moved = rows.slice(keep);
+            var tbody = document.createElement('tbody');
+            for (var m = 0; m < moved.length; m++) tbody.appendChild(moved[m]);
+            tClone.appendChild(tbody);
+            return tClone;
+        }
+        var clone = sanitizeCloneEl(origEl.cloneNode(false));
+        var child = chain[idx + 1];
+        var childClone = buildSplitTail(child, chain, idx + 1, splitTable, rows, keep);
+        if (clone.tagName === 'OL' && clone.classList.contains('lst-num')) {
+            var pos = Array.prototype.indexOf.call(origEl.children, child);
+            if (pos > 0) clone.style.counterReset = 'butir ' + pos;
+        }
+        clone.appendChild(childClone);
+        var movedSibs = [];
+        var sib = child.nextSibling;
+        while (sib) {
+            var next = sib.nextSibling;
+            if (sib.nodeType === 1 && !isNonContentSibling(sib)) {
+                movedSibs.push(sib);
+                clone.appendChild(sib);
+            } else if (sib.nodeType === 3 && /\S/.test(sib.nodeValue || '')) {
+                movedSibs.push(sib);
+                clone.appendChild(sib);
+            }
+            sib = next;
+        }
+        recordMovedNodes(origEl, child, movedSibs);
+        return clone;
+    }
+
+    function rollbackSplitTo(snapshot) {
+        while (splitRecords.length > snapshot) {
+            var rec = splitRecords.pop();
+            var nodes = rec.nodes || [];
+            var par = rec.parent;
+            if (!par) continue;
+            var ref = rec.after && rec.after.parentNode === par ? rec.after.nextSibling : par.firstChild;
+            for (var i = nodes.length - 1; i >= 0; i--) {
+                par.insertBefore(nodes[i], ref);
+                ref = nodes[i];
+            }
+        }
+    }
+
+    function splitBlockToFit(block, avail, doc) {
+        if (avail <= 0 || !blockHasSplittableTable(block)) return false;
+        var blockRect = block.getBoundingClientRect();
+        var limitY = blockRect.top + avail;
+        if (blockRect.bottom <= limitY + 0.5) return false;
+        var tables = block.querySelectorAll('table.table-dinas');
+        var tb = null;
+        for (var ti = 0; ti < tables.length; ti++) {
+            if (tables[ti].getBoundingClientRect().bottom > limitY + 0.5) { tb = tables[ti]; break; }
+        }
+        if (!tb) {
+            // Tabel muat, tetapi bagian setelah tabel (kontrol/margin) meluap: pangkas tabel terakhir.
+            for (ti = tables.length - 1; ti >= 0; ti--) {
+                if (collectTableRows(tables[ti]).length > 1) { tb = tables[ti]; break; }
+            }
+        }
+        if (!tb) return false;
+        var rows = collectTableRows(tb);
+        if (rows.length < 2) return false;
+        var origBody = rows[0].parentNode;
+        for (var r = 1; r < rows.length; r++) {
+            if (rows[r].parentNode !== origBody) return false;
+        }
+        var keep = 0;
+        while (keep < rows.length && rows[keep].getBoundingClientRect().bottom <= limitY + 0.5) keep++;
+        if (keep >= rows.length) keep = rows.length - 1;
+        if (keep < 1) return false;
+        var chain = [];
+        var n = tb;
+        while (n && n !== block) { chain.unshift(n); n = n.parentElement; }
+        if (n !== block) return false;
+        chain.unshift(block);
+        var snapshot = splitRecords.length;
+        var tail = buildSplitTail(block, chain, 0, tb, rows, keep);
+        var tailBody = tail.querySelector('tbody');
+        // Pastikan blok prefix (termasuk margin/kontrol setelah tabel) benar-benar muat di sisa ruang.
+        while (keep > 1 && tailBody && block.getBoundingClientRect().bottom > limitY + 0.5) {
+            keep--;
+            tailBody.insertBefore(rows[keep], tailBody.firstChild);
+        }
+        if (block.getBoundingClientRect().bottom > limitY + 0.5) {
+            var i2;
+            for (i2 = keep; i2 < rows.length; i2++) origBody.appendChild(rows[i2]);
+            rollbackSplitTo(snapshot);
+            return false;
+        }
+        recordMovedNodes(origBody, rows[keep - 1], rows.slice(keep));
+        var secKey = block.getAttribute('data-sec-cont') || '';
+        if (!secKey) {
+            var secHost = block.querySelector('[data-sec]');
+            secKey = secHost ? (secHost.getAttribute('data-sec') || '') : '';
+        }
+        tail.setAttribute('data-split-clone', '1');
+        if (secKey) tail.setAttribute('data-sec-cont', secKey);
+        block.parentNode.insertBefore(tail, block.nextSibling);
+        return true;
+    }
+
+    function fillBlocksAcrossSheets(doc, maxContentH) {
+        var guard = 0;
+        while (guard++ < 80) {
+            var items = [];
+            for (var i = 0; i < doc.children.length; i++) {
+                var el = doc.children[i];
+                if (el.classList.contains('renops-watermark') || el.classList.contains('sheet-hdr') || el.classList.contains('sheet-ftr')) continue;
+                items.push({ el: el, top: el.offsetTop, bottom: el.offsetTop + el.offsetHeight, isHead: isHeadingBlock(el) });
+            }
+            if (items.length === 0) return;
+            var sheetStartTop = items[0].top;
+            var didSplit = false;
+            for (var j = 0; j < items.length; j++) {
+                var it = items[j];
+                var checkBottom = it.bottom;
+                if (it.isHead && j + 1 < items.length) {
+                    var nextBottom = items[j + 1].bottom;
+                    if (nextBottom - it.top <= maxContentH) checkBottom = nextBottom;
+                }
+                if (checkBottom - sheetStartTop > maxContentH + 0.5) {
+                    var usedTop = it.top - sheetStartTop;
+                    var avail = maxContentH - usedTop;
+                    if (usedTop <= 0.5) avail = maxContentH;
+                    if (!it.isHead && avail > 0 && splitBlockToFit(it.el, avail, doc)) {
+                        didSplit = true;
+                        break;
+                    }
+                    // Blok terlalu tinggi walau memulai lembar baru: potong dengan tinggi halaman penuh.
+                    if (!it.isHead && usedTop > 0.5 && splitBlockToFit(it.el, maxContentH, doc)) {
+                        didSplit = true;
+                        break;
+                    }
+                    sheetStartTop = it.top;
+                }
+            }
+            if (!didSplit) return;
+        }
+    }
+
+    function restoreSplitTails() {
+        while (splitRecords.length) {
+            var rec = splitRecords.pop();
+            var nodes = rec.nodes || [];
+            var par = rec.parent;
+            if (!par) continue;
+            var ref = rec.after && rec.after.parentNode === par ? rec.after.nextSibling : par.firstChild;
+            for (var i = nodes.length - 1; i >= 0; i--) {
+                par.insertBefore(nodes[i], ref);
+                ref = nodes[i];
+            }
+        }
+        var docEl = document.getElementById('renopsSmeacDoc');
+        var scope = docEl && docEl.parentNode ? docEl.parentNode : document;
+        var clones = scope.querySelectorAll('[data-split-clone]');
+        for (var c = 0; c < clones.length; c++) {
+            if (clones[c].parentNode) clones[c].parentNode.removeChild(clones[c]);
+        }
+    }
+
     window.paginateRenopsSheets = function () {
         var doc = document.getElementById('renopsSmeacDoc');
         if (!doc || !doc.parentNode) return;
@@ -763,6 +984,8 @@ foreach ($fotoPages as $pageIdx => $fotoChunk):
             stampHeadersAndFooters(parent, doc.getAttribute('data-pdf-header'));
             return;
         }
+
+        restoreSplitTails();
 
         var oldConts = parent.querySelectorAll('.page-sheet.renops-smeac.renops-cont');
         for (var c = 0; c < oldConts.length; c++) {
@@ -783,6 +1006,10 @@ foreach ($fotoPages as $pageIdx => $fotoChunk):
 
         var mmPx = (doc.offsetWidth || 793.7) / 210;
         var maxContentH = Math.floor(259 * mmPx);
+
+        // Tabel panjang: potong per baris agar mengisi sisa ruang lembar berjalan sebelum lanjut ke
+        // lembar berikutnya (blok tanpa tabel tetap utuh; F & struktur org adalah lembar terpisah).
+        fillBlocksAcrossSheets(doc, maxContentH);
 
         var items = [];
         for (var i = 0; i < doc.children.length; i++) {

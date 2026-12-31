@@ -116,14 +116,30 @@
     }
   })();
 
+  // Paginator dapat memecah tabel panjang ke beberapa lembar: lanjutan ditandai [data-sec-cont="<key>"]
+  // dan barisnya adalah node asli yang dipindah, jadi koleksi nilai harus melintasi semua root bagian.
+  const secRoots = (sec) => {
+    const key = sec && sec.dataset ? sec.dataset.sec : '';
+    const out = [sec];
+    if (!key) return out;
+    $$(`[data-sec-cont="${key}"]`, app).forEach((el) => { if (!out.includes(el)) out.push(el); });
+    return out;
+  };
   function editables(sec) {
     const k = sec.dataset.kind;
     if (k === 'text') return $$('.sec-body', sec);
     if (k === 'list') return $$('li', sec);
+    if (k === 'table') {
+      let out = [];
+      secRoots(sec).forEach((root) => { out = out.concat($$('[data-col]:not([hidden])', root)); });
+      return out;
+    }
     // nama kotak SRU di struktur ditimpa server dari tabel SRU (R9): hanya keterangan yang boleh disunting
     return $$('[data-col]:not([hidden])', sec).filter((el) => !(k === 'struktur' && el.dataset.col === 'nama' && el.closest('[data-row]')));
   }
   function arm(el) {
+    if (el.dataset && el.dataset.renopsArmed === '1') return;
+    if (el.dataset) el.dataset.renopsArmed = '1';
     if (supportsPlaintextOnly) {
       el.setAttribute('contenteditable', 'plaintext-only');
     } else {
@@ -181,12 +197,19 @@
     if (badgeUnsaved) badgeUnsaved.classList.toggle('hidden', !hasUnsaved());
   };
   const mark = (sec) => { dirty.add(sec.dataset.sec); syncUnsavedUi(); };
-  app.addEventListener('input', (ev) => { const s = ev.target.closest && ev.target.closest('[data-sec]'); if (s) mark(s); });
+  app.addEventListener('input', (ev) => {
+    const s = ev.target.closest && ev.target.closest('[data-sec]');
+    if (s) { mark(s); return; }
+    const sc = ev.target.closest && ev.target.closest('[data-sec-cont]');
+    if (sc) { dirty.add(sc.dataset.secCont); syncUnsavedUi(); }
+  });
   // Hanya sel/butir yang bisa disunting: tombol "hapus … terpilih" berada di dalam bagian yang sama, dan fokus ke
   // tombol itu tidak boleh menimpa baris/butir terpilih (dulu membuat hapus tidak berfungsi).
   app.addEventListener('focusin', (ev) => {
     const s = ev.target.closest && ev.target.closest('[data-sec]');
     if (s && ev.target.isContentEditable) lastFocus[s.dataset.sec] = ev.target;
+    const sc = ev.target.closest && ev.target.closest('[data-sec-cont]');
+    if (sc && ev.target.isContentEditable) lastFocus[sc.dataset.secCont] = ev.target;
   });
 
   // ---- daftar ----
@@ -208,19 +231,25 @@
   }
 
   // ---- tabel ----
+  function sectionRows(sec) {
+    let out = [];
+    secRoots(sec).forEach((root) => { out = out.concat($$('tr[data-row]', root)); });
+    return out;
+  }
   function renumber(sec) {
     if (sec.dataset.sec !== 'sru') return;
-    $$('tr[data-row]', sec).forEach((tr, i) => { const c = tr.firstElementChild; if (c && !c.dataset.col) c.textContent = String(i + 1); });
+    sectionRows(sec).forEach((tr, i) => { const c = tr.firstElementChild; if (c && !c.dataset.col) c.textContent = String(i + 1); });
   }
   function addRow(sec) {
     const key = sec.dataset.sec;
     const f = lastFocus[key];
-    const bodies = $$('tbody', sec);
+    const bodies = [];
+    secRoots(sec).forEach((root) => { bodies.push(...$$('tbody', root)); });
     const tb = (f && f.closest('tbody')) || bodies[bodies.length - 1];
     if (!tb) return;
     const src = f && f.closest('tr[data-row]');
     const baris = $$('tr[data-row]', tb);
-    const ref = src || baris[baris.length - 1] || $('tr[data-row]', sec);
+    const ref = src || baris[baris.length - 1] || $('tr[data-row]', tb);
     const grup = ref ? ((ref.querySelector('[data-col=grup]') || {}).textContent || '') : '';
     const tr = document.createElement('tr');
     tr.setAttribute('data-row', '');
@@ -242,7 +271,7 @@
   function delRow(sec) {
     const f = lastFocus[sec.dataset.sec];
     const tr = f && f.closest('tr[data-row]');
-    if (!tr || !sec.contains(tr)) return;
+    if (!tr || !secRoots(sec).some((root) => root.contains(tr))) return;
     tr.remove();
     renumber(sec);
     mark(sec);
@@ -254,7 +283,7 @@
     if (k === 'text') return val($('.sec-body', sec));
     if (k === 'list') return $$('li', sec).map(val).filter((x) => x !== '');
     if (k === 'table') {
-      return $$('tr[data-row]', sec).map((tr) => {
+      return sectionRows(sec).map((tr) => {
         const o = {};
         COLS[key].forEach((c) => { const td = $(`[data-col="${c}"]`, tr); o[c] = td ? val(td) : ''; });
         return o;
